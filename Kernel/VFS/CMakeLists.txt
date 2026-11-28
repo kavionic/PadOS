@@ -22,8 +22,11 @@ if(PADOS_OPT_DEBUG_BLOCK_CACHE_DIAGNOSTICS)
 	target_sources(PadOS_Kernel PRIVATE KBlockCacheDiagnostics.cpp)
 endif()
 
-# Filesystem registration, partition discovery, and volume mount/unmount paths.
+# Directory, stat, symlink, and volume management.
 target_sources(PadOS_KernelExt PRIVATE
+	FileIODirectories.cpp
+	FileIOStat.cpp
+	FileIOSymlinks.cpp
 	FileIOVolumes.cpp
 	KVFSManagerVolumes.cpp
 	KDriverManager.cpp

@@ -22,6 +22,7 @@
 #include <GUI/Styles/Default/ViewRendererSliderDefault.h>
 #include <GUI/Styles/Default/ViewRendererTabViewDefault.h>
 #include <GUI/Styles/Default/ViewRendererTextBoxDefault.h>
+#include <GUI/View.h>
 #include <System/ExceptionHandling.h>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -52,6 +53,58 @@ PBrush PGUIStyle::GetBrush(PGUIColorID colorID) const
         brush = PBrush(GetColor(colorID), application);
     }
     return brush;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+PGUIElementAppearance PGUIStyle::GetElementAppearance(PGUIElementID element, PGUIElementStates state) const
+{
+    if (std::to_underlying(element) >= std::to_underlying(PGUIElementID::Count)) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    static constexpr std::array<PGUIColorID, ELEMENT_STATES.size()> BACKGROUNDS = {
+        PGUIColorID::BackgroundL1, PGUIColorID::BackgroundHovered, PGUIColorID::BackgroundPressed,
+        PGUIColorID::BackgroundSelected, PGUIColorID::BackgroundSelectedHovered, PGUIColorID::BackgroundSelectedPressed
+    };
+    static constexpr std::array<PGUIColorID, ELEMENT_STATES.size()> FOREGROUNDS = {
+        PGUIColorID::Foreground, PGUIColorID::ForegroundHovered, PGUIColorID::ForegroundPressed,
+        PGUIColorID::ForegroundSelected, PGUIColorID::ForegroundSelectedHovered, PGUIColorID::ForegroundSelectedPressed
+    };
+    const size_t stateIndex = GetElementStateIndex(state);
+    const PGUIColorID background = (element == PGUIElementID::Item && stateIndex == 0) ? PGUIColorID::BackgroundL2 : BACKGROUNDS[stateIndex];
+    return {GetBrush(background), GetColor(FOREGROUNDS[stateIndex]), PRect(8.0f, 8.0f, 8.0f, 8.0f)};
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PGUIStyle::DrawElement(PView& target, PGUIElementID element, const PRect& updateRect, PGUIElementStates state) const
+{
+    const PRect bounds = target.GetBounds();
+    const PRect damage = bounds & updateRect;
+    if (!damage.IsValid()) {
+        return;
+    }
+    target.SetBackgroundBrush(GetElementAppearance(element, state).Background);
+    target.SetBackgroundBrushOrigin(bounds.TopLeft());
+    target.EraseRect(damage);
+    const PColor border = GetColor(PGUIColorID::ElementBorder);
+    const std::array<PRect, 4> edges = {
+        PRect(bounds.left, bounds.top, bounds.right, bounds.top + 1.0f),
+        PRect(bounds.left, bounds.bottom - 1.0f, bounds.right, bounds.bottom),
+        PRect(bounds.left, bounds.top + 1.0f, bounds.left + 1.0f, bounds.bottom - 1.0f),
+        PRect(bounds.right - 1.0f, bounds.top + 1.0f, bounds.right, bounds.bottom - 1.0f)
+    };
+    for (const PRect& edge : edges)
+    {
+        const PRect clipped = edge & damage;
+        if (clipped.IsValid()) {
+            target.FillRect(clipped, border);
+        }
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -119,4 +172,20 @@ Ptr<const PViewRenderer> PGUIStyle::GetRenderer(PGUIComponentID componentID) con
         renderer = CreateDefaultRenderer(componentID);
     }
     return renderer;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+size_t PGUIStyle::GetElementStateIndex(PGUIElementStates state)
+{
+    const size_t selectionOffset = state.HasAny(PGUIElementState::Selected) ? 3 : 0;
+    if (state.HasAny(PGUIElementState::Pressed)) {
+        return selectionOffset + 2;
+    } else if (state.HasAny(PGUIElementState::Hovered)) {
+        return selectionOffset + 1;
+    } else {
+        return selectionOffset;
+    }
 }

@@ -25,6 +25,20 @@ PDefaultGUIStyle::PDefaultGUIStyle(PApplication* application) : PGUIStyle(applic
 {
     SetColor(PGUIColorID::Foreground, PColor(0, 0, 0));
     SetColor(PGUIColorID::Background, PColor(169, 169, 169));
+    SetColor(PGUIColorID::BackgroundL1, PColor(151, 151, 151));
+    SetColor(PGUIColorID::BackgroundL2, PColor(197, 197, 197));
+    SetColor(PGUIColorID::BackgroundL3, PColor(220, 220, 220));
+    SetColor(PGUIColorID::ElementBorder, PColor(104, 104, 104));
+    SetColor(PGUIColorID::BackgroundHovered, PColor(205, 213, 221));
+    SetColor(PGUIColorID::BackgroundPressed, PColor(164, 179, 194));
+    SetColor(PGUIColorID::BackgroundSelected, PColor(176, 194, 212));
+    SetColor(PGUIColorID::BackgroundSelectedHovered, PColor(189, 207, 225));
+    SetColor(PGUIColorID::BackgroundSelectedPressed, PColor(153, 175, 197));
+    SetColor(PGUIColorID::ForegroundHovered, PColor(0, 0, 0));
+    SetColor(PGUIColorID::ForegroundPressed, PColor(0, 0, 0));
+    SetColor(PGUIColorID::ForegroundSelected, PColor(0, 0, 0));
+    SetColor(PGUIColorID::ForegroundSelectedHovered, PColor(0, 0, 0));
+    SetColor(PGUIColorID::ForegroundSelectedPressed, PColor(0, 0, 0));
     SetColor(PGUIColorID::ForegroundDisabled, PColor(128, 128, 128));
     SetColor(PGUIColorID::GroupLabel, PColor(0, 0, 0));
     SetColor(PGUIColorID::ButtonLabelNormal, PColor(0, 0, 0));

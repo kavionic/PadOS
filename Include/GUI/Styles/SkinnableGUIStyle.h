@@ -250,6 +250,9 @@ public:
     // Load Style.xml, widget XML files and their assets for this instance.
     explicit PSkinnableGUIStyle(const PPath& directory, PApplication* application = nullptr);
 
+    virtual PGUIElementAppearance GetElementAppearance(PGUIElementID element, PGUIElementStates state = PGUIElementStates::zero) const override;
+    virtual void DrawElement(PView& target, PGUIElementID element, const PRect& updateRect, PGUIElementStates state = PGUIElementStates::zero) const override;
+
     static PString GetName();
     static std::vector<PGUIStyleVariantInfo> GetVariants();
     static Ptr<const PGUIStyle> CreateStyle(PApplication* application, const PString& variant);
@@ -274,6 +277,7 @@ private:
     static void ValidateProgressBarSkin(const PProgressBarSkin& skin);
     void LoadStyle(const PPath& directory, PApplication* application);
     void LoadPalette(const pugi::xml_node& root);
+    void LoadElements(const PPath& directory, PApplication* application);
     static PButtonSkin LoadButtonSkin(const PPath& directory, PApplication* application);
     static PCheckBoxSkin LoadCheckBoxSkin(const PPath& directory, PApplication* application);
     static PRadioButtonSkin LoadRadioButtonSkin(const PPath& directory, PApplication* application);
@@ -303,4 +307,6 @@ private:
         PApplication* application,
         const PPoint& imageSize = PPoint(1.0f),
         PImageLayoutMode imageLayout = PImageLayoutMode::ViewRelative);
+
+    std::array<std::array<PGUIElementAppearance, ELEMENT_STATES.size()>, std::to_underlying(PGUIElementID::Count)> m_Elements;
 };

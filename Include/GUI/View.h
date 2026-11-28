@@ -26,6 +26,7 @@
 #include "GUI/Font.h"
 #include "GUI/Color.h"
 #include <GUI/Brush.h>
+#include <GUI/Style/GUIElementAppearance.h>
 #include "GUI/LayoutNode.h"
 #include "ApplicationServer/Protocol.h"
 #include "ViewFactoryContext.h"
@@ -71,6 +72,7 @@ public:
     // Screen attachment is tracked separately by PViewFlag::IsAttachedToScreen.
     PApplication* GetApplication() const;
     const PGUIStyle* GetStyle() const;
+    PGUIElementAppearance GetElementAppearance(PGUIElementID element, PGUIElementStates state = PGUIElementStates::zero) const;
     handler_id   GetServerHandle() const { return m_ServerHandle; }
     handler_id   GetParentServerHandle() const;
 
@@ -356,6 +358,8 @@ public:
     void            DrawBitmap(Ptr<const PBitmap> bitmap, const PRect& srcRect, const PPoint& dstPos);
     void            DrawBitmap(Ptr<const PBitmap> bitmap, const PRect& srcRect, const PRect& dstRect);
     void            DrawFrame(const PRect& rect, uint32_t styleFlags);
+    // Draw a styled surface covering this view; updateRect is damage, not geometry.
+    void DrawElement(PGUIElementID element, const PRect& updateRect, PGUIElementStates state = PGUIElementStates::zero);
         
     PFontHeight      GetFontHeight() const;
     float           GetStringWidth(const char* string, size_t length) const;

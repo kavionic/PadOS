@@ -358,6 +358,19 @@ const PGUIStyle* PView::GetStyle() const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+PGUIElementAppearance PView::GetElementAppearance(PGUIElementID element, PGUIElementStates state) const
+{
+    const PGUIStyle* style = GetStyle();
+    if (style == nullptr) {
+        PERROR_THROW_CODE(PErrorCode::NOENT);
+    }
+    return style->GetElementAppearance(element, state);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 handler_id PView::GetParentServerHandle() const
 {
     for (Ptr<const PView> i = GetParent(); i != nullptr; i = i->GetParent())
@@ -1707,6 +1720,19 @@ void PView::DrawFrame( const PRect& rect, uint32_t syleFlags)
             }
         }
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::DrawElement(PGUIElementID element, const PRect& updateRect, PGUIElementStates state)
+{
+    const PGUIStyle* style = GetStyle();
+    if (style == nullptr) {
+        PERROR_THROW_CODE(PErrorCode::NOENT);
+    }
+    style->DrawElement(*this, element, updateRect, state);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

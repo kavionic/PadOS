@@ -33,6 +33,18 @@ PMVCListView::PMVCListView(PViewFactoryContext& context, const pugi::xml_node& x
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void PMVCListView::OnStyleChanged()
+{
+    PMVCBaseView::OnStyleChanged();
+    UpdateItemHeights();
+    m_ContentView->ContentSizeChanged();
+    InvalidateLayout();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PMVCListView::OnFrameSized(const PPoint& delta)
 {
     if (delta.x != 0.0f) {

@@ -102,6 +102,7 @@ PSkinnableGUIStyle::PSkinnableGUIStyle(const PPath& directory, PApplication* app
         PERROR_THROW_CODE(PErrorCode::NOENT);
     }
     LoadStyle(directory, application);
+    LoadElements(directory, application);
     const PBrush background = GetBrush(PGUIColorID::Background);
     const PButtonSkin buttonSkin = LoadButtonSkin(directory, application);
     const PCheckBoxSkin checkBoxSkin = LoadCheckBoxSkin(directory, application);
@@ -165,6 +166,35 @@ PSkinnableGUIStyle::PSkinnableGUIStyle(const PPath& directory, PApplication* app
     }
     if (tabViewSkin.Frame.IsValid()) {
         SetRenderer(PGUIComponentID::TabView, ptr_new<PViewRendererTabViewSkinned>(tabViewSkin, background));
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+PGUIElementAppearance PSkinnableGUIStyle::GetElementAppearance(PGUIElementID element, PGUIElementStates state) const
+{
+    const size_t elementIndex = std::to_underlying(element);
+    if (elementIndex >= m_Elements.size()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    return m_Elements[elementIndex][GetElementStateIndex(state)];
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PSkinnableGUIStyle::DrawElement(PView& target, PGUIElementID element, const PRect& updateRect, PGUIElementStates state) const
+{
+    const PRect damage = target.GetBounds() & updateRect;
+    if (damage.IsValid())
+    {
+        target.SetBackgroundBrush(GetElementAppearance(element, state).Background);
+        target.SetBackgroundBrushOrigin(target.GetBounds().TopLeft());
+        // Erasing includes the frame and composes transparent corners with ancestors.
+        target.EraseRect(damage);
     }
 }
 
@@ -547,6 +577,20 @@ void PSkinnableGUIStyle::LoadPalette(const pugi::xml_node& root)
 {
     SetColor(PGUIColorID::Foreground, ParseSkinAttribute<PColor>(root, "color_foreground"));
     SetColor(PGUIColorID::Background, ParseSkinAttribute<PColor>(root, "color_background"));
+    SetColor(PGUIColorID::BackgroundL1, ParseSkinAttribute<PColor>(root, "color_background_l1"));
+    SetColor(PGUIColorID::BackgroundL2, ParseSkinAttribute<PColor>(root, "color_background_l2"));
+    SetColor(PGUIColorID::BackgroundL3, ParseSkinAttribute<PColor>(root, "color_background_l3"));
+    SetColor(PGUIColorID::ElementBorder, ParseSkinAttribute<PColor>(root, "color_element_border"));
+    SetColor(PGUIColorID::BackgroundHovered, ParseSkinAttribute<PColor>(root, "color_background_hovered"));
+    SetColor(PGUIColorID::BackgroundPressed, ParseSkinAttribute<PColor>(root, "color_background_pressed"));
+    SetColor(PGUIColorID::BackgroundSelected, ParseSkinAttribute<PColor>(root, "color_background_selected"));
+    SetColor(PGUIColorID::BackgroundSelectedHovered, ParseSkinAttribute<PColor>(root, "color_background_selected_hovered"));
+    SetColor(PGUIColorID::BackgroundSelectedPressed, ParseSkinAttribute<PColor>(root, "color_background_selected_pressed"));
+    SetColor(PGUIColorID::ForegroundHovered, ParseSkinAttribute<PColor>(root, "color_foreground_hovered"));
+    SetColor(PGUIColorID::ForegroundPressed, ParseSkinAttribute<PColor>(root, "color_foreground_pressed"));
+    SetColor(PGUIColorID::ForegroundSelected, ParseSkinAttribute<PColor>(root, "color_foreground_selected"));
+    SetColor(PGUIColorID::ForegroundSelectedHovered, ParseSkinAttribute<PColor>(root, "color_foreground_selected_hovered"));
+    SetColor(PGUIColorID::ForegroundSelectedPressed, ParseSkinAttribute<PColor>(root, "color_foreground_selected_pressed"));
     SetColor(PGUIColorID::ForegroundDisabled, ParseSkinAttribute<PColor>(root, "color_foreground_disabled"));
     SetColor(PGUIColorID::GroupLabel, ParseSkinAttribute<PColor>(root, "color_group_label"));
     SetColor(PGUIColorID::ButtonLabelNormal, ParseSkinAttribute<PColor>(root, "color_button_label_normal"));
@@ -601,6 +645,44 @@ void PSkinnableGUIStyle::LoadPalette(const pugi::xml_node& root)
     SetColor(PGUIColorID::TextBoxTextNormal, ParseSkinAttribute<PColor>(root, "color_text_box_text_normal"));
     SetColor(PGUIColorID::TextBoxTextReadOnly, ParseSkinAttribute<PColor>(root, "color_text_box_text_read_only"));
     SetColor(PGUIColorID::TextBoxTextDisabled, ParseSkinAttribute<PColor>(root, "color_text_box_text_disabled"));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PSkinnableGUIStyle::LoadElements(const PPath& directory, PApplication* application)
+{
+    PPath path(directory);
+    path.Append("Elements.xml");
+    PXMLDocument document;
+    if (!document.Load(path.GetPath())) {
+        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, PString::format_string("Unable to load elements '{}'", path.GetPath()));
+    }
+    const pugi::xml_node root = document.GetDocumentElement();
+    if (std::string_view(root.name()) != "Elements") {
+        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Elements.xml must have an Elements root element");
+    }
+    static constexpr std::array<const char*, std::to_underlying(PGUIElementID::Count)> ELEMENT_NAMES = {"Panel", "Item"};
+    static constexpr std::array<const char*, ELEMENT_STATES.size()> APPEARANCE_NAMES = {
+        "Normal", "Hovered", "Pressed", "Selected", "SelectedHovered", "SelectedPressed"
+    };
+    for (size_t elementIndex = 0; elementIndex < ELEMENT_NAMES.size(); ++elementIndex)
+    {
+        const pugi::xml_node node = root.child(ELEMENT_NAMES[elementIndex]);
+        const PRect insets = ParseSkinAttribute<PRect>(node, "content_insets");
+        if (!PMath::is_finite(insets.left) || !PMath::is_finite(insets.top) || !PMath::is_finite(insets.right) || !PMath::is_finite(insets.bottom)
+            || insets.left < 0.0f || insets.top < 0.0f || insets.right < 0.0f || insets.bottom < 0.0f) {
+            PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Element content insets must be finite and nonnegative");
+        }
+        for (size_t stateIndex = 0; stateIndex < ELEMENT_STATES.size(); ++stateIndex)
+        {
+            PGUIElementAppearance& appearance = m_Elements[elementIndex][stateIndex];
+            appearance = PGUIStyle::GetElementAppearance(PGUIElementID(elementIndex), ELEMENT_STATES[stateIndex]);
+            appearance.Background = LoadAppearance(node.child(APPEARANCE_NAMES[stateIndex]), directory, application).Background;
+            appearance.ContentInsets = insets;
+        }
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////

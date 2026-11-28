@@ -122,8 +122,8 @@ private:
         }
     }
 
-    static constexpr std::array<const char*, 11> FILE_NAMES = {
-        "Style.xml", "Button.xml", "CheckBox.xml", "RadioButton.xml", "Slider.xml",
+    static constexpr std::array<const char*, 12> FILE_NAMES = {
+        "Style.xml", "Elements.xml", "Button.xml", "CheckBox.xml", "RadioButton.xml", "Slider.xml",
         "ScrollBar.xml", "TabView.xml", "DropdownMenu.xml", "GroupView.xml", "ProgressBar.xml", "TextBox.xml"
     };
 

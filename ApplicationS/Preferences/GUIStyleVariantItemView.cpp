@@ -5,7 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
-#include <optional>
 #include <utility>
 
 #include <GUI/Style/GUIStyle.h>
@@ -22,12 +21,13 @@ namespace guistylepreferences
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-GUIStyleVariantItemView::GUIStyleVariantItemView() : PGroupView(PString::zero, PViewFlag::WillDraw | PViewFlag::FullUpdateOnResize)
+GUIStyleVariantItemView::GUIStyleVariantItemView() : PView(PString::zero, PViewFlag::WillDraw | PViewFlag::FullUpdateOnResize)
 {
     PViewFactory::Get().LoadView(ptr_tmp_cast(this), "Preferences/GUIStyleVariantItemView.xml");
+    FindChild("content", m_ContentView);
     FindChild("preview", m_PreviewView);
     FindChild("name", m_NameView);
-    if (m_PreviewView == nullptr || m_NameView == nullptr) {
+    if (m_ContentView == nullptr || m_PreviewView == nullptr || m_NameView == nullptr) {
         PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Failed to load GUI style list item layout");
     }
     OnStyleChanged();
@@ -39,8 +39,17 @@ GUIStyleVariantItemView::GUIStyleVariantItemView() : PGroupView(PString::zero, P
 
 void GUIStyleVariantItemView::OnStyleChanged()
 {
-    PGroupView::OnStyleChanged();
-    UpdateSelection(m_IsSelected, m_IsHighlighted);
+    PView::OnStyleChanged();
+    UpdateAppearance();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void GUIStyleVariantItemView::OnPaint(const PRect& updateRect)
+{
+    DrawElement(PGUIElementID::Item, updateRect, m_ElementStates);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -49,7 +58,7 @@ void GUIStyleVariantItemView::OnStyleChanged()
 
 void GUIStyleVariantItemView::AttachedToScreen()
 {
-    PGroupView::AttachedToScreen();
+    PView::AttachedToScreen();
     UpdatePreview();
 }
 
@@ -60,7 +69,7 @@ void GUIStyleVariantItemView::AttachedToScreen()
 void GUIStyleVariantItemView::DetachedFromScreen()
 {
     m_PreviewView->ClearBitmap();
-    PGroupView::DetachedFromScreen();
+    PView::DetachedFromScreen();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -82,27 +91,30 @@ void GUIStyleVariantItemView::SetData(Ptr<const GUIStyleVariantItemData> item, b
 
 void GUIStyleVariantItemView::UpdateSelection(bool isSelected, bool isHighlighted)
 {
-    m_IsSelected = isSelected;
-    m_IsHighlighted = isHighlighted;
-    if (isSelected && isHighlighted) {
-        SetBackgroundBrush(PNamedColors::darkblue);
-    } else if (isSelected) {
-        SetBackgroundBrush(PNamedColors::royalblue);
-    } else if (isHighlighted) {
-        SetBackgroundBrush(PNamedColors::lightblue);
-    } else {
-        SetBackgroundBrush(PGUIColorID::Background);
-    }
+    m_ElementStates = PGUIElementStates::zero;
     if (isSelected) {
-        m_NameView->SetTextColor(PColor(PNamedColors::white));
-    } else if (isHighlighted) {
-        m_NameView->SetTextColor(PColor(PNamedColors::black));
-    } else {
-        m_NameView->SetTextColor(std::nullopt);
+        m_ElementStates |= PGUIElementState::Selected;
     }
+    if (isHighlighted) {
+        m_ElementStates |= PGUIElementState::Pressed;
+    }
+    UpdateAppearance();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void GUIStyleVariantItemView::UpdateAppearance()
+{
+    const PGUIElementAppearance appearance = GetElementAppearance(PGUIElementID::Item, m_ElementStates);
+    SetBackgroundBrush(appearance.Background);
+    SetBackgroundBrushOrigin(GetBounds().TopLeft());
+    if (m_ContentView->GetBorders() != appearance.ContentInsets) {
+        m_ContentView->SetBorders(appearance.ContentInsets);
+    }
+    m_NameView->SetTextColor(appearance.Foreground);
     Invalidate();
-    m_NameView->Invalidate();
-    m_PreviewView->Invalidate();
 }
 
 ///////////////////////////////////////////////////////////////////////////////

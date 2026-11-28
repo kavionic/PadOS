@@ -12,8 +12,9 @@
 #include <functional>
 #include <tuple>
 
-#include <Utils/TypeTraits.h>
+#include <GUI/Style/GUIStyle.h>
 #include <GUI/Widgets/Control.h>
+#include <Utils/TypeTraits.h>
 
 
 class PScrollView;
@@ -60,6 +61,9 @@ public:
 
     virtual void OnStyleChanged() override;
     virtual void OnLayoutChanged() override;
+
+    void SetContentBackground(PGUIColorID colorID);
+    PGUIColorID GetContentBackground() const noexcept { return m_ContentBackground; }
 
     virtual void Clear() = 0;
 
@@ -149,6 +153,7 @@ private:
     void SlotContentViewPointerCancel(PView* view, PPointerID pointerID, const PPoint& position, const PPointerEvent& motionEvent, PEventPhase phase);
 
     Ptr<PScrollView>         m_ScrollView;
+    PGUIColorID             m_ContentBackground = PGUIColorID::Background;
 
     std::set<size_t>        m_SelectedItems;
     size_t                  m_HighlightedItem = INVALID_INDEX;

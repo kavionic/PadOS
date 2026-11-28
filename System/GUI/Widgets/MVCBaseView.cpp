@@ -46,7 +46,7 @@ PMVCBaseView::PMVCBaseView(PViewFactoryContext& context, const pugi::xml_node& x
 void PMVCBaseView::OnStyleChanged()
 {
     PControl::OnStyleChanged();
-    m_ContentView->SetBackgroundBrush(PGUIColorID::Background);
+    m_ContentView->SetBackgroundBrush(m_ContentBackground);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -58,6 +58,19 @@ void PMVCBaseView::OnLayoutChanged()
     PControl::OnLayoutChanged();
 
     m_ScrollView->RefreshLayout();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PMVCBaseView::SetContentBackground(PGUIColorID colorID)
+{
+    if (colorID != m_ContentBackground)
+    {
+        m_ContentView->SetBackgroundBrush(colorID);
+        m_ContentBackground = colorID;
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -388,7 +401,7 @@ void PMVCBaseView::Construct()
 {
     m_ScrollView = ptr_new<PScrollView>();
     m_ContentView = ptr_new<PView>(PString::zero, PViewFlag::WillDraw);
-    m_ContentView->SetBackgroundBrush(PGUIColorID::Background);
+    m_ContentView->SetBackgroundBrush(m_ContentBackground);
 
     m_ContentView->VFCalculateContentSize.Connect(this, &PView::GetContentSize);
     m_ContentView->SignalFrameSized.Connect(this, &PMVCBaseView::OnContentViewFrameSized);

@@ -7,9 +7,10 @@
 
 #pragma once
 
+#include <GUI/Style/GUIElementAppearance.h>
 #include <GUI/Style/GUIStyleInfo.h>
+#include <GUI/View.h>
 #include <GUI/Widgets/BitmapView.h>
-#include <GUI/Widgets/GroupView.h>
 #include <GUI/Widgets/TextView.h>
 
 namespace guistylepreferences
@@ -21,11 +22,12 @@ struct GUIStyleVariantItemData : PtrTarget
     PGUIStyleVariantInfo Variant;
 };
 
-class GUIStyleVariantItemView : public PGroupView
+class GUIStyleVariantItemView : public PView
 {
 public:
     GUIStyleVariantItemView();
     virtual void OnStyleChanged() override;
+    virtual void OnPaint(const PRect& updateRect) override;
     virtual void AttachedToScreen() override;
     virtual void DetachedFromScreen() override;
 
@@ -33,13 +35,14 @@ public:
     void UpdateSelection(bool isSelected, bool isHighlighted);
 
 private:
+    void UpdateAppearance();
     void UpdatePreview();
 
     Ptr<const GUIStyleVariantItemData> m_Item;
+    Ptr<PView> m_ContentView;
     Ptr<PBitmapView> m_PreviewView;
     Ptr<PTextView> m_NameView;
-    bool m_IsSelected = false;
-    bool m_IsHighlighted = false;
+    PGUIElementStates m_ElementStates;
 };
 
 } // namespace guistylepreferences

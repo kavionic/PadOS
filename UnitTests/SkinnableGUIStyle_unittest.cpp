@@ -6,6 +6,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <string_view>
@@ -1647,5 +1648,94 @@ TEST(SkinnableGUIStyle, TabViewMetricsAreDataDrivenAndSharedImagesRemainUnchange
         EXPECT_NE(tabViewRenderer.GetContext(), otherTabViewRenderer.GetContext());
         EXPECT_EQ(image.GetDescription(), description);
         application.Sync();
+    });
+}
+
+TEST(SkinnableGUIStyle, RoundedElementSurfacesRemainSharedAcrossStatesAndViewSizes)
+{
+    RunGUITest([](PApplication& application)
+    {
+        const std::array<std::pair<PGUIElementStates, PGUIColorID>, 6> APPEARANCES = {{
+            {PGUIElementStates::zero, PGUIColorID::BackgroundL2},
+            {PGUIElementState::Hovered, PGUIColorID::BackgroundHovered},
+            {PGUIElementState::Pressed, PGUIColorID::BackgroundPressed},
+            {PGUIElementState::Selected, PGUIColorID::BackgroundSelected},
+            {PGUIElementState::Selected | PGUIElementState::Hovered, PGUIColorID::BackgroundSelectedHovered},
+            {PGUIElementState::Selected | PGUIElementState::Pressed, PGUIColorID::BackgroundSelectedPressed}
+        }};
+        Ptr<PView> first = ptr_new<PView>("first_element", PViewFlag::WillDraw);
+        Ptr<PView> second = ptr_new<PView>("second_element", PViewFlag::WillDraw);
+        first->Hide();
+        second->Hide();
+        ASSERT_TRUE(application.AddView(first, PViewDockType::TopLevelView));
+        PScopeExit removeFirst([&application, &first] { application.RemoveView(first); });
+        ASSERT_TRUE(application.AddView(second, PViewDockType::TopLevelView));
+        PScopeExit removeSecond([&application, &second] { application.RemoveView(second); });
+        for (const char* theme : {"Normal", "Dark"})
+        {
+            const PPath directory(PStandardPaths::GetPath(PStandardPath::GUI, PString::format_string("Styles/Skinned/{}", theme)));
+            const Ptr<const PSkinnableGUIStyle> style = ptr_new<PSkinnableGUIStyle>(directory, &application);
+            application.SetGUIStyle(style);
+            for (PGUIElementID element : {PGUIElementID::Panel, PGUIElementID::Item})
+            {
+                for (const auto& [state, backgroundRole] : APPEARANCES)
+                {
+                    const PGUIElementAppearance appearance = first->GetElementAppearance(element, state);
+                    const PImage image = appearance.Background.GetImage();
+                    ASSERT_TRUE(image.IsValid());
+                    const PImageDescription description = image.GetDescription();
+                    EXPECT_EQ(image.GetLayoutMode(), PImageLayoutMode::ViewRelative);
+                    EXPECT_EQ(image.GetLayoutSize(), PPoint(1.0f, 1.0f));
+                    EXPECT_EQ(appearance.ContentInsets, PRect(8.0f, 8.0f, 8.0f, 8.0f));
+                    const Ptr<const PBitmap> bitmap = image.GetBitmap();
+                    ASSERT_NE(bitmap, nullptr);
+                    ASSERT_EQ(bitmap->GetColorSpace(), PEColorSpace::RGBA32);
+                    const PBitmapRasterRO raster = bitmap->LockRaster();
+                    const uint32_t* pixels = reinterpret_cast<const uint32_t*>(raster.Get());
+                    const size_t centerX = size_t(bitmap->GetBounds().Width() / 2);
+                    const size_t centerY = size_t(bitmap->GetBounds().Height() / 2);
+                    const size_t stride = size_t(bitmap->GetBytesPerRow()) / sizeof(uint32_t);
+                    EXPECT_EQ(PColor::FromRGB32A(pixels[0]).GetAlpha(), 0);
+                    const PGUIColorID centerRole = (element == PGUIElementID::Panel && state == PGUIElementStates::zero)
+                        ? PGUIColorID::BackgroundL1 : backgroundRole;
+                    EXPECT_EQ(PColor::FromRGB32A(pixels[centerY * stride + centerX]), style->GetColor(centerRole));
+                    first->SetFrame(PRect::FromSize(120.0f, 48.0f));
+                    second->SetFrame(PRect::FromSize(240.0f, 112.0f));
+                    first->SetBackgroundBrushOrigin(PPoint(5.0f, 7.0f));
+                    first->DrawElement(element, first->GetBounds(), state);
+                    second->DrawElement(element, second->GetBounds(), state);
+                    first->SetFrame(PRect::FromSize(176.0f, 80.0f));
+                    first->DrawElement(element, first->GetBounds(), state);
+                    EXPECT_EQ(first->GetBackgroundBrush(), appearance.Background);
+                    EXPECT_EQ(second->GetBackgroundBrush(), appearance.Background);
+                    EXPECT_EQ(first->GetBackgroundBrushOrigin(), first->GetBounds().TopLeft());
+                    EXPECT_EQ(first->GetBackgroundBrush().GetImage(), image);
+                    EXPECT_EQ(second->GetBackgroundBrush().GetImage(), image);
+                    EXPECT_EQ(image.GetDescription(), description);
+                    EXPECT_EQ(second->GetElementAppearance(element, state).ContentInsets, appearance.ContentInsets);
+                }
+            }
+            const PGUIElementStates selectedPressed(PGUIElementState::Selected, PGUIElementState::Hovered, PGUIElementState::Pressed);
+            const PGUIElementAppearance appearance = first->GetElementAppearance(PGUIElementID::Item, selectedPressed);
+            EXPECT_EQ(appearance.Foreground, style->GetColor(PGUIColorID::ForegroundSelectedPressed));
+        }
+        application.Sync();
+    });
+}
+
+TEST(SkinnableGUIStyle, ElementSkinsRejectInvalidInsetsAndMissingInteractionStates)
+{
+    RunGUITest([](PApplication& application)
+    {
+        PSkinnableGUIStyleTestDirectory directory("InvalidElementsTest");
+        for (const char* insets : {"Rect(-1, 8, 8, 8)", "Rect(8, nan, 8, 8)", "Rect(8, 8, inf, 8)"})
+        {
+            directory.WriteFile("Elements.xml", [insets](pugi::xml_node root) { root.child("Item").attribute("content_insets").set_value(insets); });
+            EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+        }
+        directory.WriteFile("Elements.xml", [](pugi::xml_node root) { root.child("Item").remove_child("SelectedPressed"); });
+        EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+        directory.WriteFile("Elements.xml");
+        EXPECT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
     });
 }

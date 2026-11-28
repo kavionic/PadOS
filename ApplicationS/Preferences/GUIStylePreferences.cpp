@@ -41,6 +41,7 @@ private:
     void UpdateEnabledState();
     void ShowError(const PString& action, PErrorCode error);
 
+    Ptr<PView> m_ListFrame;
     Ptr<PMVCListView> m_StyleList;
     Ptr<PButton> m_ApplyButton;
     Ptr<PTextView> m_StatusView;
@@ -71,13 +72,15 @@ private:
 GUIStylePreferencesView::GUIStylePreferencesView() : PView("gui_style_preferences")
 {
     PViewFactory::Get().LoadView(ptr_tmp_cast(this), "Preferences/GUIStylePreferencesView.xml");
+    FindChild("styles_frame", m_ListFrame);
     FindChild("styles", m_StyleList);
     FindChild("apply", m_ApplyButton);
     FindChild("status", m_StatusView);
     Ptr<PButton> closeButton = FindChild<PButton>("close");
-    if (m_StyleList == nullptr || m_ApplyButton == nullptr || m_StatusView == nullptr || closeButton == nullptr) {
+    if (m_ListFrame == nullptr || m_StyleList == nullptr || m_ApplyButton == nullptr || m_StatusView == nullptr || closeButton == nullptr) {
         PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Failed to load GUI style preferences layout");
     }
+    m_ListFrame->VFPaint.Connect(this, [](PView* view, const PRect& updateRect) { view->DrawElement(PGUIElementID::Panel, updateRect); });
     m_StyleList->VFCreateItemWidget.Connect(this, []() { return ptr_new<GUIStyleVariantItemView>(); });
     m_StyleList->VFUpdateItemWidget.Connect(this, [](Ptr<PView> widget, Ptr<const PtrTarget> item, bool isSelected, bool isHighlighted)
     {
@@ -103,6 +106,11 @@ void GUIStylePreferencesView::OnStyleChanged()
 {
     PView::OnStyleChanged();
     SetBackgroundBrush(PGUIColorID::Background);
+    const PGUIElementAppearance appearance = m_ListFrame->GetElementAppearance(PGUIElementID::Panel);
+    m_ListFrame->SetBackgroundBrush(appearance.Background);
+    m_ListFrame->SetBackgroundBrushOrigin(m_ListFrame->GetBounds().TopLeft());
+    m_StyleList->SetBorders(appearance.ContentInsets);
+    m_StyleList->SetContentBackground(PGUIColorID::BackgroundL1);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

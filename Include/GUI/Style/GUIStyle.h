@@ -10,7 +10,7 @@
 #include <array>
 #include <utility>
 
-#include <GUI/Brush.h>
+#include <GUI/Style/GUIElementAppearance.h>
 #include <GUI/Style/ViewRenderer.h>
 
 enum class PGUIColorID : uint8_t
@@ -19,6 +19,20 @@ enum class PGUIColorID : uint8_t
     Foreground,
     // Flat background color; the corresponding brush may be textured.
     Background,
+    BackgroundL1,
+    BackgroundL2,
+    BackgroundL3,
+    ElementBorder,
+    BackgroundHovered,
+    BackgroundPressed,
+    BackgroundSelected,
+    BackgroundSelectedHovered,
+    BackgroundSelectedPressed,
+    ForegroundHovered,
+    ForegroundPressed,
+    ForegroundSelected,
+    ForegroundSelectedHovered,
+    ForegroundSelectedPressed,
     ForegroundDisabled,
     GroupLabel,
 
@@ -93,6 +107,12 @@ public:
 
     PColor GetColor(PGUIColorID colorID) const { return m_Colors[std::to_underlying(colorID)]; }
 
+    virtual PGUIElementAppearance GetElementAppearance(PGUIElementID element, PGUIElementStates state = PGUIElementStates::zero) const;
+
+    // Elements occupy the target bounds; updateRect only limits repainting.
+    // Bind the appearance background when state changes, before child repaints.
+    virtual void DrawElement(PView& target, PGUIElementID element, const PRect& updateRect, PGUIElementStates state = PGUIElementStates::zero) const;
+
     static Ptr<const PViewRenderer> CreateDefaultRenderer(PGUIComponentID componentID);
 
     // Configure renderers before binding views; existing bindings retain their renderer.
@@ -109,6 +129,18 @@ public:
     }
 
 protected:
+    static constexpr std::array<PGUIElementStates, 6> ELEMENT_STATES = {
+        PGUIElementStates::zero,
+        PGUIElementState::Hovered,
+        PGUIElementState::Pressed,
+        PGUIElementState::Selected,
+        PGUIElementState::Selected | PGUIElementState::Hovered,
+        PGUIElementState::Selected | PGUIElementState::Pressed
+    };
+
+    // Pressed takes precedence over hovered; selection remains independent.
+    static size_t GetElementStateIndex(PGUIElementStates state);
+
     // Configure colors and optional brushes during construction, before the style is installed.
     void SetColor(PGUIColorID colorID, PColor color) { m_Colors[std::to_underlying(colorID)] = color; }
     void SetBrush(PGUIColorID colorID, PBrush brush) { m_Brushes[std::to_underlying(colorID)] = std::move(brush); }

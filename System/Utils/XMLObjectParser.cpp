@@ -11,10 +11,12 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <iterator>
 
 #include <Math/Rect.h>
 #include <GUI/Color.h>
+#include <GUI/ColorTransform.h>
 #include <GUI/LayoutNode.h>
 #include <GUI/GUIDefines.h>
 #include <Utils/UTF8Utils.h>
@@ -71,6 +73,41 @@ bool parse(const char* text, PColor& value)
         return false;
     }
     value = PColor::FromRGB32(color);
+    return true;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+bool parse(const char* text, PColorTransform& value)
+{
+    std::array<float, 12> matrix;
+    int parsedLength = 0;
+    const int parsedCount = std::sscanf(
+        text,
+        " ColorTransform( %f , %f , %f , %f , %f , %f , %f , %f , %f , %f , %f , %f ) %n",
+        &matrix[0],
+        &matrix[1],
+        &matrix[2],
+        &matrix[3],
+        &matrix[4],
+        &matrix[5],
+        &matrix[6],
+        &matrix[7],
+        &matrix[8],
+        &matrix[9],
+        &matrix[10],
+        &matrix[11],
+        &parsedLength);
+    if (parsedCount != int(matrix.size()) || parsedLength == 0 || text[parsedLength] != '\0') {
+        return false;
+    }
+    const PColorTransform transform(matrix);
+    if (!transform.IsFinite()) {
+        return false;
+    }
+    value = transform;
     return true;
 }
 

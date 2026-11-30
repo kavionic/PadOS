@@ -10,6 +10,7 @@
 #include <array>
 #include <utility>
 
+#include <GUI/ColorTransform.h>
 #include <GUI/Style/GUIElementAppearance.h>
 #include <GUI/Style/ViewRenderer.h>
 
@@ -96,6 +97,20 @@ enum class PGUIColorID : uint8_t
     Count
 };
 
+// Independent effects applied to the chosen base colors and artwork.
+enum class PGUIColorTransformID : uint8_t
+{
+    ForegroundHovered,
+    ForegroundPressed,
+    ForegroundSelected,
+    ForegroundDisabled,
+    BackgroundHovered,
+    BackgroundPressed,
+    BackgroundSelected,
+    BackgroundDisabled,
+    Count
+};
+
 class PGUIStyle : public PtrTarget
 {
 public:
@@ -106,6 +121,9 @@ public:
     PBrush GetBrush(PGUIColorID colorID) const;
 
     PColor GetColor(PGUIColorID colorID) const { return m_Colors[std::to_underlying(colorID)]; }
+
+    // Unconfigured effects are identity. Renderers choose where to apply and compose them.
+    const PColorTransform& GetColorTransform(PGUIColorTransformID transformID) const { return m_ColorTransforms[std::to_underlying(transformID)]; }
 
     virtual PGUIElementAppearance GetElementAppearance(PGUIElementID element, PGUIElementStates state = PGUIElementStates::zero) const;
 
@@ -141,13 +159,18 @@ protected:
     // Pressed takes precedence over hovered; selection remains independent.
     static size_t GetElementStateIndex(PGUIElementStates state);
 
-    // Configure colors and optional brushes during construction, before the style is installed.
+    // Configure colors, optional brushes and transforms during construction, before the style is installed.
     void SetColor(PGUIColorID colorID, PColor color) { m_Colors[std::to_underlying(colorID)] = color; }
     void SetBrush(PGUIColorID colorID, PBrush brush) { m_Brushes[std::to_underlying(colorID)] = std::move(brush); }
+    void SetColorTransform(PGUIColorTransformID transformID, const PColorTransform& transform)
+    {
+        m_ColorTransforms[std::to_underlying(transformID)] = transform;
+    }
 
 private:
     WeakPtr<PApplication> m_Application;
     std::array<PColor, std::to_underlying(PGUIColorID::Count)> m_Colors;
+    std::array<PColorTransform, std::to_underlying(PGUIColorTransformID::Count)> m_ColorTransforms;
     mutable std::array<PBrush, std::to_underlying(PGUIColorID::Count)> m_Brushes;
     mutable std::array<Ptr<const PViewRenderer>, std::to_underlying(PGUIComponentID::Count)> m_Renderers;
 };

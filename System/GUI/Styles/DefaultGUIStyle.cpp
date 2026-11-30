@@ -93,6 +93,46 @@ PDefaultGUIStyle::PDefaultGUIStyle(PApplication* application) : PGUIStyle(applic
     SetColor(PGUIColorID::TextBoxTextNormal, PColor(PNamedColors::black));
     SetColor(PGUIColorID::TextBoxTextReadOnly, PColor(PNamedColors::black));
     SetColor(PGUIColorID::TextBoxTextDisabled, PColor(PNamedColors::dimgray));
+
+    // Disabled effects desaturate and reduce contrast for foregrounds and surfaces independently.
+    SetColorTransform(PGUIColorTransformID::ForegroundHovered, PColorTransform::identity);
+    SetColorTransform(PGUIColorTransformID::ForegroundPressed, PColorTransform::identity);
+    SetColorTransform(PGUIColorTransformID::ForegroundSelected, PColorTransform::identity);
+    SetColorTransform(
+        PGUIColorTransformID::ForegroundDisabled,
+        PColorTransform({
+            0.07441f, 0.25032f, 0.02527f, 0.5f,
+            0.07441f, 0.25032f, 0.02527f, 0.5f,
+            0.07441f, 0.25032f, 0.02527f, 0.5f
+        }));
+    SetColorTransform(
+        PGUIColorTransformID::BackgroundHovered,
+        PColorTransform({
+            0.9f, 0.0f, 0.0f, 0.11f,
+            0.0f, 0.9f, 0.0f, 0.14f,
+            0.0f, 0.0f, 0.9f, 0.17f
+        }));
+    SetColorTransform(
+        PGUIColorTransformID::BackgroundPressed,
+        PColorTransform({
+            0.85f, 0.0f, 0.0f, 0.0f,
+            0.0f, 0.85f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.85f, 0.0f
+        }));
+    SetColorTransform(
+        PGUIColorTransformID::BackgroundSelected,
+        PColorTransform({
+            0.85f, 0.0f, 0.0f, 0.03f,
+            0.0f, 0.85f, 0.0f, 0.1f,
+            0.0f, 0.0f, 0.85f, 0.17f
+        }));
+    SetColorTransform(
+        PGUIColorTransformID::BackgroundDisabled,
+        PColorTransform({
+            0.1063f, 0.3576f, 0.0361f, 0.33f,
+            0.1063f, 0.3576f, 0.0361f, 0.33f,
+            0.1063f, 0.3576f, 0.0361f, 0.33f
+        }));
 }
 
 ///////////////////////////////////////////////////////////////////////////////

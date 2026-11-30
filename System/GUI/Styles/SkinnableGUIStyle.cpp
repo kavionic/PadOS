@@ -551,6 +551,7 @@ void PSkinnableGUIStyle::LoadStyle(const PPath& directory, PApplication* applica
         PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Style.xml must have a Style root element");
     }
     LoadPalette(root);
+    LoadColorTransforms(root);
     const PString texture = root.attribute("background_texture").as_string();
     if (!texture.empty())
     {
@@ -645,6 +646,30 @@ void PSkinnableGUIStyle::LoadPalette(const pugi::xml_node& root)
     SetColor(PGUIColorID::TextBoxTextNormal, ParseSkinAttribute<PColor>(root, "color_text_box_text_normal"));
     SetColor(PGUIColorID::TextBoxTextReadOnly, ParseSkinAttribute<PColor>(root, "color_text_box_text_read_only"));
     SetColor(PGUIColorID::TextBoxTextDisabled, ParseSkinAttribute<PColor>(root, "color_text_box_text_disabled"));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PSkinnableGUIStyle::LoadColorTransforms(const pugi::xml_node& root)
+{
+    static constexpr std::array<const char*, std::to_underlying(PGUIColorTransformID::Count)> ATTRIBUTE_NAMES = {
+        "transform_foreground_hovered",
+        "transform_foreground_pressed",
+        "transform_foreground_selected",
+        "transform_foreground_disabled",
+        "transform_background_hovered",
+        "transform_background_pressed",
+        "transform_background_selected",
+        "transform_background_disabled"
+    };
+    for (size_t index = 0; index < ATTRIBUTE_NAMES.size(); ++index)
+    {
+        if (root.attribute(ATTRIBUTE_NAMES[index])) {
+            SetColorTransform(PGUIColorTransformID(index), ParseSkinAttribute<PColorTransform>(root, ATTRIBUTE_NAMES[index]));
+        }
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -15,6 +15,7 @@
 
 #include <GUI/ColorTransform.h>
 #include <RPC/ArgumentPacker.h>
+#include <Utils/XMLObjectParser.h>
 
 static_assert(std::is_trivially_copyable_v<PColorTransform>);
 static_assert(sizeof(PColorTransform) == 52);
@@ -174,4 +175,49 @@ TEST(PColorTransform, ExtremeArithmeticClampsBeforeIntegerConversion)
     });
     EXPECT_TRUE(transform.IsFinite());
     EXPECT_EQ(transform.Transform(PColor(255, 255, 255, 83)).GetColor32(), PColor(255, 0, 255, 83).GetColor32());
+}
+
+TEST(PColorTransform, XMLParserPreservesMatrixOrderAndIdentityState)
+{
+    const std::array<float, 12> matrix = {
+        1.0f, 2.0f, 3.0f, 0.25f,
+        4.0f, 5.0f, 6.0f, -0.5f,
+        7.0f, 8.0f, 9.0f, 0.125f
+    };
+    PColorTransform transform;
+    ASSERT_TRUE(p_xml_object_parser::parse(" \tColorTransform(1, 2, 3, 0.25, 4, 5, 6, -0.5, 7, 8, 9, 0.125)\n", transform));
+    EXPECT_EQ(transform.GetMatrix(), matrix);
+    EXPECT_FALSE(transform.IsIdentity());
+    EXPECT_TRUE(transform.IsFinite());
+
+    ASSERT_TRUE(p_xml_object_parser::parse("ColorTransform(1e0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1, 0)", transform));
+    EXPECT_EQ(transform, PColorTransform::identity);
+    EXPECT_TRUE(transform.IsIdentity());
+}
+
+TEST(PColorTransform, XMLParserRejectsInvalidMatricesWithoutChangingTheOutput)
+{
+    const PColorTransform original(std::array<float, 12>{
+        1.0f, 0.0f, 0.0f, 0.25f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f
+    });
+    for (const char* text : {
+        "",
+        "Matrix(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)",
+        "ColorTransform(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)",
+        "ColorTransform(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0)",
+        "ColorTransform(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0",
+        "ColorTransform(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) trailing",
+        "ColorTransform(1 0 0 0 0 1 0 0 0 0 1 0)",
+        "ColorTransform(nan, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)",
+        "ColorTransform(1, 0, 0, 0, 0, inf, 0, 0, 0, 0, 1, 0)",
+        "ColorTransform(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -inf)",
+        "ColorTransform(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1e39, 0)"})
+    {
+        SCOPED_TRACE(text);
+        PColorTransform transform = original;
+        EXPECT_FALSE(p_xml_object_parser::parse(text, transform));
+        EXPECT_EQ(transform, original);
+    }
 }

@@ -277,6 +277,7 @@ private:
     static void ValidateProgressBarSkin(const PProgressBarSkin& skin);
     void LoadStyle(const PPath& directory, PApplication* application);
     void LoadPalette(const pugi::xml_node& root);
+    void LoadColorTransforms(const pugi::xml_node& root);
     void LoadElements(const PPath& directory, PApplication* application);
     static PButtonSkin LoadButtonSkin(const PPath& directory, PApplication* application);
     static PCheckBoxSkin LoadCheckBoxSkin(const PPath& directory, PApplication* application);

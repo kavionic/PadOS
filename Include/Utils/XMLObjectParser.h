@@ -18,6 +18,7 @@
 #include "Ptr/Ptr.h"
 
 struct PColor;
+class PColorTransform;
 class PLayoutNode;
 class PPoint;
 class PRect;
@@ -43,6 +44,9 @@ bool parse(const char* text, bool& value);
 bool parse(const char* text, PString& value);
 // Colors use #RRGGBB notation.
 bool parse(const char* text, PColor& value);
+// ColorTransform(m00, m01, m02, offsetR, ...) uses twelve row-major
+// coefficients with normalized offsets. Only finite coefficients are accepted.
+bool parse(const char* text, PColorTransform& value);
 bool parse(const char* text, PPoint& value);
 bool parse(const char* text, PRect& value);
 bool parse(const char* text, Ptr<PLayoutNode>& value);

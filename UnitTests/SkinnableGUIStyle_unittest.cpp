@@ -11,6 +11,7 @@
 #include <cstring>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include <GUI/BitmapLoader.h>
 #include <GUI/Style/ButtonStyleData.h>
@@ -173,6 +174,71 @@ TEST(SkinnableGUIStyle, StyleColorsRemainAvailableWithAndWithoutBackgroundTextur
             if (!textured) {
                 EXPECT_EQ(background.GetColor(), style.GetColor(PGUIColorID::Background));
             }
+        }
+    });
+}
+
+TEST(SkinnableGUIStyle, XMLColorTransformsLoadEachNamedEffectAndDefaultToIdentity)
+{
+    RunGUITest([](PApplication& application)
+    {
+        constexpr std::array<std::pair<const char*, PGUIColorTransformID>, 8> TRANSFORM_ATTRIBUTES = {{
+            {"transform_foreground_hovered", PGUIColorTransformID::ForegroundHovered},
+            {"transform_foreground_pressed", PGUIColorTransformID::ForegroundPressed},
+            {"transform_foreground_selected", PGUIColorTransformID::ForegroundSelected},
+            {"transform_foreground_disabled", PGUIColorTransformID::ForegroundDisabled},
+            {"transform_background_hovered", PGUIColorTransformID::BackgroundHovered},
+            {"transform_background_pressed", PGUIColorTransformID::BackgroundPressed},
+            {"transform_background_selected", PGUIColorTransformID::BackgroundSelected},
+            {"transform_background_disabled", PGUIColorTransformID::BackgroundDisabled}
+        }};
+        PSkinnableGUIStyleTestDirectory directory("StyleColorTransformsTest");
+        for (bool explicitTransforms : {true, false})
+        {
+            directory.WriteFile("Style.xml", [&TRANSFORM_ATTRIBUTES, explicitTransforms](pugi::xml_node root)
+            {
+                for (size_t index = 0; index < TRANSFORM_ATTRIBUTES.size(); ++index)
+                {
+                    const char* name = TRANSFORM_ATTRIBUTES[index].first;
+                    root.remove_attribute(name);
+                    if (explicitTransforms)
+                    {
+                        const float offset = float(index + 1) / 16.0f;
+                        const PString matrix = PString::format_string("ColorTransform(1, 0, 0, {}, 0, 1, 0, 0, 0, 0, 1, 0)", offset);
+                        root.append_attribute(name).set_value(matrix.c_str());
+                    }
+                }
+            });
+            const PSkinnableGUIStyle style(directory.GetPath(), &application);
+            for (size_t index = 0; index < TRANSFORM_ATTRIBUTES.size(); ++index)
+            {
+                SCOPED_TRACE(TRANSFORM_ATTRIBUTES[index].first);
+                std::array<float, 12> expected = PColorTransform::identity.GetMatrix();
+                if (explicitTransforms) {
+                    expected[3] = float(index + 1) / 16.0f;
+                }
+                const PColorTransform& transform = style.GetColorTransform(TRANSFORM_ATTRIBUTES[index].second);
+                EXPECT_EQ(transform.GetMatrix(), expected);
+                EXPECT_EQ(transform.IsIdentity(), !explicitTransforms);
+                EXPECT_TRUE(transform.IsFinite());
+            }
+        }
+    });
+}
+
+TEST(SkinnableGUIStyle, XMLColorTransformsRejectMalformedPresentAttributes)
+{
+    RunGUITest([](PApplication& application)
+    {
+        PSkinnableGUIStyleTestDirectory directory("InvalidStyleColorTransformsTest");
+        for (const char* value : {"", "ColorTransform(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, nan)"})
+        {
+            directory.WriteFile("Style.xml", [value](pugi::xml_node root)
+            {
+                root.remove_attribute("transform_background_disabled");
+                root.append_attribute("transform_background_disabled").set_value(value);
+            });
+            EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
         }
     });
 }

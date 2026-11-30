@@ -25,6 +25,7 @@
 #include "GUI/GUIEvent.h"
 #include "GUI/Font.h"
 #include "GUI/Color.h"
+#include <GUI/ColorTransform.h>
 #include <GUI/Brush.h>
 #include <GUI/Style/GUIElementAppearance.h>
 #include "GUI/LayoutNode.h"
@@ -203,13 +204,13 @@ public:
     // A null region adds no constraint; an empty region clips all drawing.
     void            SetDrawingRegion(const PRegion& region);
     // A shared region must remain unchanged while bound to a view.
-    void            SetDrawingRegion(Ptr<const PRegion> region);
-    void            ClearDrawingRegion();
-    Ptr<const PRegion> GetDrawingRegion() const noexcept { return m_DrawingRegion; }
-    void            SetShapeRegion(const PRegion& region);
-    void            ClearShapeRegion();
+    void                SetDrawingRegion(Ptr<const PRegion> region);
+    void                ClearDrawingRegion();
+    Ptr<const PRegion>  GetDrawingRegion() const noexcept { return m_DrawingRegion; }
+    void                SetShapeRegion(const PRegion& region);
+    void                ClearShapeRegion();
     
-    virtual void    ToggleDepth() { Post<ASViewToggleDepth>(); }
+    virtual void        ToggleDepth() { Post<ASViewToggleDepth>(); }
 
     void                Invalidate(const PRect& rect);
     void                Invalidate();
@@ -225,9 +226,17 @@ public:
     void            HandlePointerEvent(const PPointerEvent& pointerEvent);
     
     void            SetFgColor(uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha = 255)   { SetFgColor(PColor(red, green, blue, alpha)); }
-    void            SetFgColor(PColor color)                                                     { if (color != m_FgColor) { m_FgColor = color; Post<ASViewSetFgColor>(color); } }
-    void            SetFgColor(PStandardColorID colorID)                                         { SetFgColor(pget_standard_color(colorID)); }
-    void            SetFgColor(PNamedColors colorID)                                             { SetFgColor(PColor(colorID)); }
+    void            SetFgColor(PColor color)                                                    { if (color != m_FgColor) { m_FgColor = color; Post<ASViewSetFgColor>(color); } }
+    void            SetFgColor(PStandardColorID colorID)                                        { SetFgColor(pget_standard_color(colorID)); }
+    void            SetFgColor(PNamedColors colorID)                                            { SetFgColor(PColor(colorID)); }
+
+    // Local transforms compose before ancestor transforms unless the corresponding IgnoreParent flag is set.
+    // ColorTransform applies to drawing sources; BackgroundColorTransform applies only to this view's background brush.
+    // Inherited backgrounds retain their owner's transform. Alpha is preserved, and RGB is transformed before blending.
+    const PColorTransform&  GetColorTransform() const noexcept { return m_ColorTransform; }
+    const PColorTransform&  GetBackgroundColorTransform() const noexcept { return m_BackgroundColorTransform; }
+    void                    SetColorTransform(const PColorTransform& transform);
+    void                    SetBackgroundColorTransform(const PColorTransform& transform);
 
     PBrush GetStandardBrush(PStandardColorID color) const;
     PBrush GetStandardBrush(PNamedColors color) const;
@@ -245,10 +254,10 @@ public:
 
     // Each origin is anchored in this view's content coordinates. Inheriting
     // views sample the owning ancestor's mapping, without applying their origin.
-    PPoint GetBackgroundBrushOrigin() const noexcept { return m_BackgroundBrushOrigin; }
-    PPoint GetDrawingBrushOrigin() const noexcept { return m_DrawingBrushOrigin; }
-    void SetBackgroundBrushOrigin(const PPoint& origin);
-    void SetBrushOrigin(const PPoint& origin);
+    PPoint  GetBackgroundBrushOrigin() const noexcept { return m_BackgroundBrushOrigin; }
+    PPoint  GetDrawingBrushOrigin() const noexcept { return m_DrawingBrushOrigin; }
+    void    SetBackgroundBrushOrigin(const PPoint& origin);
+    void    SetBrushOrigin(const PPoint& origin);
 
     // Zero selects a single-pixel pen that does not scale.
     void            SetPenWidth(float width)        { if (width != m_PenWidth) { m_PenWidth = width; Post<ASViewSetPenWidth>(width); } }
@@ -412,6 +421,10 @@ private:
         }
     }        
 
+    void HandleFlagsChanged(PViewFlags changedFlags);
+    void UpdateEffectiveColorTransform();
+    void UpdateEffectiveBackgroundColorTransform();
+
     void HandleAddedToParent(Ptr<PView> parent, size_t index);
     void HandleRemovedFromParent(Ptr<PView> parent);
 
@@ -500,6 +513,10 @@ private:
     PScrollBar*         m_HScrollBar = nullptr;
     PScrollBar*         m_VScrollBar = nullptr;
 
+    PColorTransform     m_ColorTransform;
+    PColorTransform     m_BackgroundColorTransform;
+    PColorTransform     m_EffectiveColorTransform;
+    PColorTransform     m_EffectiveBackgroundColorTransform;
     PBrush              m_BackgroundBrush;
     PBrush              m_DrawingBrush;
     Ptr<const PRegion>  m_DrawingRegion;

@@ -27,19 +27,23 @@ PDEFINE_LOG_CATEGORY(LogCategoryGUITK, "GUITK", PLogSeverity::WARNING);
 
 enum class PViewFlag : uint32_t
 {
-    FullUpdateOnResizeH  = 0x0001,   ///< Cause the entire view to be invalidated if made wider
-    FullUpdateOnResizeV  = 0x0002,   ///< Cause the entire view to be invalidated if made higher
-    FullUpdateOnResize   = 0x0003,   ///< Cause the entire view to be invalidated if resized
-    IgnoreWhenHidden     = 0x0004,   ///< Ignore size when hidden.
-    WillDraw             = 0x0008,   ///< Tell the appserver that you want to render stuff to it
-    Transparent          = 0x0010,   ///< Allow the parent view to render in areas covered by this view
-    ClearBackground      = 0x0020,   ///< Automatically clear new areas when windows are moved/resized
-    DrawOnChildren       = 0x0040,   ///< Setting this flag allows the view to render atop of all its children.
-    Eavesdropper         = 0x0080,   ///< Client-side view that is connected to a foreign server-side view.
-    IsAttachedToScreen   = 0x0100,   ///< Set while the view is registered with the server.
+    FullUpdateOnResizeH                     = 0x0001,   ///< Cause the entire view to be invalidated if made wider
+    FullUpdateOnResizeV                     = 0x0002,   ///< Cause the entire view to be invalidated if made higher
+    FullUpdateOnResize                      = 0x0003,   ///< Cause the entire view to be invalidated if resized
+    IgnoreWhenHidden                        = 0x0004,   ///< Ignore size when hidden.
+    WillDraw                                = 0x0008,   ///< Tell the appserver that you want to render stuff to it
+    Transparent                             = 0x0010,   ///< Allow the parent view to render in areas covered by this view
+    ClearBackground                         = 0x0020,   ///< Automatically clear new areas when windows are moved/resized
+    DrawOnChildren                          = 0x0040,   ///< Setting this flag allows the view to render atop of all its children.
+    Eavesdropper                            = 0x0080,   ///< Client-side view that is connected to a foreign server-side view.
+    IsAttachedToScreen                      = 0x0100,   ///< Set while the view is registered with the server.
+    IgnoreParentColorTransform              = 0x0200,
+    IgnoreParentBackgroundColorTransform    = 0x0400,
 };
 
 PDEFINE_ENUM_BITMASK(PViewFlags, PViewFlag);
+
+static constexpr PViewFlags PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS = PViewFlag::IgnoreParentColorTransform | PViewFlag::IgnoreParentBackgroundColorTransform;
 
 // Widget-specific flags start at this bit to avoid the common view flags.
 static constexpr int PVIEW_FIRST_USER_FLAG_BIT = 16;
@@ -80,6 +84,13 @@ namespace PTransparentColors
 static constexpr uint8_t    CMAP8 = 0xff;
 static constexpr uint16_t   RGB16 = (0x1f << 11) | (0x01 << 5) | 0x1f; // (255, 4, 255)
 static constexpr uint32_t   RGB32 = 0xffffffff;
+
+// Reserve the key only when encoding visible pixels for a keyed RGB565 transfer.
+// The neighboring color differs by one green step, the smallest RGB565 step.
+constexpr uint16_t EscapeRGB16(uint16_t pixel) noexcept
+{
+    return (pixel == RGB16) ? uint16_t(RGB16 ^ 0x0020) : pixel;
+}
 };
 
 enum class PDrawingMode : uint8_t

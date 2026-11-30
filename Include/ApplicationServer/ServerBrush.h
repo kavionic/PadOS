@@ -11,6 +11,7 @@
 
 #include <ApplicationServer/ServerImage.h>
 #include <GUI/BrushTypes.h>
+#include <GUI/ColorTransform.h>
 
 class PServerBrush
 {
@@ -40,10 +41,12 @@ struct PServerBrushLayer
     PServerBrush Brush;
     PIRect Bounds;
     PIPoint ReferenceSize;
+    PColorTransform ColorTransform = {};
 
     bool CanTranslateFrom(const PServerBrushLayer& previous, const PIPoint& movement) const noexcept
     {
-        return Brush == previous.Brush && PBrushUtils::CanTranslate(Brush.GetData(), previous.Bounds, Bounds, movement);
+        return Brush == previous.Brush && ColorTransform == previous.ColorTransform
+            && PBrushUtils::CanTranslate(Brush.GetData(), previous.Bounds, Bounds, movement);
     }
     bool operator==(const PServerBrushLayer&) const = default;
 };

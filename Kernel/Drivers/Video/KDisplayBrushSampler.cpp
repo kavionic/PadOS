@@ -6,7 +6,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include <algorithm>
-#include <type_traits>
+
 #include <Kernel/Drivers/Video/KDisplayBrushSampler.h>
 #include <System/ExceptionHandling.h>
 
@@ -96,253 +96,6 @@ static KBrushAxisSample GetBrushRowSample(const KDisplayBrushAxisMapping& mappin
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-template<PEColorSpace COLOR_SPACE>
-using KBrushRasterPixel = std::conditional_t<COLOR_SPACE == PEColorSpace::RGB16, uint16_t, uint32_t>;
-
-template<PEColorSpace COLOR_SPACE>
-static inline PALWAYS_INLINE PColor ReadBrushPixel(KBrushRasterPixel<COLOR_SPACE> pixel)
-{
-    if constexpr (COLOR_SPACE == PEColorSpace::RGB16) {
-        return PColor::FromRGB16(pixel);
-    } else if constexpr (COLOR_SPACE == PEColorSpace::RGB32) {
-        return PColor::FromRGB32(pixel);
-    } else {
-        return PColor::FromRGB32A(pixel);
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-template<PEColorSpace COLOR_SPACE, uint32_t WEIGHT_BITS>
-static inline PALWAYS_INLINE PColor FinishBrushSample(uint32_t red, uint32_t green, uint32_t blue, uint32_t alpha)
-{
-    constexpr uint32_t ROUNDING = uint32_t(1) << (WEIGHT_BITS - 1);
-    if constexpr (COLOR_SPACE != PEColorSpace::RGBA32)
-    {
-        return PColor(
-            uint8_t((red + ROUNDING) >> WEIGHT_BITS),
-            uint8_t((green + ROUNDING) >> WEIGHT_BITS),
-            uint8_t((blue + ROUNDING) >> WEIGHT_BITS));
-    }
-    else
-    {
-        if (alpha == 0) {
-            return PColor(0, 0, 0, 0);
-        }
-        return PColor(
-            uint8_t((red + alpha / 2) / alpha),
-            uint8_t((green + alpha / 2) / alpha),
-            uint8_t((blue + alpha / 2) / alpha),
-            uint8_t((alpha + ROUNDING) >> WEIGHT_BITS));
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-template<PEColorSpace COLOR_SPACE>
-static inline PALWAYS_INLINE PColor FilterBrushPair(PColor first, PColor second, uint32_t firstWeight, uint32_t secondWeight)
-{
-    uint32_t alpha = 0;
-    if constexpr (COLOR_SPACE == PEColorSpace::RGBA32)
-    {
-        firstWeight *= first.GetAlpha();
-        secondWeight *= second.GetAlpha();
-        alpha = firstWeight + secondWeight;
-    }
-    return FinishBrushSample<COLOR_SPACE, 8>(
-        firstWeight * first.GetRed() + secondWeight * second.GetRed(),
-        firstWeight * first.GetGreen() + secondWeight * second.GetGreen(),
-        firstWeight * first.GetBlue() + secondWeight * second.GetBlue(),
-        alpha);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-template<PEColorSpace COLOR_SPACE>
-static inline PALWAYS_INLINE PColor FilterBrushQuad(
-    PColor topLeft,
-    PColor topRight,
-    PColor bottomLeft,
-    PColor bottomRight,
-    uint32_t horizontal,
-    uint32_t topWeight,
-    uint32_t bottomWeight)
-{
-    const uint32_t inverse = 256 - horizontal;
-    uint32_t topLeftWeight = inverse * topWeight;
-    uint32_t topRightWeight = horizontal * topWeight;
-    uint32_t bottomLeftWeight = inverse * bottomWeight;
-    uint32_t bottomRightWeight = horizontal * bottomWeight;
-    uint32_t alpha = 0;
-    if constexpr (COLOR_SPACE == PEColorSpace::RGBA32)
-    {
-        topLeftWeight *= topLeft.GetAlpha();
-        topRightWeight *= topRight.GetAlpha();
-        bottomLeftWeight *= bottomLeft.GetAlpha();
-        bottomRightWeight *= bottomRight.GetAlpha();
-        alpha = topLeftWeight + topRightWeight + bottomLeftWeight + bottomRightWeight;
-    }
-    return FinishBrushSample<COLOR_SPACE, 16>(
-        topLeftWeight * topLeft.GetRed() + topRightWeight * topRight.GetRed()
-            + bottomLeftWeight * bottomLeft.GetRed() + bottomRightWeight * bottomRight.GetRed(),
-        topLeftWeight * topLeft.GetGreen() + topRightWeight * topRight.GetGreen()
-            + bottomLeftWeight * bottomLeft.GetGreen() + bottomRightWeight * bottomRight.GetGreen(),
-        topLeftWeight * topLeft.GetBlue() + topRightWeight * topRight.GetBlue()
-            + bottomLeftWeight * bottomLeft.GetBlue() + bottomRightWeight * bottomRight.GetBlue(),
-        alpha);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-template<PEColorSpace COLOR_SPACE, bool VERTICAL>
-static inline PALWAYS_INLINE PColor SampleBrushColumn(
-    const KBrushRasterPixel<COLOR_SPACE>* firstRow,
-    const KBrushRasterPixel<COLOR_SPACE>* secondRow,
-    int32_t sourceX,
-    uint32_t topWeight,
-    uint32_t bottomWeight)
-{
-    const PColor first = ReadBrushPixel<COLOR_SPACE>(firstRow[sourceX]);
-    if constexpr (VERTICAL) {
-        return FilterBrushPair<COLOR_SPACE>(first, ReadBrushPixel<COLOR_SPACE>(secondRow[sourceX]), topWeight, bottomWeight);
-    } else {
-        return (first.GetAlpha() == 0) ? PColor(0, 0, 0, 0) : first;
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// Each run belongs to one slice. Only its interior loop samples horizontally;
-/// clamped edge runs reuse a single result, and unscaled runs skip filtering.
-///
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-template<PEColorSpace COLOR_SPACE, bool VERTICAL>
-static void RenderBrushRun(
-    const KDisplayBrushAxisMapping& mapping,
-    const uint8_t* firstRaster,
-    const uint8_t* secondRaster,
-    uint32_t topWeight,
-    uint32_t bottomWeight,
-    int32_t start,
-    std::span<PColor> pixels)
-{
-    const KBrushRasterPixel<COLOR_SPACE>* firstRow = reinterpret_cast<const KBrushRasterPixel<COLOR_SPACE>*>(firstRaster);
-    const KBrushRasterPixel<COLOR_SPACE>* secondRow = reinterpret_cast<const KBrushRasterPixel<COLOR_SPACE>*>(secondRaster);
-    const int32_t end = start + int32_t(pixels.size());
-    const int32_t firstInterior = std::min(end, mapping.InteriorStart);
-    if (start < firstInterior)
-    {
-        const PColor pixel = SampleBrushColumn<COLOR_SPACE, VERTICAL>(firstRow, secondRow, mapping.SampleMinimum, topWeight, bottomWeight);
-        const size_t count = size_t(firstInterior - start);
-        std::fill_n(pixels.begin(), count, pixel);
-        pixels = pixels.subspan(count);
-        start = firstInterior;
-    }
-    const int32_t lastInterior = std::min(end, mapping.InteriorEnd);
-    if (start < lastInterior)
-    {
-        const size_t count = size_t(lastInterior - start);
-        if (mapping.Direct)
-        {
-            int32_t sourceX = mapping.SourceStart + start - mapping.DestinationStart;
-            for (PColor& pixel : pixels.first(count)) {
-                pixel = SampleBrushColumn<COLOR_SPACE, VERTICAL>(firstRow, secondRow, sourceX++, topWeight, bottomWeight);
-            }
-        }
-        else
-        {
-            const float sourceStart = float(mapping.SourceStart);
-            const float scale = mapping.Scale;
-            int32_t position = start - mapping.DestinationStart;
-            for (PColor& pixel : pixels.first(count))
-            {
-                const float coordinate = sourceStart + (float(position++) + 0.5f) * scale - 0.5f;
-                const int32_t sourceX = int32_t(coordinate);
-                const uint32_t fraction = uint32_t((coordinate - float(sourceX)) * 256.0f);
-                const PColor first = ReadBrushPixel<COLOR_SPACE>(firstRow[sourceX]);
-                const PColor second = ReadBrushPixel<COLOR_SPACE>(firstRow[sourceX + 1]);
-                if constexpr (VERTICAL)
-                {
-                    pixel = FilterBrushQuad<COLOR_SPACE>(
-                        first,
-                        second,
-                        ReadBrushPixel<COLOR_SPACE>(secondRow[sourceX]),
-                        ReadBrushPixel<COLOR_SPACE>(secondRow[sourceX + 1]),
-                        fraction,
-                        topWeight,
-                        bottomWeight);
-                }
-                else
-                {
-                    pixel = FilterBrushPair<COLOR_SPACE>(first, second, 256 - fraction, fraction);
-                }
-            }
-        }
-        pixels = pixels.subspan(count);
-    }
-    if (!pixels.empty())
-    {
-        const PColor pixel = SampleBrushColumn<COLOR_SPACE, VERTICAL>(firstRow, secondRow, mapping.SampleMaximum, topWeight, bottomWeight);
-        std::fill(pixels.begin(), pixels.end(), pixel);
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-template<PEColorSpace COLOR_SPACE>
-static void DispatchBrushRun(
-    const KDisplayBrushAxisMapping& mapping,
-    const uint8_t* firstRow,
-    const uint8_t* secondRow,
-    uint32_t fraction,
-    int32_t start,
-    std::span<PColor> pixels)
-{
-    if (fraction == 0) {
-        RenderBrushRun<COLOR_SPACE, false>(mapping, firstRow, secondRow, 256, 0, start, pixels);
-    } else {
-        RenderBrushRun<COLOR_SPACE, true>(mapping, firstRow, secondRow, 256 - fraction, fraction, start, pixels);
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-template<PEColorSpace COLOR_SPACE>
-static void SampleTiledBrushSpan(const PDisplayBrushLayer& layer, int32_t x, int32_t y, std::span<PColor> pixels)
-{
-    const PIRect& source = layer.Image.SourceRect;
-    const int32_t sourceY = source.top + PBrushUtils::WrapCoordinate(y - layer.Bounds.top, source.Height());
-    int32_t sourceX = source.left + PBrushUtils::WrapCoordinate(x - layer.Bounds.left, source.Width());
-    const uint8_t* raster = layer.Bitmap.Raster + size_t(sourceY) * layer.Bitmap.BytesPerLine;
-    const KBrushRasterPixel<COLOR_SPACE>* row = reinterpret_cast<const KBrushRasterPixel<COLOR_SPACE>*>(raster);
-    while (!pixels.empty())
-    {
-        const size_t count = std::min(pixels.size(), size_t(source.right - sourceX));
-        for (PColor& pixel : pixels.first(count)) {
-            pixel = ReadBrushPixel<COLOR_SPACE>(row[sourceX++]);
-        }
-        pixels = pixels.subspan(count);
-        sourceX = source.left;
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
 /// Prepare every slice's stretch or tile mapping once. Repetition is split into
 /// contiguous runs, preserving the existing direct and bilinear inner loops.
 ///
@@ -418,34 +171,111 @@ KDisplayBrushSampler::KDisplayBrushSampler(const PDisplayBrushLayer& layer) : m_
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// Prepare one contiguous sampling run without reading its interior pixels.
+/// Clamped runs reuse one sample; direct runs preserve the source format.
+/// 
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void KDisplayBrushSampler::SampleSpan(int32_t x, int32_t y, std::span<PColor> pixels) const
+KDisplayBrushSampleRun KDisplayBrushSampler::PrepareRun(int32_t x, int32_t y, size_t count) const
 {
-    if (m_Layer.Data.Style == PBrushStyle::None)
+    KDisplayBrushSampleRun run;
+    run.Count = count;
+    if (m_Layer.Data.Style == PBrushStyle::None || count == 0)
     {
-        std::fill(pixels.begin(), pixels.end(), PColor(0, 0, 0, 0));
-        return;
+        run.Color = PColor(0, 0, 0, 0);
+        return run;
     }
     if (m_Layer.Data.Style == PBrushStyle::SolidPattern)
     {
-        std::fill(pixels.begin(), pixels.end(), m_Layer.Data.Color);
-        return;
+        run.Color = m_Layer.Data.Color;
+        return run;
     }
-    switch (m_Layer.Bitmap.ColorSpace)
+    run.ColorSpace = m_Layer.Bitmap.ColorSpace;
+    if (run.ColorSpace != PEColorSpace::RGB16 && run.ColorSpace != PEColorSpace::RGB32 && run.ColorSpace != PEColorSpace::RGBA32) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    run.Constant = false;
+    if (m_DirectBitmap)
     {
-        case PEColorSpace::RGB16:
-            SampleBitmapSpan<PEColorSpace::RGB16>(x, y, pixels);
-            break;
-        case PEColorSpace::RGB32:
-            SampleBitmapSpan<PEColorSpace::RGB32>(x, y, pixels);
-            break;
-        case PEColorSpace::RGBA32:
-            SampleBitmapSpan<PEColorSpace::RGBA32>(x, y, pixels);
-            break;
-        default:
-            PERROR_THROW_CODE(PErrorCode::INVAL);
+        const PIRect& source = m_Layer.Image.SourceRect;
+        const int32_t sourceY = source.top + PBrushUtils::WrapCoordinate(y - m_Layer.Bounds.top, source.Height());
+        const int32_t sourceX = source.left + PBrushUtils::WrapCoordinate(x - m_Layer.Bounds.left, source.Width());
+        run.Count = std::min(count, size_t(source.right - sourceX));
+        run.FirstRow = m_Layer.Bitmap.Raster + size_t(sourceY) * m_Layer.Bitmap.BytesPerLine;
+        run.SourceStart = sourceX;
+        run.PreserveTransparentRGB = true;
+        return run;
+    }
+    const PIRect& bounds = m_Layer.Bounds;
+    const int32_t localY = PBrushUtils::WrapCoordinate(y - bounds.top, bounds.Height());
+    const int32_t localX = PBrushUtils::WrapCoordinate(x - bounds.left, bounds.Width());
+    size_t row = 0;
+    while (row < 2 && localY >= m_VerticalBoundaries[row + 1]) {
+        ++row;
+    }
+    size_t column = 0;
+    while (column < 2 && localX >= m_HorizontalBoundaries[column + 1]) {
+        ++column;
+    }
+    const size_t index = row * 3 + column;
+    const KDisplayBrushSlice& mapping = m_Slices[index];
+    int32_t sampleX = localX;
+    int32_t sampleY = localY;
+    run.Count = std::min(count, size_t(mapping.Bounds.right - localX));
+    if (mapping.Repeat.x > 0)
+    {
+        sampleX = mapping.Bounds.left + (localX - mapping.Bounds.left) % mapping.Repeat.x;
+        run.Count = std::min(run.Count, size_t(mapping.Horizontal.DestinationEnd - sampleX));
+    }
+    if (mapping.Repeat.y > 0) {
+        sampleY = mapping.Bounds.top + (localY - mapping.Bounds.top) % mapping.Repeat.y;
+    }
+    const KBrushAxisSample vertical = GetBrushRowSample(mapping.Vertical, sampleY);
+    run.FirstRow = m_Layer.Bitmap.Raster + size_t(vertical.First) * m_Layer.Bitmap.BytesPerLine;
+    run.SecondRow = m_Layer.Bitmap.Raster + size_t(vertical.Second) * m_Layer.Bitmap.BytesPerLine;
+    run.TopWeight = 256 - vertical.Fraction;
+    run.BottomWeight = vertical.Fraction;
+    const PImageDescription& image = m_Layer.Image;
+    if (run.ColorSpace == PEColorSpace::RGBA32 && (image.IsOpaque || (image.OpaqueSlices & (0x01 << index)) != 0)) {
+        run.ColorSpace = PEColorSpace::RGB32;
+    }
+    const KDisplayBrushAxisMapping& horizontal = mapping.Horizontal;
+    if (sampleX < horizontal.InteriorStart)
+    {
+        run.Count = std::min(run.Count, size_t(horizontal.InteriorStart - sampleX));
+        run.SourceStart = horizontal.SampleMinimum;
+        run.Color = run.ReadPixel(0);
+        run.Constant = true;
+    }
+    else if (sampleX >= horizontal.InteriorEnd)
+    {
+        run.SourceStart = horizontal.SampleMaximum;
+        run.Color = run.ReadPixel(0);
+        run.Constant = true;
+    }
+    else
+    {
+        run.Count = std::min(run.Count, size_t(horizontal.InteriorEnd - sampleX));
+        run.SourceStart = horizontal.SourceStart;
+        run.Position = sampleX - horizontal.DestinationStart;
+        run.Scale = horizontal.Scale;
+        run.Direct = horizontal.Direct;
+    }
+    return run;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// Keep format selection outside the pixel loop for buffered consumers.
+/// 
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+template<PEColorSpace TColorSpace, bool TDirect, bool TVertical>
+static void ReadBrushSampleRun(const KDisplayBrushSampleRun& run, std::span<PColor> pixels)
+{
+    for (size_t index = 0; index < pixels.size(); ++index) {
+        pixels[index] = run.ReadPixel<TColorSpace, TDirect, TVertical>(index);
     }
 }
 
@@ -453,63 +283,58 @@ void KDisplayBrushSampler::SampleSpan(int32_t x, int32_t y, std::span<PColor> pi
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-template<PEColorSpace COLOR_SPACE>
-void KDisplayBrushSampler::SampleBitmapSpan(int32_t x, int32_t y, std::span<PColor> pixels) const
+template<PEColorSpace TColorSpace>
+static void ReadBrushSampleRun(const KDisplayBrushSampleRun& run, std::span<PColor> pixels)
 {
-    if (m_DirectBitmap)
+    if (run.Direct)
     {
-        SampleTiledBrushSpan<COLOR_SPACE>(m_Layer, x, y, pixels);
-        return;
+        if (run.BottomWeight == 0) {
+            ReadBrushSampleRun<TColorSpace, true, false>(run, pixels);
+        } else {
+            ReadBrushSampleRun<TColorSpace, true, true>(run, pixels);
+        }
     }
-    const PIRect& bounds = m_Layer.Bounds;
-    const int32_t localY = PBrushUtils::WrapCoordinate(y - bounds.top, bounds.Height());
-    int32_t localX = PBrushUtils::WrapCoordinate(x - bounds.left, bounds.Width());
-    size_t row = 0;
-    while (row < 2 && localY >= m_VerticalBoundaries[row + 1]) {
-        ++row;
+    else
+    {
+        if (run.BottomWeight == 0) {
+            ReadBrushSampleRun<TColorSpace, false, false>(run, pixels);
+        } else {
+            ReadBrushSampleRun<TColorSpace, false, true>(run, pixels);
+        }
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void KDisplayBrushSampler::SampleSpan(int32_t x, int32_t y, std::span<PColor> pixels) const
+{
     while (!pixels.empty())
     {
-        size_t column = 0;
-        while (column < 2 && localX >= m_HorizontalBoundaries[column + 1]) {
-            ++column;
-        }
-        const size_t index = row * 3 + column;
-        const KDisplayBrushSlice& mapping = m_Slices[index];
-        int32_t sampleX = localX;
-        int32_t sampleY = localY;
-        size_t count = std::min(pixels.size(), size_t(mapping.Bounds.right - localX));
-        if (mapping.Repeat.x > 0)
+        const KDisplayBrushSampleRun run = PrepareRun(x, y, pixels.size());
+        const std::span<PColor> output = pixels.first(run.Count);
+        if (run.Constant)
         {
-            sampleX = mapping.Bounds.left + (localX - mapping.Bounds.left) % mapping.Repeat.x;
-            count = std::min(count, size_t(mapping.Horizontal.DestinationEnd - sampleX));
-        }
-        if (mapping.Repeat.y > 0) {
-            sampleY = mapping.Bounds.top + (localY - mapping.Bounds.top) % mapping.Repeat.y;
-        }
-        const KBrushAxisSample vertical = GetBrushRowSample(mapping.Vertical, sampleY);
-        const uint8_t* firstRow = m_Layer.Bitmap.Raster + size_t(vertical.First) * m_Layer.Bitmap.BytesPerLine;
-        const uint8_t* secondRow = m_Layer.Bitmap.Raster + size_t(vertical.Second) * m_Layer.Bitmap.BytesPerLine;
-        const std::span<PColor> run = pixels.first(count);
-        if constexpr (COLOR_SPACE == PEColorSpace::RGBA32)
-        {
-            const PImageDescription& image = m_Layer.Image;
-            const bool opaque = image.IsOpaque || (image.OpaqueSlices & (0x01 << index)) != 0;
-            if (opaque) {
-                DispatchBrushRun<PEColorSpace::RGB32>(mapping.Horizontal, firstRow, secondRow, vertical.Fraction, sampleX, run);
-            } else {
-                DispatchBrushRun<COLOR_SPACE>(mapping.Horizontal, firstRow, secondRow, vertical.Fraction, sampleX, run);
-            }
+            std::fill(output.begin(), output.end(), run.Color);
         }
         else
         {
-            DispatchBrushRun<COLOR_SPACE>(mapping.Horizontal, firstRow, secondRow, vertical.Fraction, sampleX, run);
+            switch (run.ColorSpace)
+            {
+                case PEColorSpace::RGB16:
+                    ReadBrushSampleRun<PEColorSpace::RGB16>(run, output);
+                    break;
+                case PEColorSpace::RGB32:
+                    ReadBrushSampleRun<PEColorSpace::RGB32>(run, output);
+                    break;
+                default:
+                    ReadBrushSampleRun<PEColorSpace::RGBA32>(run, output);
+                    break;
+            }
         }
-        pixels = pixels.subspan(count);
-        localX += int32_t(count);
-        if (localX == bounds.Width()) {
-            localX = 0;
-        }
+        pixels = pixels.subspan(run.Count);
+        x += int32_t(run.Count);
     }
 }
 

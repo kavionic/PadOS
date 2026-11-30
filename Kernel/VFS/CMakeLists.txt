@@ -9,7 +9,6 @@ target_sources(PadOS_Kernel PRIVATE
 	FileIO.cpp
 	KBlockCache.cpp
 	KDirectoryCache.cpp
-	KFileHandle.cpp
 	KFilesystem.cpp
 	KFSVolume.cpp
 	KInode.cpp
@@ -22,14 +21,18 @@ if(PADOS_OPT_DEBUG_BLOCK_CACHE_DIAGNOSTICS)
 	target_sources(PadOS_Kernel PRIVATE KBlockCacheDiagnostics.cpp)
 endif()
 
-# Directory, stat, symlink, and volume management.
+# Path resolution, file opening, directory, stat, symlink, and volume management.
 target_sources(PadOS_KernelExt PRIVATE
 	FileIODirectories.cpp
+	FileIOOpen.cpp
+	FileIOPaths.cpp
 	FileIOStat.cpp
 	FileIOSymlinks.cpp
 	FileIOVolumes.cpp
 	KVFSManagerVolumes.cpp
 	KDriverManager.cpp
+	KFileHandle.cpp
+	KIOContextManagement.cpp
 	KRootFilesystem.cpp
 	KPipeFilesystem.cpp
 	KPipeFilesystem.h

@@ -67,6 +67,8 @@ KDisplayDriver::KDisplayDriver()
     m_CommandDispatcher.AddHandler(&PDisplayCommands::WriteStringWidth, this, &KDisplayDriver::HandleWriteStringWidth);
     m_CommandDispatcher.AddHandler(&PDisplayCommands::SetBrush, this, &KDisplayDriver::HandleSetBrush);
     m_CommandDispatcher.AddHandler(&PDisplayCommands::FillBrushRect, this, &KDisplayDriver::HandleFillBrushRect);
+    m_CommandDispatcher.AddHandler(&PDisplayCommands::CopyRectTransformed, this, &KDisplayDriver::HandleCopyRectTransformed);
+    m_CommandDispatcher.AddHandler(&PDisplayCommands::ScaleRectTransformed, this, &KDisplayDriver::HandleScaleRectTransformed);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

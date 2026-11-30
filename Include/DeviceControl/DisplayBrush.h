@@ -9,6 +9,7 @@
 
 #include <DeviceControl/Display.h>
 #include <GUI/BrushTypes.h>
+#include <GUI/ColorTransform.h>
 
 // Resolved image data is local to the kernel samplers. Selection commands carry
 // compact brush values and refer to images registered separately.
@@ -28,6 +29,7 @@ struct PDisplayBrushBinding
     PBrushData Data;
     PIPoint Origin;
     PIPoint ReferenceSize;
+    PColorTransform ColorTransform = {};
 
     bool operator==(const PDisplayBrushBinding&) const = default;
 };

@@ -407,6 +407,29 @@ void KDisplayDriver::HandleCopyRect(
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void KDisplayDriver::HandleCopyRectTransformed(
+    PDriverResourceID destinationID,
+    PDriverResourceID sourceID,
+    PColor background,
+    PColor foreground,
+    PIRect sourceRect,
+    PIPoint position,
+    PDrawingMode mode,
+    const PColorTransform& colorTransform)
+{
+    kassert(m_Mutex.IsLocked());
+    if (!colorTransform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    PDisplayBitmap* source = m_BitmapResources.Get(sourceID)->GetBitmap(false);
+    PDisplayBitmap* destination = m_BitmapResources.Get(destinationID)->GetBitmap(true);
+    CopyRectTransformed(destination, source, background, foreground, sourceRect, position, mode, colorTransform);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void KDisplayDriver::HandleScaleRect(
     PDriverResourceID destinationID,
     PDriverResourceID sourceID,
@@ -431,6 +454,41 @@ void KDisplayDriver::HandleScaleRect(
         sourceRect,
         destinationRect,
         mode);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void KDisplayDriver::HandleScaleRectTransformed(
+    PDriverResourceID destinationID,
+    PDriverResourceID sourceID,
+    PColor background,
+    PColor foreground,
+    PIRect sourceOriginal,
+    PIRect destinationOriginal,
+    PRect sourceRect,
+    PIRect destinationRect,
+    PDrawingMode mode,
+    const PColorTransform& colorTransform)
+{
+    kassert(m_Mutex.IsLocked());
+    if (!colorTransform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    PDisplayBitmap* source = m_BitmapResources.Get(sourceID)->GetBitmap(false);
+    PDisplayBitmap* destination = m_BitmapResources.Get(destinationID)->GetBitmap(true);
+    ScaleRectTransformed(
+        destination,
+        source,
+        background,
+        foreground,
+        sourceOriginal,
+        destinationOriginal,
+        sourceRect,
+        destinationRect,
+        mode,
+        colorTransform);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -540,8 +598,9 @@ void KDisplayDriver::HandleSetBrush(std::span<const std::byte> payload, size_t l
         layer.Origin = binding.Origin;
         layer.Color = binding.Data.Color;
         layer.Style = binding.Data.Style;
+        layer.ColorTransform = binding.ColorTransform;
         m_SelectedImageResources[index] = nullptr;
-        if (binding.ReferenceSize.x < 0 || binding.ReferenceSize.y < 0) {
+        if (binding.ReferenceSize.x < 0 || binding.ReferenceSize.y < 0 || !binding.ColorTransform.IsFinite()) {
             PERROR_THROW_CODE(PErrorCode::INVAL);
         }
         switch (layer.Style)

@@ -23,6 +23,7 @@
 #include <GUI/Style/ViewStyle.h>
 #include <GUI/View.h>
 #include <GUI/Widgets/ScrollBar.h>
+#include <System/ExceptionHandling.h>
 #include <Utils/Utils.h>
 #include <Utils/XMLFactory.h>
 #include <Utils/XMLObjectParser.h>
@@ -38,7 +39,9 @@ const std::map<PString, PViewFlags> PVIEW_FLAG_MAP
     DEFINE_FLAG_MAP_ENTRY(PViewFlag, Transparent),
     DEFINE_FLAG_MAP_ENTRY(PViewFlag, ClearBackground),
     DEFINE_FLAG_MAP_ENTRY(PViewFlag, DrawOnChildren),
-    DEFINE_FLAG_MAP_ENTRY(PViewFlag, Eavesdropper)
+    DEFINE_FLAG_MAP_ENTRY(PViewFlag, Eavesdropper),
+    DEFINE_FLAG_MAP_ENTRY(PViewFlag, IgnoreParentColorTransform),
+    DEFINE_FLAG_MAP_ENTRY(PViewFlag, IgnoreParentBackgroundColorTransform)
 };
 
 static PColor g_DefaultColors[] =
@@ -1454,6 +1457,38 @@ void PView::HandlePointerEvent(const PPointerEvent& pointerEvent)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void PView::SetColorTransform(const PColorTransform& transform)
+{
+    if (!transform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    if (m_ColorTransform != transform)
+    {
+        m_ColorTransform = transform;
+        UpdateEffectiveColorTransform();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::SetBackgroundColorTransform(const PColorTransform& transform)
+{
+    if (!transform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    if (m_BackgroundColorTransform != transform)
+    {
+        m_BackgroundColorTransform = transform;
+        UpdateEffectiveBackgroundColorTransform();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PView::HandlePointerDown(const PPointerEvent& pointerEvent, Ptr<PView> targetView)
 {
     PApplication* app = GetApplication();
@@ -1793,6 +1828,94 @@ void PView::Sync()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::HandleFlagsChanged(PViewFlags changedFlags)
+{
+    if (!HasFlags(PViewFlag::Eavesdropper) && !changedFlags.HasAny(PViewFlag::Eavesdropper))
+    {
+        Post<ASViewSetFlags>(GetFlags());
+        if (changedFlags.HasAny(PViewFlag::IgnoreParentColorTransform)) {
+            UpdateEffectiveColorTransform();
+        }
+        if (changedFlags.HasAny(PViewFlag::IgnoreParentBackgroundColorTransform)) {
+            UpdateEffectiveBackgroundColorTransform();
+        }
+    }
+    if (changedFlags.HasAny(PViewFlag::IgnoreWhenHidden) && !IsVisible())
+    {
+        const Ptr<PView> parent = GetParent();
+        if (parent != nullptr)
+        {
+            parent->PreferredSizeChanged();
+            parent->InvalidateLayout();
+        }
+    }
+    OnFlagsChanged(changedFlags);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::UpdateEffectiveColorTransform()
+{
+    if (HasFlags(PViewFlag::Eavesdropper)) {
+        return;
+    }
+    PColorTransform transform = m_ColorTransform;
+    const Ptr<const PView> parent = GetParent();
+    if (parent != nullptr && !HasFlags(PViewFlag::IgnoreParentColorTransform) && !parent->m_EffectiveColorTransform.IsIdentity()) {
+        transform = transform.IsIdentity() ? parent->m_EffectiveColorTransform : parent->m_EffectiveColorTransform * transform;
+    }
+    if (!transform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    if (m_EffectiveColorTransform != transform)
+    {
+        m_EffectiveColorTransform = transform;
+        Post<ASViewSetColorTransform>(transform);
+        for (const Ptr<PView>& child : m_ChildrenList)
+        {
+            if (!child->HasFlags(PViewFlag::IgnoreParentColorTransform)) {
+                child->UpdateEffectiveColorTransform();
+            }
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::UpdateEffectiveBackgroundColorTransform()
+{
+    if (HasFlags(PViewFlag::Eavesdropper)) {
+        return;
+    }
+    PColorTransform transform = m_BackgroundColorTransform;
+    const Ptr<const PView> parent = GetParent();
+    if (parent != nullptr && !HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform) && !parent->m_EffectiveBackgroundColorTransform.IsIdentity()) {
+        transform = transform.IsIdentity() ? parent->m_EffectiveBackgroundColorTransform : parent->m_EffectiveBackgroundColorTransform * transform;
+    }
+    if (!transform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    if (m_EffectiveBackgroundColorTransform != transform)
+    {
+        m_EffectiveBackgroundColorTransform = transform;
+        Post<ASViewSetBackgroundColorTransform>(transform);
+        for (const Ptr<PView>& child : m_ChildrenList)
+        {
+            if (!child->HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform)) {
+                child->UpdateEffectiveBackgroundColorTransform();
+            }
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 /// Called from ViewBase::LinkChild() to tell the view that it has been
 /// attached to a parent.
 /// \author Kurt Skauen
@@ -1800,6 +1923,8 @@ void PView::Sync()
 
 void PView::HandleAddedToParent(Ptr<PView> parent, size_t index)
 {
+    UpdateEffectiveColorTransform();
+    UpdateEffectiveBackgroundColorTransform();
     UpdatePosition(PView::UpdatePositionNotifyServer::IfChanged);
     if (!parent->IsVisible()) {
         Show(false);
@@ -1833,6 +1958,8 @@ void PView::HandleAddedToParent(Ptr<PView> parent, size_t index)
     
 void PView::HandleRemovedFromParent(Ptr<PView> parent)
 {
+    UpdateEffectiveColorTransform();
+    UpdateEffectiveBackgroundColorTransform();
     if (!parent->IsVisible()) {
         Show(true);
     }

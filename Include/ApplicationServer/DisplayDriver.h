@@ -111,6 +111,16 @@ public:
         const PIRect& srcRect,
         const PIPoint& dstPos,
         PDrawingMode mode);
+
+    void    CopyRect(
+        PSrvBitmap* dstBitmap,
+        PSrvBitmap* srcBitmap,
+        PColor bgColor,
+        PColor fgColor,
+        const PIRect& srcRect,
+        const PIPoint& dstPos,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform);
     void    ScaleRect(
         PSrvBitmap* dstBitmap,
         PSrvBitmap* srcBitmap,
@@ -121,6 +131,18 @@ public:
         const PRect& srcRect,
         const PIRect& dstRect,
         PDrawingMode mode);
+
+    void    ScaleRect(
+        PSrvBitmap* dstBitmap,
+        PSrvBitmap* srcBitmap,
+        PColor bgColor,
+        PColor fgColor,
+        const PIRect& srcOrigRect,
+        const PIRect& dstOrigRect,
+        const PRect& srcRect,
+        const PIRect& dstRect,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform);
 
     void    FillCircle(
         PSrvBitmap* bitmap,

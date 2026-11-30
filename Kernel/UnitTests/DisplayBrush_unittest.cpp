@@ -7,6 +7,7 @@
 
 #include <limits>
 #include <gtest/gtest.h>
+#include <GUI/ColorTransform.h>
 #include <Kernel/Drivers/Video/KDisplayBrush.h>
 
 namespace kernel
@@ -149,6 +150,34 @@ static PColor SampleBrushReference(const PDisplayBrushLayer& layer, int32_t x, i
         uint8_t((green + alpha / 2) / alpha),
         uint8_t((blue + alpha / 2) / alpha),
         uint8_t((alpha + 32768) / 65536));
+}
+
+static void SamplePreparedBrushRuns(const KDisplayBrushSampler& sampler, int32_t x, int32_t y, std::span<PColor> pixels)
+{
+    for (size_t offset = 0; offset < pixels.size();)
+    {
+        const KDisplayBrushSampleRun run = sampler.PrepareRun(x + int32_t(offset), y, pixels.size() - offset);
+        ASSERT_GT(run.Count, size_t(0));
+        ASSERT_LE(run.Count, pixels.size() - offset);
+        for (size_t index = 0; index < run.Count; ++index) {
+            pixels[offset + index] = run.ReadPixel(index);
+        }
+        offset += run.Count;
+    }
+}
+
+static void RenderPreparedBrushRuns(const KDisplayBrush& brush, int32_t x, int32_t y, std::span<PColor> pixels)
+{
+    for (size_t offset = 0; offset < pixels.size();)
+    {
+        const size_t count = brush.PrepareRun(x + int32_t(offset), y, pixels.size() - offset);
+        ASSERT_GT(count, size_t(0));
+        ASSERT_LE(count, pixels.size() - offset);
+        for (size_t index = 0; index < count; ++index) {
+            pixels[offset + index] = brush.ReadPixel(index);
+        }
+        offset += count;
+    }
 }
 
 class DisplayBrushTest : public ::testing::Test
@@ -351,6 +380,22 @@ TEST_F(DisplayBrushTest, ClippedBitmapSourceAndScrollingKeepTheOriginalTransform
     }
 }
 
+TEST_F(DisplayBrushTest, DirectPreparedRunsPreserveTransparentSourceRgb)
+{
+    m_Pixels[0] = PColor(240, 80, 20, 0).GetColor32();
+    m_Layer.Image.SourceRect = PIRect(0, 0, 5, 5);
+    m_Layer.Image.SliceRect = PRect(m_Layer.Image.SourceRect);
+    m_Layer.Image.LayoutSize = PPoint(5, 5);
+    m_Layer.Bounds = PIRect(10, 20, 15, 25);
+    const KDisplayBrushSampler sampler(m_Layer);
+    const KDisplayBrushSampleRun run = sampler.PrepareRun(10, 20, 5);
+    ASSERT_EQ(run.Count, size_t(5));
+    EXPECT_EQ(run.ReadPixel(0).GetColor32(), m_Pixels[0]);
+    EXPECT_EQ(run.ReadPixel<PEColorSpace::RGBA32>(0).GetColor32(), m_Pixels[0]);
+    EXPECT_EQ(run.ReadPixel(1).GetColor32(), m_Pixels[1]);
+    EXPECT_EQ(run.ReadPixel(0).GetColor32(), m_Pixels[0]);
+}
+
 TEST_F(DisplayBrushTest, FilteringTransparentPixelsDoesNotIntroduceTheirHiddenColor)
 {
     m_Pixels[0] = PColor(255, 0, 0, 0).GetColor32();
@@ -396,6 +441,9 @@ TEST(DisplayBrush, EmptyAndDisabledCompositionsRenderWhite)
         std::array<PColor, 4> pixels;
         pixels.fill(PColor(12, 34, 56));
         brush.RenderSpan(7, -11, pixels);
+        std::array<PColor, 4> streamed;
+        RenderPreparedBrushRuns(brush, 7, -11, streamed);
+        EXPECT_EQ(streamed, pixels);
         for (PColor pixel : pixels) {
             EXPECT_EQ(pixel, PColor(255, 255, 255));
         }
@@ -425,6 +473,127 @@ TEST(DisplayBrush, SolidCompositionsPreserveOrderedRounding)
             const PColor expected = PBrushUtils::Composite(second.Color, PBrushUtils::Composite(first.Color, PColor(255, 255, 255)));
             for (PColor pixel : pixels) {
                 EXPECT_EQ(pixel, expected);
+            }
+        }
+    }
+}
+
+TEST(DisplayBrush, SolidLayerTransformsAreAppliedOnceWithoutChangingSourceColors)
+{
+    const PColorTransform transform(std::array<float, 12>{
+        0.5f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.25f, 0.0f, 0.0f,
+        0.0f, 0.0f, 2.0f, 0.0f
+    });
+    constexpr uint8_t ALPHA_VALUES[] = {0, 128, 255};
+    KDisplayBrush brush;
+    for (uint8_t alpha : ALPHA_VALUES)
+    {
+        KDisplayBrushLayer background;
+        background.Color = PColor(30, 90, 150);
+        KDisplayBrushLayer foreground;
+        foreground.Color = PColor(120, 80, 40, alpha);
+        foreground.ColorTransform = transform;
+        const std::array layers = {background, foreground};
+        const PColor expected = PBrushUtils::Composite(PColor(60, 20, 80, alpha), background.Color);
+        for (size_t assignment = 0; assignment < 2; ++assignment)
+        {
+            brush.SetLayers(layers);
+            for (size_t render = 0; render < 2; ++render)
+            {
+                std::array<PColor, 4> pixels;
+                brush.RenderSpan(7, -11, pixels);
+                for (PColor pixel : pixels) {
+                    EXPECT_EQ(pixel, expected);
+                }
+            }
+            EXPECT_EQ(layers[1].Color, PColor(120, 80, 40, alpha));
+        }
+        foreground.ColorTransform = PColorTransform::identity;
+        brush.SetLayers(std::array{background, foreground});
+        std::array<PColor, 4> pixels;
+        brush.RenderSpan(7, -11, pixels);
+        for (PColor pixel : pixels) {
+            EXPECT_EQ(pixel, PBrushUtils::Composite(foreground.Color, background.Color));
+        }
+    }
+}
+
+TEST_F(DisplayBrushTest, TextureTransformsPreserveLayerOwnershipAndPrecedeAlphaComposition)
+{
+    const PColorTransform backgroundTransform(std::array<float, 12>{
+        0.5f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f
+    });
+    const PColorTransform foregroundTransform(std::array<float, 12>{
+        0.5f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.25f, 0.0f, 0.0f,
+        0.0f, 0.0f, 2.0f, 0.0f
+    });
+    const std::array sourceColors = {PColor(240, 80, 20, 0), PColor(200, 100, 30, 64), PColor(160, 120, 70, 128), PColor(120, 140, 150)};
+    const std::array transformedColors = {PColor(120, 20, 40, 0), PColor(100, 25, 60, 64), PColor(80, 30, 140, 128), PColor(60, 35, 255)};
+    m_Layer.Data.Type = PBrushType::Bitmap;
+    m_Layer.Image.SourceRect = PIRect(0, 0, 4, 1);
+    m_Layer.Image.SliceRect = PRect(0, 0, 4, 1);
+    m_Layer.Image.LayoutSize = PPoint(4, 1);
+    m_Layer.Bounds = PIRect(10, 20, 14, 21);
+
+    std::array<uint32_t, 4> backgroundPixels;
+    backgroundPixels.fill(PColor(40, 120, 80).GetColor32());
+    PDisplayBrushLayer backgroundSource = m_Layer;
+    backgroundSource.Bitmap.Size = PIPoint(4, 1);
+    backgroundSource.Bitmap.BytesPerLine = 4 * sizeof(uint32_t);
+    backgroundSource.Bitmap.Raster = reinterpret_cast<uint8_t*>(backgroundPixels.data());
+    backgroundSource.Image.IsOpaque = true;
+    backgroundSource.Image.OpaqueSlices = 0x01ff;
+    KDisplayBrushLayer background;
+    background.Color = PColor(40, 120, 80);
+    background.Sampler = ptr_new<KDisplayBrushSampler>(backgroundSource);
+    KDisplayBrush brush;
+    for (bool opaque : {false, true})
+    {
+        for (size_t index = 0; index < sourceColors.size(); ++index)
+        {
+            const PColor source = sourceColors[index];
+            m_Pixels[index] = PColor(source.GetRed(), source.GetGreen(), source.GetBlue(), opaque ? 255 : source.GetAlpha()).GetColor32();
+        }
+        m_Layer.Image.IsOpaque = opaque;
+        m_Layer.Image.OpaqueSlices = opaque ? 0x01ff : 0x0000;
+        KDisplayBrushLayer foreground;
+        foreground.Style = PBrushStyle::TexturePattern;
+        foreground.Sampler = ptr_new<KDisplayBrushSampler>(m_Layer);
+        for (PBrushStyle backgroundStyle : {PBrushStyle::None, PBrushStyle::SolidPattern, PBrushStyle::TexturePattern})
+        {
+            background.Style = backgroundStyle;
+            background.ColorTransform = (backgroundStyle == PBrushStyle::TexturePattern) ? backgroundTransform : PColorTransform::identity;
+            PColor expectedBackground = (backgroundStyle == PBrushStyle::None) ? PColor(255, 255, 255) : background.Color;
+            if (backgroundStyle == PBrushStyle::TexturePattern) {
+                expectedBackground = PColor(20, 80, 120);
+            }
+            for (bool transformForeground : {true, false})
+            {
+                foreground.ColorTransform = transformForeground ? foregroundTransform : PColorTransform::identity;
+                brush.SetLayers(std::array{background, foreground});
+                std::array<PColor, 9> pixels;
+                brush.RenderSpan(10, 20, pixels);
+                std::array<PColor, 9> streamed;
+                RenderPreparedBrushRuns(brush, 10, 20, streamed);
+                EXPECT_EQ(streamed, pixels);
+                for (size_t index = 0; index < pixels.size(); ++index)
+                {
+                    const PColor transformed = transformForeground ? transformedColors[index % sourceColors.size()] : sourceColors[index % sourceColors.size()];
+                    const PColor foregroundColor(transformed.GetRed(), transformed.GetGreen(), transformed.GetBlue(), opaque ? 255 : transformed.GetAlpha());
+                    EXPECT_EQ(pixels[index], PBrushUtils::Composite(foregroundColor, expectedBackground));
+                }
+                std::array<PColor, 5> clipped;
+                brush.RenderSpan(13, 20, clipped);
+                std::array<PColor, 5> streamedClipped;
+                RenderPreparedBrushRuns(brush, 13, 20, streamedClipped);
+                EXPECT_EQ(streamedClipped, clipped);
+                for (size_t index = 0; index < clipped.size(); ++index) {
+                    EXPECT_EQ(clipped[index], pixels[index + 3]);
+                }
             }
         }
     }
@@ -474,6 +643,8 @@ TEST_F(DisplayBrushTest, LayerCompositionsMatchReferenceAcrossUniformAndTextured
                 std::array<PColor, 17> pixels;
                 pixels.fill(PColor(12, 34, 56));
                 brush.RenderSpan(x, y, pixels);
+                std::array<PColor, 17> streamed;
+                RenderPreparedBrushRuns(brush, x, y, streamed);
                 for (size_t index = 0; index < pixels.size(); ++index)
                 {
                     PColor expected(255, 255, 255);
@@ -490,9 +661,13 @@ TEST_F(DisplayBrushTest, LayerCompositionsMatchReferenceAcrossUniformAndTextured
                         }
                     }
                     EXPECT_EQ(pixels[index], expected);
+                    EXPECT_EQ(streamed[index], expected);
                 }
                 std::array<PColor, 7> clipped;
                 brush.RenderSpan(x + 3, y, clipped);
+                std::array<PColor, 7> streamedClipped;
+                RenderPreparedBrushRuns(brush, x + 3, y, streamedClipped);
+                EXPECT_EQ(streamedClipped, clipped);
                 for (size_t index = 0; index < clipped.size(); ++index) {
                     EXPECT_EQ(clipped[index], pixels[index + 3]);
                 }
@@ -536,12 +711,17 @@ TEST_F(DisplayBrushTest, PreparedSamplerMatchesReferenceAcrossFormatsAndClippedS
                     {
                         std::array<PColor, 19> whole;
                         sampler.SampleSpan(9, y, whole);
+                        std::array<PColor, 19> streamed;
+                        SamplePreparedBrushRuns(sampler, 9, y, streamed);
                         for (size_t index = 0; index < whole.size(); ++index)
                         {
                             const PColor expected = SampleBrushReference(m_Layer, 9 + int32_t(index), y);
                             EXPECT_EQ(whole[index].GetAlpha(), expected.GetAlpha());
-                            if (expected.GetAlpha() != 0) {
+                            EXPECT_EQ(streamed[index].GetAlpha(), expected.GetAlpha());
+                            if (expected.GetAlpha() != 0)
+                            {
                                 EXPECT_EQ(whole[index], expected);
+                                EXPECT_EQ(streamed[index], expected);
                             }
                         }
                         for (size_t offset : {size_t(0), size_t(1), size_t(7), size_t(18)})
@@ -549,8 +729,12 @@ TEST_F(DisplayBrushTest, PreparedSamplerMatchesReferenceAcrossFormatsAndClippedS
                             std::array<PColor, 19> clipped;
                             const size_t count = clipped.size() - offset;
                             sampler.SampleSpan(9 + int32_t(offset), y, std::span(clipped).first(count));
-                            for (size_t index = 0; index < count; ++index) {
+                            std::array<PColor, 19> streamedClipped;
+                            SamplePreparedBrushRuns(sampler, 9 + int32_t(offset), y, std::span(streamedClipped).first(count));
+                            for (size_t index = 0; index < count; ++index)
+                            {
                                 EXPECT_EQ(clipped[index], whole[index + offset]);
+                                EXPECT_EQ(streamedClipped[index], streamed[index + offset]);
                             }
                         }
                     }
@@ -602,20 +786,75 @@ TEST_F(DisplayBrushTest, OpaqueSliceSelectionPreservesTransparentCorners)
     }
 }
 
-TEST(DisplayBrush, TransparencyKeyCannotCollideWithVisibleRgb565Pixels)
+TEST_F(DisplayBrushTest, PreparedLayerRunsPreserveTransparentCornersAroundAnOpaqueCenter)
 {
-    std::array<PColor, DISPLAY_BRUSH_BLOCK_PIXELS> pixels;
-    for (size_t index = 0; index < pixels.size(); ++index) {
-        pixels[index] = PColor::FromRGB16(uint16_t(index));
+    m_Pixels[0] = PColor(255, 0, 0, 0).GetColor32();
+    m_Pixels[24] = PColor(0, 255, 0, 85).GetColor32();
+    m_Layer.Image.OpaqueSlices = 0x0010;
+    std::array<uint32_t, 4> backgroundPixels =
+    {
+        PColor(20, 40, 60).GetColor32(), PColor(180, 120, 80).GetColor32(),
+        PColor(80, 140, 200).GetColor32(), PColor(220, 160, 100).GetColor32()
+    };
+    PDisplayBrushLayer backgroundSource = m_Layer;
+    backgroundSource.Bitmap.ColorSpace = PEColorSpace::RGB32;
+    backgroundSource.Bitmap.Size = PIPoint(2, 2);
+    backgroundSource.Bitmap.BytesPerLine = 2 * sizeof(uint32_t);
+    backgroundSource.Bitmap.Raster = reinterpret_cast<uint8_t*>(backgroundPixels.data());
+    backgroundSource.Image.SourceRect = PIRect(0, 0, 2, 2);
+    backgroundSource.Image.SliceRect = PRect(backgroundSource.Image.SourceRect);
+    backgroundSource.Image.LayoutSize = PPoint(2, 2);
+    backgroundSource.Image.IsOpaque = true;
+    backgroundSource.Image.OpaqueSlices = 0;
+    backgroundSource.Bounds = PIRect(10, 20, 12, 22);
+    KDisplayBrushLayer background;
+    background.Style = PBrushStyle::TexturePattern;
+    background.Sampler = ptr_new<KDisplayBrushSampler>(backgroundSource);
+    KDisplayBrushLayer foreground;
+    foreground.Style = PBrushStyle::TexturePattern;
+    foreground.Sampler = ptr_new<KDisplayBrushSampler>(m_Layer);
+    KDisplayBrush brush;
+    brush.SetLayers(std::array{background, foreground});
+    for (int32_t y = 19; y <= 29; ++y)
+    {
+        std::array<PColor, 13> streamed;
+        RenderPreparedBrushRuns(brush, 9, y, streamed);
+        for (size_t index = 0; index < streamed.size(); ++index)
+        {
+            const int32_t x = 9 + int32_t(index);
+            const PColor expected = PBrushUtils::Composite(SampleBrushReference(m_Layer, x, y), SampleBrushReference(backgroundSource, x, y));
+            EXPECT_EQ(streamed[index], expected);
+        }
+        std::array<PColor, 9> clipped;
+        RenderPreparedBrushRuns(brush, 11, y, clipped);
+        for (size_t index = 0; index < clipped.size(); ++index) {
+            EXPECT_EQ(clipped[index], streamed[index + 2]);
+        }
     }
-    EXPECT_EQ(KDisplayBrush::FindTransparencyKey(pixels), DISPLAY_BRUSH_BLOCK_PIXELS);
-    pixels[7] = PColor(255, 0, 255, 0);
-    EXPECT_EQ(KDisplayBrush::FindTransparencyKey(pixels), 7);
-    pixels[7] = PColor::FromRGB16(PTransparentColors::RGB16);
-    const uint16_t key = KDisplayBrush::FindTransparencyKey(pixels);
-    for (PColor pixel : pixels) {
-        EXPECT_NE(key, pixel.GetColor16());
+    const size_t backgroundCount = background.Sampler->PrepareRun(13, 23, 7).Count;
+    EXPECT_GT(brush.PrepareRun(13, 23, 7), backgroundCount);
+}
+
+TEST(DisplayBrush, EscapingVisibleRgb565PixelsChangesOnlyTheTransparencyKey)
+{
+    for (uint32_t value = 0; value <= std::numeric_limits<uint16_t>::max(); ++value)
+    {
+        const uint16_t pixel = uint16_t(value);
+        const uint16_t escaped = PTransparentColors::EscapeRGB16(pixel);
+        const uint16_t expected = (pixel == PTransparentColors::RGB16) ? uint16_t(pixel ^ 0x0020) : pixel;
+        EXPECT_EQ(escaped, expected);
+        EXPECT_NE(escaped, PTransparentColors::RGB16);
     }
+}
+
+TEST(DisplayBrush, EscapingDetectsTransparencyKeyCollisionsAfterRgb565Quantization)
+{
+    const PColor visible(255, 7, 255);
+    const PColor key = PColor::FromRGB16(PTransparentColors::RGB16);
+    ASSERT_NE(visible, key);
+    ASSERT_EQ(visible.GetColor16(), PTransparentColors::RGB16);
+    const uint16_t escaped = PTransparentColors::EscapeRGB16(visible.GetColor16());
+    EXPECT_EQ(PColor::FromRGB16(escaped), PColor(255, 0, 255));
 }
 
 TEST(DisplayBrush, BackgroundCopyDependsOnSamplingCoordinatesAndScale)
@@ -689,6 +928,9 @@ TEST_F(DisplayBrushTest, EveryTilingMaskMatchesReferenceWithScaleAndPartialTiles
             {
                 std::array<PColor, 33> pixels;
                 sampler.SampleSpan(5, y, pixels);
+                std::array<PColor, 33> streamed;
+                SamplePreparedBrushRuns(sampler, 5, y, streamed);
+                EXPECT_EQ(streamed, pixels);
                 for (size_t index = 0; index < pixels.size(); ++index) {
                     EXPECT_EQ(pixels[index], SampleBrushReference(m_Layer, 5 + int32_t(index), y)) << unsigned(mask) << ',' << index << ',' << y;
                 }
@@ -696,8 +938,12 @@ TEST_F(DisplayBrushTest, EveryTilingMaskMatchesReferenceWithScaleAndPartialTiles
                 {
                     std::array<PColor, 33> clipped;
                     sampler.SampleSpan(5 + int32_t(offset), y, std::span(clipped).first(pixels.size() - offset));
-                    for (size_t index = 0; index < pixels.size() - offset; ++index) {
+                    std::array<PColor, 33> streamedClipped;
+                    SamplePreparedBrushRuns(sampler, 5 + int32_t(offset), y, std::span(streamedClipped).first(pixels.size() - offset));
+                    for (size_t index = 0; index < pixels.size() - offset; ++index)
+                    {
                         EXPECT_EQ(clipped[index], pixels[index + offset]);
+                        EXPECT_EQ(streamedClipped[index], streamed[index + offset]);
                     }
                 }
             }

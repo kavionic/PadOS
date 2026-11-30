@@ -26,6 +26,10 @@ target_sources(PadOS_GUI PRIVATE
 	Window.cpp
 )
 
+target_sources(PadOS_System PRIVATE
+	ColorTransform.cpp
+)
+
 add_subdirectory(Dialogs)
 add_subdirectory(Style)
 add_subdirectory(Styles)

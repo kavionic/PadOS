@@ -18,6 +18,7 @@
 #include <ApplicationServer/ServerBitmap.h>
 #include <ApplicationServer/Fonts/ServerFontInstance.h>
 #include <Math/Misc.h>
+#include <System/ExceptionHandling.h>
 #include <Utils/Utils.h>
 
 #include "ServerView.h"
@@ -362,10 +363,11 @@ PServerView::PServerView(
     : PViewBase(name, frame, scrollOffset, flags, hitMode, hideCount, penWidth, fgColor, capStyle, jointStyle, miterLimit, dashPattern, dashOffset)
     , m_Bitmap(bitmap)
     , m_DockType(dockType)
+    , m_Font(std::move(font))
     , m_FocusKeyboardMode(focusKeyboardMode)
     , m_DrawingMode(drawingMode)
-    , m_Font(std::move(font))
 {
+    SetFgColor(fgColor);
     SetBackgroundBrushOrigin(backgroundBrushOrigin);
     SetBackgroundBrush(backgroundBrush);
     SetBrushOrigin(drawingBrushOrigin);
@@ -596,14 +598,7 @@ void PServerView::SetFrame(const PRect& rect, handler_id requestingClient)
     m_Frame = rect;
     AdvanceBackgroundGeneration();
     UpdateScreenPos();
-    if (intFrame.Size() != prevIFrame.Size())
-    {
-        if (m_HasBackgroundBrushes) {
-            InvalidateBackgroundDependents(true);
-        } else if (m_HasViewRelativeDrawingBrushes) {
-            Invalidate();
-        }
-    }
+    InvalidateResizedBackground(prevIFrame.Size(), intFrame.Size());
 
     if (intFrame == prevIFrame) {
         return;
@@ -905,7 +900,7 @@ void PServerView::MoveChilds()
             m_Bitmap->m_Driver->ClearBrush();
 
             for (const PIRect* clip : clipList) {
-                m_Bitmap->m_Driver->CopyRect(m_Bitmap, m_Bitmap, PColor(), m_FgColor, *clip - cChildMove, clip->TopLeft(), PDrawingMode::Copy);
+                m_Bitmap->m_Driver->CopyRect(m_Bitmap, m_Bitmap, PColor(), m_RenderFgColor, *clip - cChildMove, clip->TopLeft(), PDrawingMode::Copy);
             }
         }
 
@@ -1116,23 +1111,8 @@ void PServerView::FlushPendingDamage()
     ApplicationServer* const server = static_cast<ApplicationServer*>(GetLooper());
     if (server != nullptr && server->GetTopView() == this /*m_pcBitmap != nullptr*/ && m_DamageReg != nullptr)
     {
-        if (m_Bitmap == ApplicationServer::GetScreenBitmap())
-        {
-            PRegion cDrawReg(*m_VisibleReg);
-            cDrawReg.Intersect(*m_DamageReg);
-        
-            const PServerBrushState& background = GetBackgroundBrushState();
-            m_Bitmap->m_Driver->SetFgColor(background.Color);
-            m_Bitmap->m_Driver->SetBrush(background.Layers);
-            const PIPoint screenPos(m_ScreenPos);
-            for (const PIRect& clip : cDrawReg.m_Rects)
-            {
-                if (background.IsSolid()) {
-                    m_Bitmap->m_Driver->FillRect(m_Bitmap, clip + screenPos);
-                } else {
-                    m_Bitmap->m_Driver->FillBrushRect(m_Bitmap, clip + screenPos);
-                }
-            }
+        if (m_Bitmap == ApplicationServer::GetScreenBitmap()) {
+            EraseDamage(*m_DamageReg);
         }
         m_DamageReg = nullptr;
     }
@@ -1245,8 +1225,12 @@ void PServerView::ToggleDepth()
 
 void PServerView::BeginUpdate()
 {
-    if (m_VisibleReg != nullptr) {
+    if (m_VisibleReg != nullptr && !m_IsUpdating)
+    {
         m_IsUpdating = true;
+        if (m_Flags.Has(PViewFlag::ClearBackground) && m_ActiveDamageReg != nullptr) {
+            EraseDamage(*m_ActiveDamageReg);
+        }
     }
 }
 
@@ -1429,6 +1413,55 @@ void PServerView::SetHitMode(PViewHitMode mode)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void PServerView::SetColorTransform(const PColorTransform& transform)
+{
+    if (!transform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    if (m_ColorTransform != transform)
+    {
+        m_ColorTransform = transform;
+        m_HasColorTransform = !transform.IsIdentity();
+        m_RenderFgColor = TransformDrawingColor(m_FgColor);
+        m_DrawingCacheGeneration = 0;
+        Ptr<PServerView> paintRoot = ptr_tmp_cast(this);
+        if (!m_IsUpdating)
+        {
+            PIRect frame = GetNormalizedIBounds();
+            paintRoot = GetOpacParent(paintRoot, &frame);
+            if (paintRoot != nullptr && paintRoot != this) {
+                paintRoot->Invalidate(frame);
+            }
+            Invalidate();
+        }
+        if (m_OwnerApplication != nullptr && paintRoot != nullptr) {
+            paintRoot->RequestPaintIfNeeded();
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::SetBackgroundColorTransform(const PColorTransform& transform)
+{
+    if (!transform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    if (m_BackgroundColorTransform != transform)
+    {
+        m_BackgroundColorTransform = transform;
+        if (m_BackgroundBrush.Brush.GetData().Style != PBrushStyle::None) {
+            BackgroundBrushChanged();
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PServerView::SetFont(Ptr<PServerFontInstance> font)
 {
     m_Font = std::move(font);
@@ -1491,7 +1524,7 @@ void PServerView::DrawThinLine(const PPoint& fromPnt, const PPoint& toPnt )
             {
                 if (clip.DoIntersect(boundingBox))
                 {
-                    m_Bitmap->m_Driver->DrawLine(m_Bitmap, clip + screenPos, fromPntScr, toPntScr, m_FgColor, m_DrawingMode);
+                    m_Bitmap->m_Driver->DrawLine(m_Bitmap, clip + screenPos, fromPntScr, toPntScr, m_RenderFgColor, m_DrawingMode);
                 }
             }
         }
@@ -1564,7 +1597,7 @@ void PServerView::DrawEllipse(const PRect& rect)
 
         AppendEllipseArcPoints(outlinePoints, center, outlineRadiusX, outlineRadiusY, 0.0f, FULL_CIRCLE_RADIANS, segmentCount);
         AppendEllipseArcPoints(outlinePoints, center, radiusX, radiusY, FULL_CIRCLE_RADIANS, -FULL_CIRCLE_RADIANS, segmentCount);
-        FillPolygon(outlinePoints, m_FgColor);
+        FillPolygon(outlinePoints, m_RenderFgColor);
     }
 }
 
@@ -1702,7 +1735,7 @@ void PServerView::DrawPie(const PRect& rect, float startAngle, float spanAngle)
                     outlinePoints.push_back(*pointIterator);
                 }
                 outlinePoints.push_back(center);
-                FillPolygon(outlinePoints, m_FgColor);
+                FillPolygon(outlinePoints, m_RenderFgColor);
                 return;
             }
 
@@ -1758,7 +1791,7 @@ void PServerView::DrawPie(const PRect& rect, float startAngle, float spanAngle)
             if (!isReflexSpan) {
                 outlinePoints.push_back(centerOuterEndPoint);
             }
-            FillPolygon(outlinePoints, m_FgColor);
+            FillPolygon(outlinePoints, m_RenderFgColor);
         }
     }
 }
@@ -1769,23 +1802,7 @@ void PServerView::DrawPie(const PRect& rect, float startAngle, float spanAngle)
 
 void PServerView::FillRect(const PRect& rect, PColor color)
 {
-    const Ptr<const PRegion> region = GetRegion();
-    if (region != nullptr)
-    {
-        const PIPoint screenPos(m_ScreenPos);
-        const PIRect  rectScr(rect + m_ScrollOffset);
-        
-        m_Bitmap->m_Driver->SetFgColor(color);
-
-        for (const PIRect& clip : region->m_Rects)
-        {
-            PIRect clippedRect(rectScr & clip);
-            if (clippedRect.IsValid()) {
-                clippedRect += screenPos;
-                m_Bitmap->m_Driver->FillRect(m_Bitmap, clippedRect);
-            }
-        }
-    }        
+    FillColorRect(rect, TransformDrawingColor(color));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1832,7 +1849,7 @@ void PServerView::FillCircle(const PPoint& position, float radius)
             if (!boundingBox.DoIntersect(clipRect)) {
                 continue;
             }
-            m_Bitmap->m_Driver->FillCircle(m_Bitmap, clipRect, positionScr, int32_t(roundf(radius)), m_FgColor, m_DrawingMode);
+            m_Bitmap->m_Driver->FillCircle(m_Bitmap, clipRect, positionScr, int32_t(roundf(radius)), m_RenderFgColor, m_DrawingMode);
         }
     }    
 }
@@ -1888,7 +1905,7 @@ void PServerView::FillTriangle(const PPoint& pos1, const PPoint& pos2, const PPo
     ++clippedBoundingBox.right;
     ++clippedBoundingBox.bottom;
 
-    m_Bitmap->m_Driver->SetFgColor(m_FgColor);
+    m_Bitmap->m_Driver->SetFgColor(m_RenderFgColor);
 
     for (const PIRect& clip : region->m_Rects)
     {
@@ -1925,7 +1942,7 @@ void PServerView::FillTriangleFan(std::span<const PPoint> points)
     const PIPoint screenPos(m_ScreenPos);
     const PPoint screenOffset = PPoint(screenPos) + m_ScrollOffset;
     PDisplayDriver* driver = m_Bitmap->m_Driver;
-    driver->SetFgColor(m_FgColor);
+    driver->SetFgColor(m_RenderFgColor);
     PDisplayPolygonBuffer payload = driver->AllocTriangleFan(m_Bitmap, region->m_Rects.size(), points.size(), m_DrawingMode);
     for (size_t index = 0; index < region->m_Rects.size(); ++index) {
         std::construct_at(payload.ClipRects.data() + index, region->m_Rects[index] + screenPos);
@@ -1951,7 +1968,7 @@ void PServerView::FillTriangleStrip(std::span<const PPoint> points)
     const PIPoint screenPos(m_ScreenPos);
     const PPoint screenOffset = PPoint(screenPos) + m_ScrollOffset;
     PDisplayDriver* driver = m_Bitmap->m_Driver;
-    driver->SetFgColor(m_FgColor);
+    driver->SetFgColor(m_RenderFgColor);
     PDisplayPolygonBuffer payload = driver->AllocTriangleStrip(m_Bitmap, region->m_Rects.size(), points.size(), m_DrawingMode);
     for (size_t index = 0; index < region->m_Rects.size(); ++index) {
         std::construct_at(payload.ClipRects.data() + index, region->m_Rects[index] + screenPos);
@@ -2083,10 +2100,10 @@ void PServerView::DrawRectOutline(const PIRect& bounds)
         const float right = miterCorners ? outer.right : rect.right;
         // Bias coordinates inside their integer bins, as for text backgrounds.
         const PPoint rasterBias(0.5f, 0.5f);
-        FillRect(PRect(left, outer.top, right, rect.top) + rasterBias, m_FgColor);
-        FillRect(PRect(left, rect.bottom, right, outer.bottom) + rasterBias, m_FgColor);
-        FillRect(PRect(outer.left, rect.top, rect.left, rect.bottom) + rasterBias, m_FgColor);
-        FillRect(PRect(rect.right, rect.top, outer.right, rect.bottom) + rasterBias, m_FgColor);
+        FillColorRect(PRect(left, outer.top, right, rect.top) + rasterBias, m_RenderFgColor);
+        FillColorRect(PRect(left, rect.bottom, right, outer.bottom) + rasterBias, m_RenderFgColor);
+        FillColorRect(PRect(outer.left, rect.top, rect.left, rect.bottom) + rasterBias, m_RenderFgColor);
+        FillColorRect(PRect(rect.right, rect.top, outer.right, rect.bottom) + rasterBias, m_RenderFgColor);
         if (miterCorners) {
             return;
         }
@@ -2295,11 +2312,11 @@ void PServerView::RenderDashedPolyline(std::span<const PPoint> points)
         }
         else if (m_DrawingMode == PDrawingMode::Copy && HasDrawingBrush())
         {
-            const PColor savedFgColor = m_FgColor;
-            m_FgColor = GetDrawingBrushColor();
+            const PColor savedFgColor = m_RenderFgColor;
+            m_RenderFgColor = GetDrawingBrushColor();
             RenderClippedPolylineElement(segs, joints, halfWidth,
                                          arcStart, arcEnd, totalLen);
-            m_FgColor = savedFgColor;
+            m_RenderFgColor = savedFgColor;
         }
 
         arcPos  += step;
@@ -2365,13 +2382,16 @@ void PServerView::RenderDashedThinPolyline(std::span<const PPoint> points)
             const PPoint dashEnd = dashStart + segmentDirection * stepLength;
             const bool isSolid = (patternIndex % 2) == 0;
 
-            if (isSolid) {
+            if (isSolid)
+            {
                 DrawThinLine(dashStart, dashEnd);
-            } else if (m_DrawingMode == PDrawingMode::Copy && HasDrawingBrush()) {
-                const PColor savedFgColor = m_FgColor;
-                m_FgColor = GetDrawingBrushColor();
+            }
+            else if (m_DrawingMode == PDrawingMode::Copy && HasDrawingBrush())
+            {
+                const PColor savedFgColor = m_RenderFgColor;
+                m_RenderFgColor = GetDrawingBrushColor();
                 DrawThinLine(dashStart, dashEnd);
-                m_FgColor = savedFgColor;
+                m_RenderFgColor = savedFgColor;
             }
 
             segmentPosition += stepLength;
@@ -2763,7 +2783,7 @@ void PServerView::FillClippedPolylineTriangle(const PPoint& point1, float point1
     for (size_t pointIndex = 0; pointIndex < clippedPointCount; ++pointIndex) {
         polygonPoints[pointIndex] = clippedPoints[pointIndex].Point;
     }
-    FillPolygon(std::span<const PPoint>(polygonPoints.data(), clippedPointCount), m_FgColor);
+    FillPolygon(std::span<const PPoint>(polygonPoints.data(), clippedPointCount), m_RenderFgColor);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -2803,7 +2823,7 @@ void PServerView::FillClippedPolylinePolygon(std::span<const PPoint> points,
     for (size_t pointIndex = 0; pointIndex < clippedPointCount; ++pointIndex) {
         polygonPoints[pointIndex] = clippedPoints[pointIndex].Point;
     }
-    FillPolygon(std::span<const PPoint>(polygonPoints.data(), clippedPointCount), m_FgColor);
+    FillPolygon(std::span<const PPoint>(polygonPoints.data(), clippedPointCount), m_RenderFgColor);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -3401,7 +3421,7 @@ void PServerView::DrawString(const PServerBrush& backgroundBrush, const PString&
             *m_Font,
             m_TextClipRects,
             background.Color,
-            m_FgColor,
+            m_RenderFgColor,
             m_DrawingMode,
             width,
             allowPartialCharacter);
@@ -3476,7 +3496,7 @@ void PServerView::CopyRect(const PRect& srcRect, const PPoint& dstPos)
     for (PIRect* clip : clipList)
     {
         *clip += screenPos; // Convert into screen space
-        m_Bitmap->m_Driver->CopyRect(m_Bitmap, m_Bitmap, PColor(), m_FgColor, *clip - delta, clip->TopLeft(), m_DrawingMode);
+        m_Bitmap->m_Driver->CopyRect(m_Bitmap, m_Bitmap, PColor(), m_RenderFgColor, *clip - delta, clip->TopLeft(), m_DrawingMode);
     }
     if (m_DamageReg != nullptr)
     {
@@ -3553,7 +3573,22 @@ void PServerView::DrawBitmap(Ptr<PSrvBitmap> bitmap, const PRect& srcRect, const
             const PIPoint cDst = rect.TopLeft() + screenPos;
             const PIRect  cSrc = rect - intDstPos + srcPos;
 
-            m_Bitmap->m_Driver->CopyRect(m_Bitmap, ptr_raw_pointer_cast(bitmap), background.Color, m_FgColor, cSrc, cDst, m_DrawingMode);
+            if (m_HasColorTransform)
+            {
+                m_Bitmap->m_Driver->CopyRect(
+                    m_Bitmap,
+                    ptr_raw_pointer_cast(bitmap),
+                    background.Color,
+                    m_FgColor,
+                    cSrc,
+                    cDst,
+                    m_DrawingMode,
+                    m_ColorTransform);
+            }
+            else
+            {
+                m_Bitmap->m_Driver->CopyRect(m_Bitmap, ptr_raw_pointer_cast(bitmap), background.Color, m_FgColor, cSrc, cDst, m_DrawingMode);
+            }
         }
     }
 }
@@ -3639,16 +3674,33 @@ void PServerView::DrawScaledBitmap(Ptr<PSrvBitmap> bitmap, const PRect& srcRect,
                 float(snappedSrcRect.left) + float(rectDst.right - snappedDstRect.left) * scaleX,
                 float(snappedSrcRect.top) + float(rectDst.bottom - snappedDstRect.top) * scaleY);
 
-            m_Bitmap->m_Driver->ScaleRect(
-                m_Bitmap,
-                ptr_raw_pointer_cast(bitmap),
-                background.Color,
-                m_FgColor,
-                snappedSrcRect,
-                snappedDstRect + screenPos,
-                rectSrc,
-                rectDst + screenPos,
-                m_DrawingMode);
+            if (m_HasColorTransform)
+            {
+                m_Bitmap->m_Driver->ScaleRect(
+                    m_Bitmap,
+                    ptr_raw_pointer_cast(bitmap),
+                    background.Color,
+                    m_FgColor,
+                    snappedSrcRect,
+                    snappedDstRect + screenPos,
+                    rectSrc,
+                    rectDst + screenPos,
+                    m_DrawingMode,
+                    m_ColorTransform);
+            }
+            else
+            {
+                m_Bitmap->m_Driver->ScaleRect(
+                    m_Bitmap,
+                    ptr_raw_pointer_cast(bitmap),
+                    background.Color,
+                    m_FgColor,
+                    snappedSrcRect,
+                    snappedDstRect + screenPos,
+                    rectSrc,
+                    rectDst + screenPos,
+                    m_DrawingMode);
+            }
         }
     }
 }
@@ -3815,7 +3867,7 @@ void PServerView::ScrollBy(const PPoint& offset)
 
         *clip += screenPos; // Convert into screen space
 
-        m_Bitmap->m_Driver->CopyRect(m_Bitmap, m_Bitmap, PColor(), m_FgColor, *clip - intOffset, clip->TopLeft(), PDrawingMode::Copy);
+        m_Bitmap->m_Driver->CopyRect(m_Bitmap, m_Bitmap, PColor(), m_RenderFgColor, *clip - intOffset, clip->TopLeft(), PDrawingMode::Copy);
     }
 
     for (const PIRect& dstClip : damage.m_Rects) {

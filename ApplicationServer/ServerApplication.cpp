@@ -47,6 +47,7 @@ ServerApplication::ServerApplication(ApplicationServer* server, const PString& n
     RegisterRemoteSignal(&RSPushMouseCursor,        &ServerApplication::SlotPushMouseCursor);
     RegisterRemoteSignal(&RSPopMouseCursor,         &ServerApplication::SlotPopMouseCursor);
     RegisterRemoteSignal(&RSViewSetFrame,           &ServerApplication::SlotViewSetFrame);
+    RegisterRemoteSignal(&RSViewSetFlags,           &ServerApplication::SlotViewSetFlags);
     RegisterRemoteSignal(&RSViewInvalidate,         &ServerApplication::SlotViewInvalidate);
     RegisterRemoteSignal(&RSViewAddChild,           &ServerApplication::SlotViewAddChild);
     RegisterRemoteSignal(&RSViewSetDrawRegion,      &ServerApplication::SlotViewSetDrawRegion);
@@ -61,6 +62,8 @@ ServerApplication::ServerApplication(ApplicationServer* server, const PString& n
     RegisterRemoteSignal(&RSViewSetBrushOrigin,         &ServerApplication::SlotViewSetBrushOrigin);
     RegisterRemoteSignal(&RSViewSetBackgroundBrush,     &ServerApplication::SlotViewSetBackgroundBrush);
     RegisterRemoteSignal(&RSViewSetBackgroundBrushOrigin, &ServerApplication::SlotViewSetBackgroundBrushOrigin);
+    RegisterRemoteSignal(&RSViewSetColorTransform,       &ServerApplication::SlotViewSetColorTransform);
+    RegisterRemoteSignal(&RSViewSetBackgroundColorTransform, &ServerApplication::SlotViewSetBackgroundColorTransform);
     RegisterRemoteSignal(&RSViewEraseRect,              &ServerApplication::SlotViewEraseRect);
     RegisterRemoteSignal(&RSViewSetFocusKeyboardMode,   &ServerApplication::SlotViewSetFocusKeyboardMode);
     RegisterRemoteSignal(&RSViewSetDrawingMode,         &ServerApplication::SlotViewSetDrawingMode);
@@ -439,7 +442,9 @@ void ServerApplication::SlotCreateView(port_id              replyPort,
                                        const PBrushData& drawingBrush,
                                        PColor                fgColor,
                                        const PPoint& backgroundBrushOrigin,
-                                       const PPoint& drawingBrushOrigin)
+                                       const PPoint& drawingBrushOrigin,
+                                       const PColorTransform& colorTransform,
+                                       const PColorTransform& backgroundColorTransform)
 {
     Ptr<PServerFontInstance> font = GetFont(fontHandle);
     PServerBrush background;
@@ -458,7 +463,8 @@ void ServerApplication::SlotCreateView(port_id              replyPort,
     } else if (dockType == PViewDockType::ChildView) {
         parent = m_Server->FindView(parentHandle);
     }
-    if (font == nullptr || (dockType == PViewDockType::ChildView && parent == nullptr) || brushError != PErrorCode::Success)
+    if (font == nullptr || (dockType == PViewDockType::ChildView && parent == nullptr) || brushError != PErrorCode::Success
+        || !colorTransform.IsFinite() || !backgroundColorTransform.IsFinite())
     {
         MsgCreateViewReply reply{};
         reply.m_ViewHandle = INVALID_HANDLE;
@@ -503,6 +509,8 @@ void ServerApplication::SlotCreateView(port_id              replyPort,
         fgColor,
         backgroundBrushOrigin,
         drawingBrushOrigin);
+    view->SetColorTransform(colorTransform);
+    view->SetBackgroundColorTransform(backgroundColorTransform);
     m_Server->RegisterView(view);
     if (parent != nullptr) {
         parent->AddChild(view, index);
@@ -822,6 +830,39 @@ void ServerApplication::SlotViewSetFrame(handler_id clientHandle, const PRect& f
     {
         p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, clientHandle);
     }    
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotViewSetFlags(handler_id viewHandle, PViewFlags flags)
+{
+    const Ptr<PServerView> view = m_Server->FindView(viewHandle);
+    if (view == nullptr)
+    {
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, viewHandle);
+        return;
+    }
+    if (view->GetOwnerApplication() != this)
+    {
+        p_system_log<PLogSeverity::ERROR>(
+            LogCategoryAppServer,
+            "{}: application attempted to set flags on view {} owned by another application",
+            __PRETTY_FUNCTION__,
+            viewHandle);
+        return;
+    }
+    const PViewFlags changedFlags = view->GetFlags() ^ flags;
+    view->ReplaceFlags(flags);
+    if (changedFlags.HasAny(PViewFlag::Transparent | PViewFlag::DrawOnChildren))
+    {
+        const Ptr<PServerView> opaqueParent = PServerView::GetOpacParent(view->GetParent());
+        const Ptr<PServerView> updateRoot = (opaqueParent != nullptr) ? opaqueParent : view->GetRoot();
+        updateRoot->SetDirtyRegFlags();
+        view->Invalidate(true);
+        UpdateLowestInvalidView(updateRoot);
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -143,6 +143,43 @@ void PServerView::AdvanceBackgroundGeneration()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// Automatic erasure follows visible damage independently of client drawing
+/// clips. Intersect rectangles directly to avoid allocating a temporary region.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::EraseDamage(const PRegion& damage)
+{
+    if (m_VisibleReg == nullptr || damage.IsEmpty()) {
+        return;
+    }
+    const PServerBrushState& background = GetBackgroundBrushState();
+    const bool solidBackground = background.IsSolid();
+    if (solidBackground) {
+        m_Bitmap->m_Driver->SetFgColor(background.Color);
+    } else {
+        m_Bitmap->m_Driver->SetBrush(background.Layers);
+    }
+    const PIPoint screenPosition(m_ScreenPos);
+    for (const PIRect& damaged : damage.m_Rects)
+    {
+        for (const PIRect& visible : m_VisibleReg->m_Rects)
+        {
+            const PIRect clipped = damaged & visible;
+            if (clipped.IsValid())
+            {
+                if (solidBackground) {
+                    m_Bitmap->m_Driver->FillRect(m_Bitmap, clipped + screenPosition);
+                } else {
+                    m_Bitmap->m_Driver->FillBrushRect(m_Bitmap, clipped + screenPosition);
+                }
+            }
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 /// Solid compositions retain the hardware fill path. Patterned compositions use
 /// the same prepared sampling state as text, without changing brush bindings.
 ///
@@ -153,7 +190,7 @@ void PServerView::FillResolvedRect(const PRect& rect, const PServerBrushState& s
 {
     if (state.IsSolid())
     {
-        FillRect(rect, state.Color);
+        FillColorRect(rect, state.Color);
         return;
     }
     const Ptr<const PRegion> region = GetRegion();
@@ -167,6 +204,32 @@ void PServerView::FillResolvedRect(const PRect& rect, const PServerBrushState& s
             const PIRect clipped = scrolled & clip;
             if (clipped.IsValid()) {
                 m_Bitmap->m_Driver->FillBrushRect(m_Bitmap, clipped + screenPosition);
+            }
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::FillColorRect(const PRect& rect, PColor color)
+{
+    const Ptr<const PRegion> region = GetRegion();
+    if (region != nullptr)
+    {
+        const PIPoint screenPos(m_ScreenPos);
+        const PIRect  rectScr(rect + m_ScrollOffset);
+
+        m_Bitmap->m_Driver->SetFgColor(color);
+
+        for (const PIRect& clip : region->m_Rects)
+        {
+            PIRect clippedRect(rectScr & clip);
+            if (clippedRect.IsValid())
+            {
+                clippedRect += screenPos;
+                m_Bitmap->m_Driver->FillRect(m_Bitmap, clippedRect);
             }
         }
     }
@@ -192,7 +255,7 @@ const PServerBrushState& PServerView::GetBackgroundBrushState() const
                 base = &parent->GetBackgroundBrushState();
             }
         }
-        ResolveBrushState(m_BackgroundBrushState, m_BackgroundBrush, base);
+        ResolveBrushState(m_BackgroundBrushState, m_BackgroundBrush, base, m_BackgroundColorTransform);
         m_BackgroundCacheGeneration = s_BackgroundGeneration;
     }
     return m_BackgroundBrushState;
@@ -226,12 +289,9 @@ const PServerBrushState& PServerView::GetDrawingBrushState(const PServerBrush& b
     {
         const PServerBrushBinding binding{brush, m_DrawingBrush.Origin};
         const PServerBrushState* base = BrushCoversView(binding) ? nullptr : &GetBackgroundBrushState();
-        ResolveBrushState(m_DrawingBrushState, binding, base);
+        ResolveBrushState(m_DrawingBrushState, binding, base, m_ColorTransform);
         m_DrawingCacheBrush = brush;
         m_DrawingCacheGeneration = s_BackgroundGeneration;
-        if (brush.GetData().Style == PBrushStyle::TexturePattern && brush.GetImage()->GetDescription().LayoutMode == PImageLayoutMode::ViewRelative) {
-            m_HasViewRelativeDrawingBrushes = true;
-        }
     }
     return m_DrawingBrushState;
 }
@@ -258,7 +318,7 @@ PColor PServerView::GetDrawingBrushColor() const
         return PColor(0, 0, 0, 0);
     }
     if (m_DrawingBrush.Brush.GetData().Style == PBrushStyle::SolidPattern) {
-        return m_DrawingBrush.Brush.GetData().Color;
+        return TransformDrawingColor(m_DrawingBrush.Brush.GetData().Color);
     }
     const PServerBrushState& state = GetDrawingBrushState();
     if (!state.IsSolid()) {
@@ -285,7 +345,11 @@ bool PServerView::BrushCoversView(const PServerBrushBinding& binding) const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PServerView::ResolveBrushState(PServerBrushState& state, const PServerBrushBinding& binding, const PServerBrushState* base) const
+void PServerView::ResolveBrushState(
+    PServerBrushState& state,
+    const PServerBrushBinding& binding,
+    const PServerBrushState* base,
+    const PColorTransform& colorTransform) const
 {
     state.Layers.clear();
     state.Color = (base != nullptr) ? base->Color : PColor(255, 255, 255);
@@ -299,7 +363,8 @@ void PServerView::ResolveBrushState(PServerBrushState& state, const PServerBrush
     }
     if (data.Style == PBrushStyle::SolidPattern && (base == nullptr || base->IsSolid()))
     {
-        state.Color = PBrushUtils::Composite(data.Color, state.Color);
+        const PColor color = colorTransform.IsIdentity() ? data.Color : colorTransform.Transform(data.Color);
+        state.Color = PBrushUtils::Composite(color, state.Color);
         return;
     }
     if (base != nullptr)
@@ -319,7 +384,7 @@ void PServerView::ResolveBrushState(PServerBrushState& state, const PServerBrush
     const PIPoint referenceSize(std::max<int32_t>(0, viewSize.x), std::max<int32_t>(0, viewSize.y));
     const PIPoint size = (data.Style == PBrushStyle::TexturePattern)
         ? PBrushUtils::TileSize(data, binding.Brush.GetImage()->GetDescription(), referenceSize) : PIPoint(0, 0);
-    state.Layers.push_back({binding.Brush, PBrushUtils::TileBounds(origin, size), referenceSize});
+    state.Layers.push_back({binding.Brush, PBrushUtils::TileBounds(origin, size), referenceSize, colorTransform});
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -335,7 +400,7 @@ void PServerView::BackgroundBrushChanged()
     InvalidateBackgroundDependents(!m_IsUpdating);
     if (m_OwnerApplication != nullptr)
     {
-        // Brush messages run after pending geometry updates. Queue repainting
+        // Background changes run after pending geometry updates. Queue repainting
         // directly, including the parent painting required by Transparent views.
         Ptr<PServerView> paintRoot = ptr_tmp_cast(this);
         if (!m_IsUpdating && HasFlags(PViewFlag::Transparent))
@@ -367,15 +432,36 @@ void PServerView::MarkBackgroundBrushes()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PServerView::InvalidateBackgroundDependents(bool invalidateSelf)
+void PServerView::InvalidateResizedBackground(const PIPoint& previousSize, const PIPoint& newSize)
 {
-    if (invalidateSelf) {
+    const PBrushData& data = m_BackgroundBrush.Brush.GetData();
+    if (previousSize != newSize && data.Style == PBrushStyle::TexturePattern)
+    {
+        const PImageDescription& image = m_BackgroundBrush.Brush.GetImage()->GetDescription();
+        if (image.LayoutMode == PImageLayoutMode::ViewRelative)
+        {
+            const PIPoint previousReferenceSize(std::max<int32_t>(0, previousSize.x), std::max<int32_t>(0, previousSize.y));
+            const PIPoint newReferenceSize(std::max<int32_t>(0, newSize.x), std::max<int32_t>(0, newSize.y));
+            if (PBrushUtils::TileSize(data, image, previousReferenceSize) != PBrushUtils::TileSize(data, image, newReferenceSize)) {
+                InvalidateBackgroundDependents(true, PViewFlag::ClearBackground);
+            }
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::InvalidateBackgroundDependents(bool invalidateSelf, PViewFlags requiredFlags)
+{
+    if (invalidateSelf && m_Flags.HasAll(requiredFlags)) {
         Invalidate();
     }
     for (Ptr<PServerView> child : m_ChildrenList)
     {
         if (!child->BrushCoversView(child->m_BackgroundBrush)) {
-            child->InvalidateBackgroundDependents(true);
+            child->InvalidateBackgroundDependents(true, requiredFlags);
         }
     }
 }

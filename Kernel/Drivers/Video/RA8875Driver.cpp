@@ -8,6 +8,7 @@
 
 #include <Kernel/Drivers/Video/RA8875Driver.h>
 #include <Kernel/Drivers/Video/BlitterUtils.h>
+#include <Kernel/Drivers/Video/KDisplayBitmapUtils.h>
 #include <Kernel/VFS/KDriverDescriptor.h>
 #include <Kernel/VFS/KDriverManager.h>
 #include <Kernel/HAL/STM32/Peripherals_STM32H7.h>
@@ -355,18 +356,17 @@ void RA8875GfxDriver::CopyRect(
     else if (dstBitmap->VideoMemory)
     {
         const bool colorKeyed = mode == PDrawingMode::Overlay;
-        if (colorKeyed)
-        {
-            if (srcBitmap->ColorSpace != PEColorSpace::MONO1) {
-                SetHardwareFgColor(PTransparentColors::RGB16);
-            } else {
-                SetHardwareFgColor(uint16_t(~fgColor.GetColor16()));
-            }
+        if (colorKeyed) {
+            SetHardwareFgColor(PTransparentColors::RGB16);
         }
         const PIRect bounds(dstPosIn, dstPosIn + PIPoint(srcRect.Width(), srcRect.Height()));
         auto producePixels = [this, srcBitmap, bgColor, fgColor, &srcRect, colorKeyed](auto writePixel)
         {
-            CopyBitmapPixels(srcBitmap, bgColor, fgColor, srcRect, colorKeyed, writePixel);
+            if (colorKeyed) {
+                CopyBitmapPixels<true>(srcBitmap, bgColor, fgColor, srcRect, writePixel);
+            } else {
+                CopyBitmapPixels<false>(srcBitmap, bgColor, fgColor, srcRect, writePixel);
+            }
         };
         WritePixelBlock(bounds, colorKeyed, producePixels);
     }
@@ -374,6 +374,60 @@ void RA8875GfxDriver::CopyRect(
     {
         KDisplayDriver::CopyRect(dstBitmap, srcBitmap, bgColor, fgColor, srcRect, dstPosIn, mode);
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void RA8875GfxDriver::CopyRectTransformed(
+    PDisplayBitmap* destination,
+    PDisplayBitmap* source,
+    PColor background,
+    PColor foreground,
+    const PIRect& sourceRect,
+    const PIPoint& position,
+    PDrawingMode mode,
+    const PColorTransform& colorTransform)
+{
+    if (!destination->VideoMemory || colorTransform.IsIdentity())
+    {
+        KDisplayDriver::CopyRectTransformed(destination, source, background, foreground, sourceRect, position, mode, colorTransform);
+        return;
+    }
+    if (source->VideoMemory || (mode != PDrawingMode::Copy && mode != PDrawingMode::Overlay && mode != PDrawingMode::Blend)) {
+        PERROR_THROW_CODE(PErrorCode::NOSYS);
+    }
+    switch (source->ColorSpace)
+    {
+        case PEColorSpace::MONO1:
+        case PEColorSpace::CMAP8:
+        case PEColorSpace::RGB15:
+        case PEColorSpace::RGBA15:
+        case PEColorSpace::RGB16:
+        case PEColorSpace::RGB32:
+        case PEColorSpace::RGBA32:
+            break;
+        default:
+            PERROR_THROW_CODE(PErrorCode::NOSYS);
+    }
+    const PIRect sourceBounds = sourceRect & PIRect(PIPoint(0, 0), source->Size);
+    const PIPoint offset = position - sourceRect.TopLeft();
+    const PIRect bounds = (sourceBounds + offset) & PIRect(PIPoint(0, 0), destination->Size);
+    if (!bounds.IsValid()) {
+        return;
+    }
+    const bool sourceHasAlpha = source->ColorSpace == PEColorSpace::MONO1 || source->ColorSpace == PEColorSpace::RGBA32
+        || (source->ColorSpace == PEColorSpace::RGB32 && mode == PDrawingMode::Blend);
+    const bool colorKeyed = mode == PDrawingMode::Overlay || (m_Brush.IsEmpty() && sourceHasAlpha && background.GetAlpha() == 0);
+    if (colorKeyed) {
+        SetHardwareFgColor(PTransparentColors::RGB16);
+    }
+    auto producePixels = [this, source, &bounds, &offset, background, foreground, mode, &colorTransform, colorKeyed](auto writePixel)
+    {
+        CopyTransformedBitmapPixels(*source, bounds, offset, background, foreground, mode, colorTransform, colorKeyed, writePixel);
+    };
+    WritePixelBlock(bounds, colorKeyed, producePixels);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -404,17 +458,16 @@ void RA8875GfxDriver::ScaleRect(
     else if (dstBitmap->VideoMemory)
     {
         const bool colorKeyed = mode == PDrawingMode::Overlay;
-        if (colorKeyed)
-        {
-            if (srcBitmap->ColorSpace != PEColorSpace::MONO1) {
-                SetHardwareFgColor(PTransparentColors::RGB16);
-            } else {
-                SetHardwareFgColor(uint16_t(~fgColor.GetColor16()));
-            }
+        if (colorKeyed) {
+            SetHardwareFgColor(PTransparentColors::RGB16);
         }
-        auto producePixels = [this, srcBitmap, bgColor, &srcOrigRect, &dstOrigRect, &srcRect, &dstRect](auto writePixel)
+        auto producePixels = [this, srcBitmap, bgColor, &srcOrigRect, &dstOrigRect, &srcRect, &dstRect, colorKeyed](auto writePixel)
         {
-            ScaleBitmapPixels(srcBitmap, bgColor, srcOrigRect, dstOrigRect, srcRect, dstRect, writePixel);
+            if (colorKeyed) {
+                ScaleBitmapPixels<true>(srcBitmap, bgColor, srcOrigRect, dstOrigRect, srcRect, dstRect, writePixel);
+            } else {
+                ScaleBitmapPixels<false>(srcBitmap, bgColor, srcOrigRect, dstOrigRect, srcRect, dstRect, writePixel);
+            }
         };
         WritePixelBlock(dstRect, colorKeyed, producePixels);
     }
@@ -449,6 +502,109 @@ void RA8875GfxDriver::ScaleRect(
 //
 //    WriteCommand(RA8875_DCR, RA8875_DCR_FILL_bm | RA8875_DCR_CIRCLE_bm);
 //}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void RA8875GfxDriver::ScaleRectTransformed(
+    PDisplayBitmap* destination,
+    PDisplayBitmap* source,
+    PColor background,
+    PColor foreground,
+    const PIRect& sourceOriginal,
+    const PIRect& destinationOriginal,
+    const PRect& sourceRect,
+    const PIRect& destinationRect,
+    PDrawingMode mode,
+    const PColorTransform& colorTransform)
+{
+    if (!destination->VideoMemory || !m_Brush.IsEmpty() || colorTransform.IsIdentity())
+    {
+        KDisplayDriver::ScaleRectTransformed(
+            destination,
+            source,
+            background,
+            foreground,
+            sourceOriginal,
+            destinationOriginal,
+            sourceRect,
+            destinationRect,
+            mode,
+            colorTransform);
+        return;
+    }
+    if (source->VideoMemory || (mode != PDrawingMode::Copy && mode != PDrawingMode::Overlay && mode != PDrawingMode::Blend)) {
+        PERROR_THROW_CODE(PErrorCode::NOSYS);
+    }
+    if (!sourceOriginal.IsValid() || !destinationOriginal.IsValid() || !destinationRect.IsValid()) {
+        return;
+    }
+    if (source->ColorSpace != PEColorSpace::RGB16 && source->ColorSpace != PEColorSpace::RGB32 && source->ColorSpace != PEColorSpace::RGBA32) {
+        PERROR_THROW_CODE(PErrorCode::NOSYS);
+    }
+    const PIRect sourceBounds = sourceOriginal & PIRect(PIPoint(0, 0), source->Size);
+    const PIRect clipped = destinationRect & PIRect(PIPoint(0, 0), destination->Size);
+    if (!sourceBounds.IsValid() || !clipped.IsValid()) {
+        return;
+    }
+    const float scaleX = float(sourceOriginal.Width() - 1) / float(destinationOriginal.Width());
+    const float scaleY = float(sourceOriginal.Height() - 1) / float(destinationOriginal.Height());
+    const PRect clippedSource(
+        sourceRect.left + float(clipped.left - destinationRect.left) * scaleX,
+        sourceRect.top + float(clipped.top - destinationRect.top) * scaleY,
+        sourceRect.right + float(clipped.right - destinationRect.right) * scaleX,
+        sourceRect.bottom + float(clipped.bottom - destinationRect.bottom) * scaleY);
+    const bool overlay = mode == PDrawingMode::Overlay;
+    const bool colorKeyed = overlay || (source->ColorSpace != PEColorSpace::RGB16 && background.GetAlpha() == 0);
+    if (colorKeyed) {
+        SetHardwareFgColor(PTransparentColors::RGB16);
+    }
+    auto producePixels = [
+        source, background, &sourceOriginal, &destinationOriginal, &clippedSource,
+        &clipped, &sourceBounds, overlay, colorKeyed, &colorTransform](auto writePixel16)
+    {
+        auto writePixel = [source, background, overlay, colorKeyed, &colorTransform, &writePixel16](int32_t, int32_t, PColor pixel) PALWAYS_INLINE
+        {
+            const bool transparent = overlay && (pixel.GetAlpha() == 0
+                || (source->ColorSpace != PEColorSpace::RGBA32 && pixel.GetColor16() == PTransparentColors::RGB16));
+            if (transparent)
+            {
+                writePixel16(PTransparentColors::RGB16);
+            }
+            else
+            {
+                const PColor color = PBrushUtils::Composite(colorTransform.Transform(pixel), background);
+                if (colorKeyed) {
+                    writePixel16((color.GetAlpha() == 0) ? PTransparentColors::RGB16 : PTransparentColors::EscapeRGB16(color.GetColor16()));
+                } else {
+                    writePixel16(color.GetColor16());
+                }
+            }
+        };
+        auto scale = [source, &writePixel, &sourceOriginal, &destinationOriginal, &clippedSource, &clipped, &sourceBounds]<PEColorSpace TColorSpace>()
+        {
+            auto readPixel = [source](int32_t x, int32_t y) PALWAYS_INLINE
+            {
+                return KDisplayBitmapUtils::ReadPixel<TColorSpace>(*source, x, y, PColor(), PDrawingMode::Copy);
+            };
+            PBlitterUtils::ScaleBitmapBilinear(readPixel, writePixel, sourceOriginal, destinationOriginal, clippedSource, clipped, sourceBounds);
+        };
+        switch (source->ColorSpace)
+        {
+            case PEColorSpace::RGB16:
+                scale.template operator()<PEColorSpace::RGB16>();
+                break;
+            case PEColorSpace::RGB32:
+            case PEColorSpace::RGBA32:
+                scale.template operator()<PEColorSpace::RGBA32>();
+                break;
+            default:
+                PERROR_THROW_CODE(PErrorCode::NOSYS);
+        }
+    };
+    WritePixelBlock(clipped, colorKeyed, producePixels);
+}
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
@@ -494,11 +650,7 @@ void RA8875GfxDriver::WriteString(
         std::optional<uint32_t> colorKey;
         if (mode == PDrawingMode::Overlay)
         {
-            // Pick red opposite the background's upper bit and green opposite the foreground's.
-            // No interpolation can approach both extremes closely enough to quantize to this RGB565 corner.
-            const uint32_t transparentRed = (background.GetRed() < 128) ? 0xf800 : 0;
-            const uint32_t transparentGreen = (foreground.GetGreen() < 128) ? 0x07e0 : 0;
-            colorKey = transparentRed | transparentGreen;
+            colorKey = PTransparentColors::RGB16;
         }
         const std::array<uint32_t, 256>& palette = PrepareFontPalette(bitmap->ColorSpace, background, foreground, colorKey);
         const PIRect bitmapBounds = PIRect(PIPoint(0, 0), bitmap->Size) & PIRect(PIPoint(0, 0), GetResolution());
@@ -542,6 +694,38 @@ void RA8875GfxDriver::WriteString(
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void RA8875GfxDriver::FillBrushRect(PDisplayBitmap* bitmap, const PIRect& bounds)
+{
+    if (!bitmap->VideoMemory)
+    {
+        KDisplayDriver::FillBrushRect(bitmap, bounds);
+        return;
+    }
+    const PIRect clipped = bounds & PIRect(PIPoint(0, 0), bitmap->Size);
+    if (m_Brush.IsEmpty() || !clipped.IsValid()) {
+        return;
+    }
+    auto producePixels = [this, &clipped](auto writePixel)
+    {
+        for (int32_t y = clipped.top; y < clipped.bottom; ++y)
+        {
+            for (int32_t x = clipped.left; x < clipped.right;)
+            {
+                const size_t count = m_Brush.PrepareRun(x, y, size_t(clipped.right - x));
+                for (size_t index = 0; index < count; ++index) {
+                    writePixel(m_Brush.ReadPixel(index).GetColor16());
+                }
+                x += int32_t(count);
+            }
+        }
+    };
+    WritePixelBlock(clipped, false, producePixels);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void RA8875GfxDriver::WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels)
 {
     if (!bitmap->VideoMemory)
@@ -550,14 +734,24 @@ void RA8875GfxDriver::WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& boun
         return;
     }
     const bool hasTransparency = std::any_of(pixels.begin(), pixels.end(), [](PColor color) { return color.GetAlpha() == 0; });
-    const uint16_t key = hasTransparency ? KDisplayBrush::FindTransparencyKey(pixels) : 0;
     if (hasTransparency) {
-        SetHardwareFgColor(key);
+        SetHardwareFgColor(PTransparentColors::RGB16);
     }
-    auto producePixels = [pixels, key](auto writePixel)
+    auto producePixels = [pixels, hasTransparency](auto writePixel)
     {
-        for (PColor color : pixels) {
-            writePixel((color.GetAlpha() == 0) ? key : color.GetColor16());
+        if (hasTransparency)
+        {
+            for (PColor color : pixels)
+            {
+                const uint16_t pixel = (color.GetAlpha() == 0) ? PTransparentColors::RGB16 : PTransparentColors::EscapeRGB16(color.GetColor16());
+                writePixel(pixel);
+            }
+        }
+        else
+        {
+            for (PColor color : pixels) {
+                writePixel(color.GetColor16());
+            }
         }
     };
     WritePixelBlock(bounds, hasTransparency, producePixels);
@@ -571,6 +765,375 @@ void RA8875GfxDriver::WaitIdle()
     {
         WaitBlitter();
         WaitMemory();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void RA8875GfxDriver::WriteBrushTextSpan(PDisplayBitmap* bitmap, const PIRect& bounds, PColor foreground, PDrawingMode mode)
+{
+    if (!bitmap->VideoMemory)
+    {
+        KDisplayDriver::WriteBrushTextSpan(bitmap, bounds, foreground, mode);
+        return;
+    }
+    if (!m_FontText.GetSpan().HasGlyphs || foreground.GetAlpha() == 0)
+    {
+        if (mode == PDrawingMode::Copy) {
+            FillBrushRect(bitmap, bounds);
+        }
+        return;
+    }
+    auto writeSpan = [this, foreground](const PIRect& spanBounds, bool colorKeyed)
+    {
+        if (colorKeyed) {
+            SetHardwareFgColor(PTransparentColors::RGB16);
+        }
+        auto producePixels = [this, &spanBounds, foreground, colorKeyed](auto writePixel)
+        {
+            if (colorKeyed) {
+                WriteBrushTextSpanPixels<true>(spanBounds, foreground, writePixel);
+            } else {
+                WriteBrushTextSpanPixels<false>(spanBounds, foreground, writePixel);
+            }
+        };
+        WritePixelBlock(spanBounds, colorKeyed, producePixels);
+    };
+    if (mode == PDrawingMode::Copy)
+    {
+        writeSpan(bounds, false);
+        return;
+    }
+    const int32_t blockWidth = std::min<int32_t>(bounds.Width(), int32_t(DISPLAY_BRUSH_BLOCK_PIXELS));
+    for (int32_t top = bounds.top; top < bounds.bottom;)
+    {
+        const int32_t height = std::min<int32_t>(bounds.bottom - top, int32_t(DISPLAY_BRUSH_BLOCK_PIXELS / size_t(blockWidth)));
+        for (int32_t left = bounds.left; left < bounds.right; left += blockWidth)
+        {
+            const PIRect block(left, top, std::min<int32_t>(left + blockWidth, bounds.right), top + height);
+            writeSpan(block, HasTransparentTextPixels(block, foreground.GetAlpha()));
+        }
+        top += height;
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void RA8875GfxDriver::DrawBrushBitmap(PDisplayBitmap* destination, const PDisplayBrushLayer& source, const PIRect& bounds, PDrawingMode mode)
+{
+    if (!destination->VideoMemory)
+    {
+        KDisplayDriver::DrawBrushBitmap(destination, source, bounds, mode);
+        return;
+    }
+    if (mode != PDrawingMode::Copy && mode != PDrawingMode::Overlay) {
+        PERROR_THROW_CODE(PErrorCode::NOSYS);
+    }
+    const PIRect clipped = bounds & PIRect(PIPoint(0, 0), destination->Size);
+    if (clipped.IsValid()) {
+        StreamBrushBitmap(source, clipped, mode, nullptr);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void RA8875GfxDriver::DrawTransformedBrushBitmap(
+    PDisplayBitmap* destination,
+    const PDisplayBrushLayer& source,
+    const PIRect& bounds,
+    PDrawingMode mode,
+    const PColorTransform& colorTransform)
+{
+    if (!destination->VideoMemory)
+    {
+        KDisplayDriver::DrawTransformedBrushBitmap(destination, source, bounds, mode, colorTransform);
+        return;
+    }
+    const PIRect clipped = bounds & PIRect(PIPoint(0, 0), destination->Size);
+    if (clipped.IsValid()) {
+        StreamBrushBitmap(source, clipped, mode, &colorTransform);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+bool RA8875GfxDriver::HasTransparentTextPixels(const PIRect& bounds, uint8_t foregroundAlpha)
+{
+    // This threshold detects coverage whose alpha rounds to zero without scaling every sample.
+    const uint8_t minimumCoverage = uint8_t(127 / foregroundAlpha + 1);
+    auto rowHasTransparency = [width = bounds.Width(), minimumCoverage](auto readCoverage)
+    {
+        for (int32_t x = 0; x < width; ++x)
+        {
+            if (readCoverage() < minimumCoverage) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const KDisplayTextGlyph* singleGlyph = m_FontText.GetSpan().SingleGlyph;
+    if (singleGlyph != nullptr)
+    {
+        const size_t stride = size_t(singleGlyph->Bounds.Width());
+        const size_t column = size_t(bounds.left - singleGlyph->Bounds.left);
+        const uint8_t* sourceRow = singleGlyph->Glyph->Raster + size_t(bounds.top - singleGlyph->Bounds.top) * stride;
+        for (int32_t y = bounds.top; y < bounds.bottom; ++y)
+        {
+            const uint8_t* source = sourceRow + column;
+            if (rowHasTransparency([source]() mutable { return *source++; })) {
+                return true;
+            }
+            sourceRow += stride;
+        }
+        return false;
+    }
+    for (int32_t y = bounds.top; y < bounds.bottom; ++y)
+    {
+        const std::span<const uint8_t*> sources = m_FontText.GetRowSources(bounds.left, y);
+        if (sources.size() == 1)
+        {
+            const uint8_t* source = sources[0];
+            if (rowHasTransparency([source]() mutable { return *source++; })) {
+                return true;
+            }
+        }
+        else
+        {
+            if (rowHasTransparency([sources] { return KDisplayText::ReadCoverage(sources); })) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+template<bool TColorKeyed, typename TPixelWriter>
+void RA8875GfxDriver::WriteBrushTextSpanPixels(const PIRect& bounds, PColor foreground, TPixelWriter writePixel16)
+{
+    auto writeRow = [this, &bounds, foreground, &writePixel16](int32_t y, auto readCoverage)
+    {
+        for (int32_t x = bounds.left; x < bounds.right;)
+        {
+            const size_t count = m_Brush.PrepareRun(x, y, size_t(bounds.right - x));
+            for (size_t index = 0; index < count; ++index)
+            {
+                const uint8_t alpha = uint8_t((uint32_t(readCoverage()) * foreground.GetAlpha() + 127) / 255);
+                if constexpr (TColorKeyed)
+                {
+                    if (alpha == 0)
+                    {
+                        writePixel16(PTransparentColors::RGB16);
+                        continue;
+                    }
+                }
+                const PColor covered(foreground.GetRed(), foreground.GetGreen(), foreground.GetBlue(), alpha);
+                const PColor pixel = (alpha == 255) ? covered : PBrushUtils::Composite(covered, m_Brush.ReadPixel(index));
+                if constexpr (TColorKeyed) {
+                    writePixel16(PTransparentColors::EscapeRGB16(pixel.GetColor16()));
+                } else {
+                    writePixel16(pixel.GetColor16());
+                }
+            }
+            x += int32_t(count);
+        }
+    };
+    const KDisplayTextGlyph* singleGlyph = m_FontText.GetSpan().SingleGlyph;
+    if (singleGlyph != nullptr)
+    {
+        const size_t stride = size_t(singleGlyph->Bounds.Width());
+        const size_t column = size_t(bounds.left - singleGlyph->Bounds.left);
+        const uint8_t* sourceRow = singleGlyph->Glyph->Raster + size_t(bounds.top - singleGlyph->Bounds.top) * stride;
+        for (int32_t y = bounds.top; y < bounds.bottom; ++y)
+        {
+            const uint8_t* source = sourceRow + column;
+            writeRow(y, [source]() mutable { return *source++; });
+            sourceRow += stride;
+        }
+        return;
+    }
+    for (int32_t y = bounds.top; y < bounds.bottom; ++y)
+    {
+        const std::span<const uint8_t*> sources = m_FontText.GetRowSources(bounds.left, y);
+        if (sources.size() == 1)
+        {
+            const uint8_t* source = sources[0];
+            writeRow(y, [source]() mutable { return *source++; });
+        }
+        else
+        {
+            writeRow(y, [sources] { return KDisplayText::ReadCoverage(sources); });
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void RA8875GfxDriver::StreamBrushBitmap(const PDisplayBrushLayer& source, const PIRect& bounds, PDrawingMode mode, const PColorTransform* colorTransform)
+{
+    if (source.Bitmap.ColorSpace != PEColorSpace::RGB16 && source.Bitmap.ColorSpace != PEColorSpace::RGB32
+        && source.Bitmap.ColorSpace != PEColorSpace::RGBA32) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    const KDisplayBrushSampler sampler(source);
+    const bool sourceKeyed = mode == PDrawingMode::Overlay && colorTransform != nullptr && source.Bitmap.ColorSpace != PEColorSpace::RGBA32;
+    const bool colorKeyed = mode == PDrawingMode::Overlay && (sourceKeyed || !sampler.IsOpaque());
+    if (colorKeyed) {
+        SetHardwareFgColor(PTransparentColors::RGB16);
+    }
+    auto producePixels = [this, &sampler, &bounds, sourceKeyed, colorKeyed, colorTransform](auto writePixel)
+    {
+        for (int32_t y = bounds.top; y < bounds.bottom; ++y)
+        {
+            for (int32_t x = bounds.left; x < bounds.right;)
+            {
+                const KDisplayBrushSampleRun sourceRun = sampler.PrepareRun(x, y, size_t(bounds.right - x));
+                const bool sourceOpaque = sourceRun.Constant ? sourceRun.Color.GetAlpha() == 255 : sourceRun.ColorSpace != PEColorSpace::RGBA32;
+                const size_t count = sourceOpaque ? sourceRun.Count : m_Brush.PrepareRun(x, y, sourceRun.Count);
+                auto renderRun = [this, &sourceRun, count, sourceKeyed, colorKeyed, colorTransform, &writePixel]<PEColorSpace TColorSpace>()
+                {
+                    for (size_t index = 0; index < count; ++index)
+                    {
+                        PColor pixel = sourceRun.ReadPixel<TColorSpace>(index);
+                        if (colorKeyed && (pixel.GetAlpha() == 0 || (sourceKeyed && pixel.GetColor16() == PTransparentColors::RGB16)))
+                        {
+                            writePixel(PTransparentColors::RGB16);
+                        }
+                        else
+                        {
+                            if (pixel.GetAlpha() == 0)
+                            {
+                                pixel = m_Brush.ReadPixel(index);
+                            }
+                            else
+                            {
+                                if (colorTransform != nullptr) {
+                                    pixel = colorTransform->Transform(pixel);
+                                }
+                                if (pixel.GetAlpha() != 255) {
+                                    pixel = PBrushUtils::Composite(pixel, m_Brush.ReadPixel(index));
+                                }
+                            }
+                            const uint16_t output = pixel.GetColor16();
+                            writePixel(colorKeyed ? PTransparentColors::EscapeRGB16(output) : output);
+                        }
+                    }
+                };
+                switch (sourceRun.ColorSpace)
+                {
+                    case PEColorSpace::RGB16:
+                        renderRun.template operator()<PEColorSpace::RGB16>();
+                        break;
+                    case PEColorSpace::RGB32:
+                        renderRun.template operator()<PEColorSpace::RGB32>();
+                        break;
+                    case PEColorSpace::RGBA32:
+                        renderRun.template operator()<PEColorSpace::RGBA32>();
+                        break;
+                    default:
+                        PERROR_THROW_CODE(PErrorCode::INVAL);
+                }
+                x += int32_t(count);
+            }
+        }
+    };
+    WritePixelBlock(bounds, colorKeyed, producePixels);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+template<typename TPixelWriter>
+void RA8875GfxDriver::CopyTransformedBitmapPixels(
+    const PDisplayBitmap& source,
+    const PIRect& bounds,
+    const PIPoint& offset,
+    PColor background,
+    PColor foreground,
+    PDrawingMode mode,
+    const PColorTransform& colorTransform,
+    bool colorKeyed,
+    TPixelWriter writePixel)
+{
+    const bool hasBrush = !m_Brush.IsEmpty();
+    auto copy = [this, &source, &bounds, &offset, background, foreground, mode, &colorTransform, &writePixel, hasBrush, colorKeyed]<PEColorSpace TColorSpace>()
+    {
+        constexpr bool SOURCE_OPAQUE = TColorSpace != PEColorSpace::MONO1 && TColorSpace != PEColorSpace::RGBA32;
+        const bool needsBackground = hasBrush && (!SOURCE_OPAQUE || (TColorSpace == PEColorSpace::RGB32 && mode == PDrawingMode::Blend));
+        for (int32_t y = bounds.top; y < bounds.bottom; ++y)
+        {
+            for (int32_t x = bounds.left; x < bounds.right;)
+            {
+                const size_t count = needsBackground ? m_Brush.PrepareRun(x, y, size_t(bounds.right - x)) : size_t(bounds.right - x);
+                for (size_t index = 0; index < count; ++index)
+                {
+                    PColor pixel = KDisplayBitmapUtils::ReadPixel<TColorSpace>(source, x + int32_t(index) - offset.x, y - offset.y, foreground, mode);
+                    if (mode == PDrawingMode::Overlay && pixel.GetAlpha() == 0)
+                    {
+                        writePixel(PTransparentColors::RGB16);
+                    }
+                    else
+                    {
+                        if (pixel.GetAlpha() == 0)
+                        {
+                            pixel = hasBrush ? m_Brush.ReadPixel(index) : background;
+                        }
+                        else
+                        {
+                            pixel = colorTransform.Transform(pixel);
+                            if (pixel.GetAlpha() != 255) {
+                                pixel = PBrushUtils::Composite(pixel, hasBrush ? m_Brush.ReadPixel(index) : background);
+                            }
+                        }
+                        const uint16_t output = pixel.GetColor16();
+                        if (colorKeyed) {
+                            writePixel((pixel.GetAlpha() == 0) ? PTransparentColors::RGB16 : PTransparentColors::EscapeRGB16(output));
+                        } else {
+                            writePixel(output);
+                        }
+                    }
+                }
+                x += int32_t(count);
+            }
+        }
+    };
+    switch (source.ColorSpace)
+    {
+        case PEColorSpace::MONO1:
+            copy.template operator()<PEColorSpace::MONO1>();
+            break;
+        case PEColorSpace::CMAP8:
+            copy.template operator()<PEColorSpace::CMAP8>();
+            break;
+        case PEColorSpace::RGB15:
+        case PEColorSpace::RGBA15:
+            copy.template operator()<PEColorSpace::RGB15>();
+            break;
+        case PEColorSpace::RGB16:
+            copy.template operator()<PEColorSpace::RGB16>();
+            break;
+        case PEColorSpace::RGB32:
+            copy.template operator()<PEColorSpace::RGB32>();
+            break;
+        case PEColorSpace::RGBA32:
+            copy.template operator()<PEColorSpace::RGBA32>();
+            break;
+        default:
+            PERROR_THROW_CODE(PErrorCode::NOSYS);
     }
 }
 
@@ -625,14 +1188,13 @@ void RA8875GfxDriver::WritePixelBlock(const PIRect& bounds, bool useBTE, PixelPr
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-template<typename PixelWriter>
+template<bool TColorKeyed, typename TPixelWriter>
 void RA8875GfxDriver::CopyBitmapPixels(
     PDisplayBitmap* srcBitmap,
     PColor bgColor,
     PColor fgColor,
     const PIRect& srcRect,
-    bool colorKeyed,
-    PixelWriter writePixel16)
+    TPixelWriter writePixel16)
 {
     switch (srcBitmap->ColorSpace)
     {
@@ -641,8 +1203,8 @@ void RA8875GfxDriver::CopyBitmapPixels(
             const uint32_t  wordsPerLine = srcBitmap->BytesPerLine / sizeof(uint32_t);
             const uint32_t* src = reinterpret_cast<const uint32_t*>(srcBitmap->Raster + srcRect.top * srcBitmap->BytesPerLine);
 
-            const uint16_t bgColor16 = (colorKeyed) ? uint16_t(~fgColor.GetColor16()) : bgColor.GetColor16();
-            const uint16_t fgColor16 = fgColor.GetColor16();
+            const uint16_t bgColor16 = TColorKeyed ? PTransparentColors::RGB16 : bgColor.GetColor16();
+            const uint16_t fgColor16 = TColorKeyed ? PTransparentColors::EscapeRGB16(fgColor.GetColor16()) : fgColor.GetColor16();
 
             int32_t x = srcRect.left;
             auto readPixel = [&x, &src]() PALWAYS_INLINE
@@ -663,7 +1225,16 @@ void RA8875GfxDriver::CopyBitmapPixels(
             const int32_t srcModulo = srcBitmap->BytesPerLine - srcRect.Width();
             const uint8_t* src = srcBitmap->Raster + srcRect.top * srcBitmap->BytesPerLine;
 
-            auto readPixel = [this, &src]() PALWAYS_INLINE { return GetPaletteEntry(*src++).GetColor16(); };
+            auto readPixel = [this, &src]() PALWAYS_INLINE
+            {
+                const uint8_t index = *src++;
+                const uint16_t pixel = GetPaletteEntry(index).GetColor16();
+                if constexpr (TColorKeyed) {
+                    return (index == PTransparentColors::CMAP8) ? PTransparentColors::RGB16 : PTransparentColors::EscapeRGB16(pixel);
+                } else {
+                    return pixel;
+                }
+            };
             auto nextLine = [&src, srcModulo]() PALWAYS_INLINE { src += srcModulo; };
 
             PBlitterUtils::CopyBitmap(readPixel, writePixel16, nextLine, srcRect);
@@ -674,7 +1245,11 @@ void RA8875GfxDriver::CopyBitmapPixels(
             const int32_t srcModulo = srcBitmap->BytesPerLine / 2 - srcRect.Width();
             const uint16_t* src = RAS_OFFSET16(srcBitmap->Raster, srcRect.left, srcRect.top, srcBitmap->BytesPerLine);
 
-            auto readPixel = [&src]() PALWAYS_INLINE { return PColor::FromRGB15(*src++).GetColor16(); };
+            auto readPixel = [&src]() PALWAYS_INLINE
+            {
+                const uint16_t pixel = PColor::FromRGB15(*src++).GetColor16();
+                return TColorKeyed ? PTransparentColors::EscapeRGB16(pixel) : pixel;
+            };
             auto nextLine = [&src, srcModulo]() PALWAYS_INLINE { src += srcModulo; };
 
             PBlitterUtils::CopyBitmap(readPixel, writePixel16, nextLine, srcRect);
@@ -697,11 +1272,28 @@ void RA8875GfxDriver::CopyBitmapPixels(
             const int32_t srcModulo = srcBitmap->BytesPerLine / 4 - srcRect.Width();
             const uint32_t* src = RAS_OFFSET32(srcBitmap->Raster, srcRect.left, srcRect.top, srcBitmap->BytesPerLine);
 
-            auto readPixelRGB = [&src]() PALWAYS_INLINE { return PColor::FromRGB32(*src++).GetColor16(); };
+            auto readPixelRGB = [&src]() PALWAYS_INLINE
+            {
+                const uint32_t source = *src++;
+                const uint16_t pixel = PColor::FromRGB32(source).GetColor16();
+                if constexpr (TColorKeyed) {
+                    return (source == PTransparentColors::RGB32) ? PTransparentColors::RGB16 : PTransparentColors::EscapeRGB16(pixel);
+                } else {
+                    return pixel;
+                }
+            };
             auto readPixelRGBA = [&src, bgColor]() PALWAYS_INLINE
             {
                 const PColor pixel32 = PColor::FromRGB32A(*src++);
-                return PColor::Blend16(pixel32, bgColor);
+                if constexpr (TColorKeyed)
+                {
+                    return (pixel32.GetAlpha() == 0) ? PTransparentColors::RGB16
+                        : PTransparentColors::EscapeRGB16(PColor::Blend16(pixel32, bgColor));
+                }
+                else
+                {
+                    return PColor::Blend16(pixel32, bgColor);
+                }
             };
             auto nextLine = [&src, srcModulo]() PALWAYS_INLINE { src += srcModulo; };
 
@@ -721,7 +1313,7 @@ void RA8875GfxDriver::CopyBitmapPixels(
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-template<typename PixelWriter>
+template<bool TColorKeyed, typename TPixelWriter>
 void RA8875GfxDriver::ScaleBitmapPixels(
     PDisplayBitmap* srcBitmap,
     PColor bgColor,
@@ -729,7 +1321,7 @@ void RA8875GfxDriver::ScaleBitmapPixels(
     const PIRect& dstOrigRect,
     const PRect& srcRect,
     const PIRect& dstRect,
-    PixelWriter writePixel16)
+    TPixelWriter writePixel16)
 {
     switch (srcBitmap->ColorSpace)
     {
@@ -761,9 +1353,18 @@ void RA8875GfxDriver::ScaleBitmapPixels(
             {
                 return PColor::FromRGB32A(src[y * wordsPerLine + x]);
             };
-            auto writePixel = [&writePixel16, bgColor](int32_t x, int32_t y, const PColor& pixel) PALWAYS_INLINE
+            const bool hasAlpha = srcBitmap->ColorSpace == PEColorSpace::RGBA32;
+            auto writePixel = [&writePixel16, bgColor, hasAlpha](int32_t x, int32_t y, const PColor& pixel) PALWAYS_INLINE
             {
-                writePixel16(PColor::Blend16(pixel, bgColor));
+                if constexpr (TColorKeyed)
+                {
+                    const bool transparent = hasAlpha ? pixel.GetAlpha() == 0 : pixel.GetColor16() == PTransparentColors::RGB16;
+                    writePixel16(transparent ? PTransparentColors::RGB16 : PTransparentColors::EscapeRGB16(PColor::Blend16(pixel, bgColor)));
+                }
+                else
+                {
+                    writePixel16(PColor::Blend16(pixel, bgColor));
+                }
             };
 
             const PIRect srcBounds = srcOrigRect & PIRect(PIPoint(0, 0), srcBitmap->Size);

@@ -144,7 +144,7 @@ public:
         {
             const PViewFlags changedFlags = m_Flags ^ PViewFlags(flags);
             m_Flags = flags;
-            OnFlagsChanged(changedFlags);
+            static_cast<ViewType*>(this)->HandleFlagsChanged(changedFlags);
         }
     }
 

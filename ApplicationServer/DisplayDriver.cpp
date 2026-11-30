@@ -477,7 +477,7 @@ void PDisplayDriver::SetBrush(std::span<const PServerBrushLayer> layers)
         PBrushData data = layer.Brush.GetData();
         const Ptr<PServerImage>& image = layer.Brush.GetImage();
         data.ImageID = (image != nullptr) ? image->m_DriverResourceID : INVALID_IMAGE_ID;
-        new (destination++) PDisplayBrushBinding{data, layer.Bounds.TopLeft(), layer.ReferenceSize};
+        new (destination++) PDisplayBrushBinding{data, layer.Bounds.TopLeft(), layer.ReferenceSize, layer.ColorTransform};
     }
     m_BrushLayers.assign(layers.begin(), layers.end());
 }
@@ -513,6 +513,32 @@ void PDisplayDriver::CopyRect(
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void PDisplayDriver::CopyRect(
+    PSrvBitmap* dstBitmap,
+    PSrvBitmap* srcBitmap,
+    PColor bgColor,
+    PColor fgColor,
+    const PIRect& srcRect,
+    const PIPoint& dstPos,
+    PDrawingMode mode,
+    const PColorTransform& colorTransform)
+{
+    if (colorTransform.IsIdentity())
+    {
+        CopyRect(dstBitmap, srcBitmap, bgColor, fgColor, srcRect, dstPos, mode);
+    }
+    else
+    {
+        // Allocate first: a flush can advance the batch sequence used by ReferenceBitmap().
+        void* buffer = m_Commands.CopyRectTransformed.Alloc();
+        m_Commands.CopyRectTransformed(buffer, ReferenceBitmap(dstBitmap), ReferenceBitmap(srcBitmap), bgColor, fgColor, srcRect, dstPos, mode, colorTransform);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PDisplayDriver::ScaleRect(
     PSrvBitmap* dstBitmap,
     PSrvBitmap* srcBitmap,
@@ -536,6 +562,45 @@ void PDisplayDriver::ScaleRect(
         srcRect,
         dstRect,
         mode);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PDisplayDriver::ScaleRect(
+    PSrvBitmap* dstBitmap,
+    PSrvBitmap* srcBitmap,
+    PColor bgColor,
+    PColor fgColor,
+    const PIRect& srcOrigRect,
+    const PIRect& dstOrigRect,
+    const PRect& srcRect,
+    const PIRect& dstRect,
+    PDrawingMode mode,
+    const PColorTransform& colorTransform)
+{
+    if (colorTransform.IsIdentity())
+    {
+        ScaleRect(dstBitmap, srcBitmap, bgColor, fgColor, srcOrigRect, dstOrigRect, srcRect, dstRect, mode);
+    }
+    else
+    {
+        // Allocate first: a flush can advance the batch sequence used by ReferenceBitmap().
+        void* buffer = m_Commands.ScaleRectTransformed.Alloc();
+        m_Commands.ScaleRectTransformed(
+            buffer,
+            ReferenceBitmap(dstBitmap),
+            ReferenceBitmap(srcBitmap),
+            bgColor,
+            fgColor,
+            srcOrigRect,
+            dstOrigRect,
+            srcRect,
+            dstRect,
+            mode,
+            colorTransform);
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////

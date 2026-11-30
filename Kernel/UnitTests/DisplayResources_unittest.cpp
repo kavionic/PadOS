@@ -5,10 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <limits>
+#include <utility>
+#include <vector>
 #include <gtest/gtest.h>
+#include <GUI/ColorTransform.h>
 #include <Kernel/Drivers/Video/KDisplayDriver.h>
 
 namespace kernel
@@ -165,6 +169,439 @@ TEST_F(DisplayResourceTest, ReadOnlySourcesCannotBeUsedAsDestinations)
     EXPECT_EQ(m_Driver->GetPixels()[0], m_Pixels[0]);
     EXPECT_THROW(Fill(source), std::system_error);
     EXPECT_NO_THROW(Fill(m_Info.ScreenBitmapDriverResourceID));
+}
+
+TEST_F(DisplayResourceTest, TransformedCopiesTestTransparencyKeysBeforeChangingSourceColors)
+{
+    const PColorTransform transform(std::array<float, 12>{
+        0.0f, 0.0f, 0.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    });
+    const PColor untouched(17, 39, 61);
+    for (PEColorSpace colorSpace : {PEColorSpace::CMAP8, PEColorSpace::RGB16, PEColorSpace::RGB32})
+    {
+        std::array<uint32_t, 2> sourcePixels{};
+        PDisplayBitmap bitmap = m_Source;
+        bitmap.Size = PIPoint(2, 1);
+        bitmap.ColorSpace = colorSpace;
+        bitmap.Raster = reinterpret_cast<uint8_t*>(sourcePixels.data());
+        if (colorSpace == PEColorSpace::CMAP8)
+        {
+            bitmap.BytesPerLine = 2;
+            bitmap.Raster[0] = PTransparentColors::CMAP8;
+        }
+        else if (colorSpace == PEColorSpace::RGB16)
+        {
+            bitmap.BytesPerLine = 2 * sizeof(uint16_t);
+            reinterpret_cast<uint16_t*>(bitmap.Raster)[0] = PTransparentColors::RGB16;
+        }
+        else
+        {
+            bitmap.BytesPerLine = 2 * sizeof(uint32_t);
+            sourcePixels[0] = PTransparentColors::RGB32;
+        }
+        const PDriverResourceID source = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(bitmap, false);
+        m_Driver->Command<decltype(PDisplayCommands::SetFgColor)>({}, untouched);
+        Fill(m_Info.ScreenBitmapDriverResourceID);
+        m_Driver->Command<decltype(PDisplayCommands::CopyRectTransformed)>(
+            {},
+            m_Info.ScreenBitmapDriverResourceID,
+            source,
+            PColor(0),
+            PColor(0),
+            PIRect(0, 0, 2, 1),
+            PIPoint(0, 0),
+            PDrawingMode::Overlay,
+            transform);
+        m_Driver->Submit();
+        EXPECT_EQ(m_Driver->GetPixels()[0], untouched.GetColor32());
+        EXPECT_EQ(m_Driver->GetPixels()[1], PColor(255, 255, 255).GetColor32());
+        m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(source);
+    }
+}
+
+TEST_F(DisplayResourceTest, TransformedRAMCopiesPreserveSourceAlphaAndBlendAgainstTheDestination)
+{
+    const PColorTransform transform(std::array<float, 12>{
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.5f, 0.0f, 0.0f, 0.0f,
+        0.0f, 2.0f, 0.0f, 0.0f
+    });
+    const PColor background(20, 40, 60, 173);
+    const std::array sourceColors = {PColor(200, 100, 30, 0), PColor(200, 100, 30, 64), PColor(200, 100, 30, 128), PColor(200, 100, 30)};
+    for (PEColorSpace destinationColorSpace : {PEColorSpace::RGB15, PEColorSpace::RGB16, PEColorSpace::RGB32, PEColorSpace::RGBA32})
+    {
+        const bool narrow = destinationColorSpace == PEColorSpace::RGB15 || destinationColorSpace == PEColorSpace::RGB16;
+        const PColor storedBackground = (destinationColorSpace == PEColorSpace::RGB15) ? PColor::FromRGB15(background.GetColor15())
+            : (destinationColorSpace == PEColorSpace::RGB16) ? PColor::FromRGB16(background.GetColor16()) : background;
+        std::array<uint32_t, 4> destinationPixels;
+        PDisplayBitmap destinationBitmap = {destinationColorSpace, PIPoint(4, 1), narrow ? 4 * sizeof(uint16_t) : 4 * sizeof(uint32_t),
+            reinterpret_cast<uint8_t*>(destinationPixels.data()), false};
+        const PDriverResourceID destination = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(destinationBitmap, true);
+        for (PEColorSpace colorSpace : {PEColorSpace::RGBA32, PEColorSpace::RGB32})
+        {
+            for (size_t index = 0; index < sourceColors.size(); ++index) {
+                m_Pixels[index] = sourceColors[index].GetColor32();
+            }
+            m_Source.ColorSpace = colorSpace;
+            m_Source.Size = PIPoint(4, 1);
+            m_Source.BytesPerLine = 4 * sizeof(uint32_t);
+            const PDriverResourceID source = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(m_Source, false);
+            for (PDrawingMode mode : {PDrawingMode::Copy, PDrawingMode::Overlay, PDrawingMode::Blend})
+            {
+                if (narrow)
+                {
+                    const uint16_t value = (destinationColorSpace == PEColorSpace::RGB15) ? background.GetColor15() : background.GetColor16();
+                    std::fill_n(reinterpret_cast<uint16_t*>(destinationPixels.data()), sourceColors.size(), value);
+                }
+                else
+                {
+                    destinationPixels.fill(background.GetColor32());
+                }
+                m_Driver->Command<decltype(PDisplayCommands::CopyRectTransformed)>(
+                    {},
+                    destination,
+                    source,
+                    PColor(1, 2, 3),
+                    PColor(0),
+                    PIRect(0, 0, 4, 1),
+                    PIPoint(0, 0),
+                    mode,
+                    transform);
+                m_Driver->Submit();
+                for (size_t index = 0; index < sourceColors.size(); ++index)
+                {
+                    const uint8_t alpha = (colorSpace == PEColorSpace::RGB32 && mode != PDrawingMode::Blend) ? 255 : sourceColors[index].GetAlpha();
+                    const PColor transformed(30, 100, 200, alpha);
+                    PColor expected = transformed;
+                    if (mode == PDrawingMode::Blend) {
+                        expected = PBrushUtils::Composite(transformed, storedBackground);
+                    } else if (mode == PDrawingMode::Overlay && alpha == 0) {
+                        expected = storedBackground;
+                    }
+                    const uint32_t expectedPixel = (destinationColorSpace == PEColorSpace::RGB15) ? expected.GetColor15()
+                        : (destinationColorSpace == PEColorSpace::RGB16) ? expected.GetColor16() : expected.GetColor32();
+                    const uint32_t actual = narrow ? reinterpret_cast<const uint16_t*>(destinationPixels.data())[index] : destinationPixels[index];
+                    EXPECT_EQ(actual, expectedPixel) << index << ',' << std::to_underlying(destinationColorSpace) << ',' << std::to_underlying(mode);
+                }
+            }
+            m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(source);
+        }
+        m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(destination);
+    }
+}
+
+TEST_F(DisplayResourceTest, TransformedOverlappingRAMCopiesPreserveOriginalPixelsAcrossBlocks)
+{
+    constexpr int32_t WIDTH = 1031;
+    constexpr int32_t HEIGHT = 5;
+    constexpr int32_t PITCH = WIDTH + 4;
+    constexpr std::array<uint8_t, 4> ALPHAS = {0, 64, 128, 255};
+    const PColorTransform transform(std::array<float, 12>{
+        0.0f, 0.0f, 1.0f, 0.0f,
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f
+    });
+    std::vector<uint32_t> original(size_t(PITCH) * HEIGHT);
+    for (int32_t y = 0; y < HEIGHT; ++y)
+    {
+        for (int32_t x = 0; x < PITCH; ++x)
+        {
+            original[size_t(y) * PITCH + size_t(x)] = PColor(
+                uint8_t(x * 13 + y * 7),
+                uint8_t(x * 3 + y * 29),
+                uint8_t(x * 5 + y * 11),
+                ALPHAS[size_t(x + y) % ALPHAS.size()]).GetColor32();
+        }
+    }
+    std::vector<uint32_t> pixels(original.size());
+    PDisplayBitmap bitmap = {PEColorSpace::RGBA32, PIPoint(WIDTH, HEIGHT), size_t(PITCH) * sizeof(uint32_t),
+        reinterpret_cast<uint8_t*>(pixels.data()), false};
+    const PDriverResourceID resource = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(bitmap, true);
+    const PIRect sourceRect(-2, -1, WIDTH + 2, HEIGHT + 1);
+    const std::array offsets = {PIPoint(1, 0), PIPoint(-1, 0), PIPoint(0, 1), PIPoint(0, -1), PIPoint(3, 1), PIPoint(-3, -1)};
+    for (const PIPoint& offset : offsets)
+    {
+        for (PDrawingMode mode : {PDrawingMode::Copy, PDrawingMode::Overlay, PDrawingMode::Blend})
+        {
+            std::copy(original.begin(), original.end(), pixels.begin());
+            m_Driver->Command<decltype(PDisplayCommands::CopyRectTransformed)>(
+                {},
+                resource,
+                resource,
+                PColor(1, 2, 3),
+                PColor(0),
+                sourceRect,
+                sourceRect.TopLeft() + offset,
+                mode,
+                transform);
+            m_Driver->Submit();
+            for (int32_t y = 0; y < HEIGHT; ++y)
+            {
+                for (int32_t x = 0; x < PITCH; ++x)
+                {
+                    const size_t index = size_t(y) * PITCH + size_t(x);
+                    const PColor background = PColor::FromRGB32A(original[index]);
+                    PColor expected = background;
+                    const int32_t sourceX = x - offset.x;
+                    const int32_t sourceY = y - offset.y;
+                    if (x < WIDTH && sourceX >= 0 && sourceX < WIDTH && sourceY >= 0 && sourceY < HEIGHT)
+                    {
+                        const PColor source = PColor::FromRGB32A(original[size_t(sourceY) * PITCH + size_t(sourceX)]);
+                        const PColor transformed(source.GetBlue(), source.GetRed(), source.GetGreen(), source.GetAlpha());
+                        if (mode == PDrawingMode::Blend) {
+                            expected = PBrushUtils::Composite(transformed, background);
+                        } else if (mode == PDrawingMode::Copy || source.GetAlpha() != 0) {
+                            expected = transformed;
+                        }
+                    }
+                    EXPECT_EQ(pixels[index], expected.GetColor32()) << x << ',' << y << " offset=" << offset.x << ',' << offset.y;
+                }
+            }
+        }
+    }
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(resource);
+}
+
+TEST_F(DisplayResourceTest, BrushBackedRAMCopiesPreserveAlphaMappingAndVisibleRgb565Keys)
+{
+    const PColor key = PColor::FromRGB16(PTransparentColors::RGB16);
+    const PColorTransform transform(std::array<float, 12>{
+        0.0f, 0.0f, 0.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 4.0f / 255.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    });
+    m_Pixels = {PColor(20, 40, 60).GetColor32(), PColor(40, 60, 80).GetColor32(),
+        PColor(60, 80, 100).GetColor32(), PColor(80, 100, 120).GetColor32()};
+    const PDriverResourceID backgroundBitmap = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(m_Source, false);
+    const PDriverResourceID backgroundImage = m_Driver->Request<decltype(PDisplayDeviceControl::CreateImage)>(backgroundBitmap, m_Image);
+    const PDisplayBrushBinding binding = MakeImageBinding(backgroundImage);
+    m_Driver->SelectBrush(std::span(&binding, 1));
+    const std::array colors = {PColor(70, 90, 110, 0), PColor(30, 160, 220, 64), PColor(170, 20, 100, 128), key};
+    std::array<uint32_t, 4> sourcePixels;
+    for (size_t index = 0; index < colors.size(); ++index) {
+        sourcePixels[index] = colors[index].GetColor32();
+    }
+    PDisplayBitmap sourceBitmap = {PEColorSpace::RGBA32, PIPoint(4, 1), 4 * sizeof(uint32_t),
+        reinterpret_cast<uint8_t*>(sourcePixels.data()), false};
+    const PDriverResourceID source = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(sourceBitmap, false);
+    std::array<uint16_t, 8 * 3> pixels;
+    PDisplayBitmap destinationBitmap = {PEColorSpace::RGB16, PIPoint(6, 3), 8 * sizeof(uint16_t), reinterpret_cast<uint8_t*>(pixels.data()), false};
+    const PDriverResourceID destination = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(destinationBitmap, true);
+    const uint16_t untouched = PColor(17, 39, 61).GetColor16();
+    for (bool transformed : {false, true})
+    {
+        for (PDrawingMode mode : {PDrawingMode::Copy, PDrawingMode::Overlay})
+        {
+            pixels.fill(untouched);
+            m_Driver->Command<decltype(PDisplayCommands::CopyRectTransformed)>(
+                {},
+                destination,
+                source,
+                PColor(1, 2, 3),
+                PColor(0),
+                PIRect(0, 0, 4, 1),
+                PIPoint(1, 1),
+                mode,
+                transformed ? transform : PColorTransform::identity);
+            m_Driver->Submit();
+            for (size_t y = 0; y < 3; ++y)
+            {
+                for (size_t x = 0; x < 8; ++x)
+                {
+                    uint16_t expected = untouched;
+                    if (y == 1 && x >= 1 && x < 5)
+                    {
+                        PColor color = colors[x - 1];
+                        if (transformed) {
+                            color = PColor(key.GetRed(), key.GetGreen(), key.GetBlue(), color.GetAlpha());
+                        }
+                        if (mode == PDrawingMode::Copy || color.GetAlpha() != 0)
+                        {
+                            const PColor background = PColor::FromRGB32(m_Pixels[2 + x % 2]);
+                            expected = PBrushUtils::Composite(color, background).GetColor16();
+                        }
+                    }
+                    EXPECT_EQ(pixels[y * 8 + x], expected) << x << ',' << y;
+                }
+            }
+        }
+    }
+    m_Driver->SelectBrush({});
+    m_Driver->Submit();
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(destination);
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(source);
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteImage)>(backgroundImage);
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(backgroundBitmap);
+}
+
+TEST_F(DisplayResourceTest, TransformedMonochromeCopiesKeepResolvedBackgroundColors)
+{
+    const PColorTransform transform(std::array<float, 12>{
+        0.5f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.25f, 0.0f, 0.0f,
+        0.0f, 0.0f, 2.0f, 0.0f
+    });
+    uint32_t monochromePixels = 0xa0000000;
+    PDisplayBitmap monochrome = {PEColorSpace::MONO1, PIPoint(4, 1), sizeof(uint32_t), reinterpret_cast<uint8_t*>(&monochromePixels), false};
+    const PDriverResourceID source = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(monochrome, false);
+    const PColor flatBackground(20, 40, 60);
+    const PColor texturedBackground(80, 100, 120);
+    const PColor untouched(7, 13, 19);
+    const PColor foreground(200, 120, 80, 128);
+    const PColor transformedForeground(100, 30, 160, 128);
+    m_Pixels.fill(texturedBackground.GetColor32());
+    const PDriverResourceID backgroundBitmap = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(m_Source, false);
+    const PDriverResourceID backgroundImage = m_Driver->Request<decltype(PDisplayDeviceControl::CreateImage)>(backgroundBitmap, m_Image);
+    const PDisplayBrushBinding binding = MakeImageBinding(backgroundImage);
+    for (bool textured : {false, true})
+    {
+        m_Driver->SelectBrush(textured ? std::span(&binding, 1) : std::span<const PDisplayBrushBinding>());
+        for (PDrawingMode mode : {PDrawingMode::Copy, PDrawingMode::Overlay})
+        {
+            m_Driver->Command<decltype(PDisplayCommands::SetFgColor)>({}, untouched);
+            m_Driver->Command<decltype(PDisplayCommands::FillRect)>({}, m_Info.ScreenBitmapDriverResourceID, PIRect(0, 0, 4, 1));
+            m_Driver->Command<decltype(PDisplayCommands::CopyRectTransformed)>(
+                {},
+                m_Info.ScreenBitmapDriverResourceID,
+                source,
+                flatBackground,
+                foreground,
+                PIRect(0, 0, 4, 1),
+                PIPoint(0, 0),
+                mode,
+                transform);
+            m_Driver->Submit();
+            const PColor expectedBackground = textured ? texturedBackground : flatBackground;
+            for (size_t index = 0; index < 4; ++index)
+            {
+                const PColor expected = (index % 2 == 0) ? PBrushUtils::Composite(transformedForeground, expectedBackground)
+                    : (mode == PDrawingMode::Copy) ? expectedBackground : untouched;
+                EXPECT_EQ(m_Driver->GetPixels()[index], expected.GetColor32());
+            }
+        }
+    }
+    m_Driver->SelectBrush({});
+    m_Driver->Submit();
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteImage)>(backgroundImage);
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(backgroundBitmap);
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(source);
+}
+
+TEST_F(DisplayResourceTest, TransformedScalingPreservesFlatAndTexturedSamplePositionsWhenClipped)
+{
+    const PColorTransform transform(std::array<float, 12>{
+        0.5f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f
+    });
+    std::array<uint32_t, 2> sourcePixels = {PColor(0, 0, 0).GetColor32(), PColor(255, 0, 0).GetColor32()};
+    PDisplayBitmap sourceBitmap = {PEColorSpace::RGB32, PIPoint(2, 1), 2 * sizeof(uint32_t),
+        reinterpret_cast<uint8_t*>(sourcePixels.data()), false};
+    const PDriverResourceID source = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(sourceBitmap, false);
+    const PDriverResourceID backgroundBitmap = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(m_Source, false);
+    const PDriverResourceID backgroundImage = m_Driver->Request<decltype(PDisplayDeviceControl::CreateImage)>(backgroundBitmap, m_Image);
+    const PDisplayBrushBinding binding = MakeImageBinding(backgroundImage);
+    const PColor untouched(7, 13, 19);
+    for (bool textured : {false, true})
+    {
+        m_Driver->SelectBrush(textured ? std::span(&binding, 1) : std::span<const PDisplayBrushBinding>());
+        const std::array expectedRed = textured ? std::array{0, 32, 96, 128} : std::array{0, 32, 64, 96};
+        for (const PIRect& destinationRect : {PIRect(0, 0, 4, 1), PIRect(1, 0, 3, 1), PIRect(-1, 0, 5, 1)})
+        {
+            const PRect sourceRect(float(destinationRect.left) * 0.25f, 0, float(destinationRect.right) * 0.25f, 1);
+            m_Driver->Command<decltype(PDisplayCommands::SetFgColor)>({}, untouched);
+            m_Driver->Command<decltype(PDisplayCommands::FillRect)>({}, m_Info.ScreenBitmapDriverResourceID, PIRect(0, 0, 4, 4));
+            m_Driver->Command<decltype(PDisplayCommands::ScaleRectTransformed)>(
+                {},
+                m_Info.ScreenBitmapDriverResourceID,
+                source,
+                PColor(40, 80, 120),
+                PColor(0),
+                PIRect(0, 0, 2, 1),
+                PIRect(0, 0, 4, 1),
+                sourceRect,
+                destinationRect,
+                PDrawingMode::Copy,
+                transform);
+            m_Driver->Submit();
+            for (size_t index = 0; index < expectedRed.size(); ++index)
+            {
+                const bool drawn = int32_t(index) >= destinationRect.left && int32_t(index) < destinationRect.right;
+                const PColor expected = drawn ? PColor(uint8_t(expectedRed[index]), 0, 0) : untouched;
+                EXPECT_EQ(m_Driver->GetPixels()[index], expected.GetColor32());
+            }
+            for (size_t index = expectedRed.size(); index < m_Driver->GetPixels().size(); ++index) {
+                EXPECT_EQ(m_Driver->GetPixels()[index], untouched.GetColor32());
+            }
+        }
+    }
+    m_Driver->SelectBrush({});
+    m_Driver->Submit();
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteImage)>(backgroundImage);
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(backgroundBitmap);
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(source);
+}
+
+TEST_F(DisplayResourceTest, TransformedScalingTestsTheSampledTransparencyKeyBeforeTintingOverTexture)
+{
+    const PColorTransform transform(std::array<float, 12>{
+        0.0f, 0.0f, 0.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 4.0f / 255.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    });
+    const PColor untouched(17, 39, 61);
+    const PDriverResourceID backgroundBitmap = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(m_Source, false);
+    const PDriverResourceID backgroundImage = m_Driver->Request<decltype(PDisplayDeviceControl::CreateImage)>(backgroundBitmap, m_Image);
+    const PDisplayBrushBinding binding = MakeImageBinding(backgroundImage);
+    m_Driver->SelectBrush(std::span(&binding, 1));
+    for (PEColorSpace colorSpace : {PEColorSpace::RGB16, PEColorSpace::RGB32})
+    {
+        std::array<uint32_t, 2> sourcePixels;
+        PDisplayBitmap sourceBitmap = {colorSpace, PIPoint(2, 1), 2 * sizeof(uint32_t), reinterpret_cast<uint8_t*>(sourcePixels.data()), false};
+        if (colorSpace == PEColorSpace::RGB16) {
+            sourceBitmap.BytesPerLine = 2 * sizeof(uint16_t);
+        }
+        const PDriverResourceID source = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(sourceBitmap, false);
+        for (bool transparent : {true, false})
+        {
+            if (colorSpace == PEColorSpace::RGB16)
+            {
+                const uint16_t sourceColor = transparent ? PTransparentColors::RGB16 : 0;
+                std::fill_n(reinterpret_cast<uint16_t*>(sourcePixels.data()), 2, sourceColor);
+            }
+            else
+            {
+                const PColor sourceColor = transparent ? PColor::FromRGB16(PTransparentColors::RGB16) : PColor(0, 0, 0);
+                sourcePixels.fill(sourceColor.GetColor32());
+            }
+            m_Driver->Command<decltype(PDisplayCommands::SetFgColor)>({}, untouched);
+            m_Driver->Command<decltype(PDisplayCommands::FillRect)>({}, m_Info.ScreenBitmapDriverResourceID, PIRect(0, 0, 4, 1));
+            m_Driver->Command<decltype(PDisplayCommands::ScaleRectTransformed)>(
+                {},
+                m_Info.ScreenBitmapDriverResourceID,
+                source,
+                PColor(0),
+                PColor(0),
+                PIRect(0, 0, 2, 1),
+                PIRect(0, 0, 4, 1),
+                PRect(0, 0, 2, 1),
+                PIRect(0, 0, 4, 1),
+                PDrawingMode::Overlay,
+                transform);
+            m_Driver->Submit();
+            const PColor expected = transparent ? untouched : PColor::FromRGB16(PTransparentColors::RGB16);
+            for (size_t index = 0; index < 4; ++index) {
+                EXPECT_EQ(m_Driver->GetPixels()[index], expected.GetColor32());
+            }
+        }
+        m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(source);
+    }
+    m_Driver->SelectBrush({});
+    m_Driver->Submit();
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteImage)>(backgroundImage);
+    m_Driver->Request<decltype(PDisplayDeviceControl::DeleteBitmap)>(backgroundBitmap);
 }
 
 TEST_F(DisplayResourceTest, ValidatesRasterAndImagePropertiesAtCreation)

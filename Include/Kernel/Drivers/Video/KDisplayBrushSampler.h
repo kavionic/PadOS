@@ -11,6 +11,7 @@
 #include <span>
 
 #include <DeviceControl/DisplayBrush.h>
+#include <Kernel/Drivers/Video/KDisplayBrushSampleRun.h>
 #include <Ptr/Ptr.h>
 
 namespace kernel
@@ -43,12 +44,10 @@ public:
     explicit KDisplayBrushSampler(const PDisplayBrushLayer& layer);
     PIPoint GetTileSize() const noexcept { return m_Layer.Bounds.Size(); }
     bool IsOpaque() const noexcept { return m_Layer.Data.IsOpaque(&m_Layer.Image); }
+    KDisplayBrushSampleRun PrepareRun(int32_t x, int32_t y, size_t count) const;
     void SampleSpan(int32_t x, int32_t y, std::span<PColor> pixels) const;
 
 private:
-    template<PEColorSpace COLOR_SPACE>
-    void SampleBitmapSpan(int32_t x, int32_t y, std::span<PColor> pixels) const;
-
     PDisplayBrushLayer m_Layer;
     std::array<KDisplayBrushSlice, 9> m_Slices;
     std::array<int32_t, 4> m_HorizontalBoundaries{};

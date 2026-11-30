@@ -58,6 +58,7 @@ target_sources(PadOS_KernelExt PRIVATE
 	KProcessSession.cpp
 	KThreadExitTrampoline.cpp
 	KThreadInfo.cpp
+	KThreadManagement.cpp
 )
 
 if(PADOS_MODULE_POSIX_SIGNALS)

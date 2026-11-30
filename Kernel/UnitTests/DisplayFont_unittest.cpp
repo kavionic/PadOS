@@ -413,14 +413,15 @@ public:
         EXPECT_EQ(palette[255], foreground.GetColor16());
         const uint32_t lowCoverage = palette[1];
         const uint32_t halfCoverage = palette[128];
-        constexpr uint32_t COLOR_KEYS[] = {0x1234, 0};
+        constexpr uint32_t COLOR_KEYS[] = {0x1234, 0, PTransparentColors::RGB16};
         for (uint32_t colorKey : COLOR_KEYS)
         {
             const std::array<uint32_t, 256>& keyed = PrepareFontPalette(PEColorSpace::RGB16, background, foreground, colorKey);
             EXPECT_EQ(keyed[0], colorKey);
-            EXPECT_EQ(keyed[1], lowCoverage);
-            EXPECT_EQ(keyed[128], halfCoverage);
-            EXPECT_EQ(keyed[255], foreground.GetColor16());
+            const bool escape = colorKey == PTransparentColors::RGB16;
+            EXPECT_EQ(keyed[1], escape ? PTransparentColors::EscapeRGB16(uint16_t(lowCoverage)) : lowCoverage);
+            EXPECT_EQ(keyed[128], escape ? PTransparentColors::EscapeRGB16(uint16_t(halfCoverage)) : halfCoverage);
+            EXPECT_EQ(keyed[255], escape ? PTransparentColors::EscapeRGB16(foreground.GetColor16()) : foreground.GetColor16());
         }
         const std::array<uint32_t, 256>& restored = PrepareFontPalette(PEColorSpace::RGB16, background, foreground);
         EXPECT_EQ(restored[0], background.GetColor16());
@@ -686,6 +687,46 @@ TEST_F(DisplayFontRasterTest, BrushLabelsBlendCoverageWithTheMappedBackground)
     }
 }
 
+
+TEST_F(DisplayFontRasterTest, BrushTextCombinesCoverageBeforeApplyingForegroundAlpha)
+{
+    std::array<uint32_t, 2> artwork = {PColor(80, 120, 160).GetColor32(), PColor(160, 80, 40).GetColor32()};
+    PDisplayBrushLayer layer;
+    layer.Bitmap = {PEColorSpace::RGBA32, PIPoint(2, 1), 2 * sizeof(uint32_t), reinterpret_cast<uint8_t*>(artwork.data()), false};
+    layer.Data.Type = PBrushType::Bitmap;
+    layer.Data.Style = PBrushStyle::TexturePattern;
+    layer.Image.SourceRect = PIRect(0, 0, 2, 1);
+    layer.Image.SliceRect = PRect(layer.Image.SourceRect);
+    layer.Image.LayoutSize = PPoint(layer.Image.SourceRect.Size());
+    layer.Bounds = PIRect(0, 0, 16, 12);
+    const std::span<const PDisplayBrushLayer> layers(&layer, 1);
+    const uint32_t untouched = PColor(16, 32, 48).GetColor32();
+    m_Foreground = PColor(240, 80, 20, 128);
+    m_Glyph.Advance = PPoint();
+    m_Clips[0] = PIRect(2, 2, 4, 4);
+    for (PDrawingMode mode : {PDrawingMode::Copy, PDrawingMode::Overlay})
+    {
+        m_Pixels.fill(untouched);
+        m_Driver->m_BrushWrites.fill(0);
+        m_Driver->Render(m_Bitmap, m_Position, "AA", m_Font, PPoint(), m_Clips, m_Background, m_Foreground, mode, layers);
+        EXPECT_EQ(Pixel(2, 2), (mode == PDrawingMode::Copy) ? artwork[0] : untouched);
+        EXPECT_EQ(Pixel(3, 2), PColor(190, 80, 32).GetColor32());
+        EXPECT_EQ(Pixel(2, 3), PColor(160, 100, 90).GetColor32());
+        EXPECT_EQ(Pixel(3, 3), (mode == PDrawingMode::Copy) ? artwork[1] : untouched);
+        for (size_t y = 0; y < 12; ++y)
+        {
+            for (size_t x = 0; x < 16; ++x)
+            {
+                const bool covered = (x >= 2 && x < 4 && y >= 2 && y < 4)
+                    && (mode == PDrawingMode::Copy || (x == 3 && y == 2) || (x == 2 && y == 3));
+                EXPECT_EQ(m_Driver->m_BrushWrites[y * 16 + x], covered ? 1 : 0) << x << ',' << y;
+                if (x < 2 || x >= 4 || y < 2 || y >= 4) {
+                    EXPECT_EQ(Pixel(x, y), untouched) << x << ',' << y;
+                }
+            }
+        }
+    }
+}
 
 TEST_F(DisplayFontRasterTest, BrushCopyReplacesHoverAppearanceWithOneWritePerTextPixel)
 {

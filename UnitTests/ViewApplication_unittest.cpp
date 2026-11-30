@@ -5,6 +5,10 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
+#include <array>
+#include <limits>
+#include <system_error>
+
 #include <gtest/gtest.h>
 #include <GUI/Style/GUIStyle.h>
 #include <GUI/View.h>
@@ -31,8 +35,14 @@ public:
         ++m_DetachCount;
     }
 
+    virtual void OnFlagsChanged(PViewFlags changedFlags) override
+    {
+        m_ChangedFlags |= changedFlags;
+    }
+
     size_t m_LayoutCount = 0;
     size_t m_DetachCount = 0;
+    PViewFlags m_ChangedFlags;
 };
 
 TEST(ViewApplication, ViewsStartWithoutDrawingOrBackgroundBrushes)
@@ -288,5 +298,97 @@ TEST(ViewApplication, DrawingRegionsPreserveSnapshotsAcrossAttachmentAndScrollin
         view->SetDrawingRegion(saved);
         EXPECT_EQ(view->GetDrawingRegion(), saved);
         application.Sync();
+    });
+}
+
+TEST(ViewApplication, ColorTransformsRemainLocalAcrossAttachmentAndReparenting)
+{
+    RunGUITest([](PApplication& application)
+    {
+        const PColorTransform parentTransform(std::array<float, 12>{
+            0.5f, 0.0f, 0.0f, 0.0f,
+            0.0f, 0.5f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.5f, 0.0f
+        });
+        const PColorTransform childTransform(std::array<float, 12>{
+            1.0f, 0.0f, 0.0f, 0.25f,
+            0.0f, 1.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 1.0f, 0.0f
+        });
+        Ptr<PView> root = ptr_new<PView>("transform_root", PViewFlag::WillDraw);
+        Ptr<PView> firstParent = ptr_new<PView>("first_layout_parent");
+        Ptr<PView> secondParent = ptr_new<PView>("second_layout_parent");
+        Ptr<PViewApplicationTestView> child = ptr_new<PViewApplicationTestView>("transform_child", PViewFlag::WillDraw);
+        EXPECT_TRUE(child->GetColorTransform().IsIdentity());
+        EXPECT_TRUE(child->GetBackgroundColorTransform().IsIdentity());
+        root->SetFrame(PRect::FromSize(80.0f, 80.0f));
+        child->SetFrame(PRect::FromSize(40.0f, 40.0f));
+        firstParent->SetColorTransform(parentTransform);
+        secondParent->SetBackgroundColorTransform(parentTransform);
+        child->SetColorTransform(childTransform);
+        child->SetBackgroundColorTransform(childTransform);
+        root->AddChild(firstParent);
+        root->AddChild(secondParent);
+        firstParent->AddChild(child);
+        root->Hide();
+        ASSERT_TRUE(application.AddView(root, PViewDockType::TopLevelView));
+        PScopeExit removeRoot([&application, &root] { application.RemoveView(root); });
+        EXPECT_EQ(firstParent->GetServerHandle(), INVALID_HANDLE);
+        EXPECT_EQ(secondParent->GetServerHandle(), INVALID_HANDLE);
+        ASSERT_NE(child->GetServerHandle(), INVALID_HANDLE);
+        EXPECT_EQ(child->GetColorTransform(), childTransform);
+        EXPECT_EQ(child->GetBackgroundColorTransform(), childTransform);
+
+        firstParent->SetColorTransform(childTransform);
+        firstParent->MergeFlags(PViewFlag::IgnoreParentBackgroundColorTransform);
+        child->MergeFlags(PViewFlag::IgnoreParentColorTransform);
+        application.Sync();
+        EXPECT_TRUE(child->m_ChangedFlags.HasAny(PViewFlag::IgnoreParentColorTransform));
+        EXPECT_EQ(child->GetColorTransform(), childTransform);
+        EXPECT_EQ(child->GetBackgroundColorTransform(), childTransform);
+
+        firstParent->RemoveChild(child);
+        EXPECT_EQ(child->GetServerHandle(), INVALID_HANDLE);
+        secondParent->AddChild(child);
+        ASSERT_NE(child->GetServerHandle(), INVALID_HANDLE);
+        child->ClearFlags(PViewFlag::IgnoreParentColorTransform);
+        child->MergeFlags(PViewFlag::IgnoreParentBackgroundColorTransform);
+        secondParent->SetBackgroundColorTransform(childTransform);
+        application.Sync();
+        EXPECT_EQ(child->GetColorTransform(), childTransform);
+        EXPECT_EQ(child->GetBackgroundColorTransform(), childTransform);
+        EXPECT_TRUE(child->m_ChangedFlags.HasAll(PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS));
+    });
+}
+
+TEST(ViewApplication, NonFiniteColorTransformsLeaveLocalValuesUnchanged)
+{
+    RunGUITest([](PApplication&)
+    {
+        Ptr<PView> view = ptr_new<PView>("invalid_transforms");
+        std::array<float, 12> matrix = view->GetColorTransform().GetMatrix();
+        matrix[0] = std::numeric_limits<float>::infinity();
+        EXPECT_THROW(view->SetColorTransform(PColorTransform(matrix)), std::system_error);
+        matrix[0] = std::numeric_limits<float>::quiet_NaN();
+        EXPECT_THROW(view->SetBackgroundColorTransform(PColorTransform(matrix)), std::system_error);
+        EXPECT_TRUE(view->GetColorTransform().IsIdentity());
+        EXPECT_TRUE(view->GetBackgroundColorTransform().IsIdentity());
+    });
+}
+
+TEST(ViewApplication, XMLColorTransformInheritanceFlagsAreIndependent)
+{
+    RunGUITest([](PApplication&)
+    {
+        PViewFactoryContext context;
+        pugi::xml_document document;
+        ASSERT_TRUE(document.load_string("<View flags='IgnoreParentColorTransform'/>"));
+        Ptr<PView> drawing = ptr_new<PView>(context, document.first_child());
+        EXPECT_TRUE(drawing->HasFlags(PViewFlag::IgnoreParentColorTransform));
+        EXPECT_FALSE(drawing->HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform));
+        ASSERT_TRUE(document.load_string("<View flags='IgnoreParentBackgroundColorTransform'/>"));
+        Ptr<PView> background = ptr_new<PView>(context, document.first_child());
+        EXPECT_FALSE(background->HasFlags(PViewFlag::IgnoreParentColorTransform));
+        EXPECT_TRUE(background->HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform));
     });
 }

@@ -6,20 +6,12 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Created: 23.10.2025 19:30
 
-#include <System/System.h>
-#include <System/ExceptionHandling.h>
-#include <System/AppDefinition.h>
 #include <Kernel/KPIDNode.h>
-#include <Kernel/KPosixSpawn.h>
-#include <Kernel/KProcess.h>
+#include <Kernel/KPosixSignals.h>
 #include <Kernel/KThread.h>
 #include <Kernel/KThreadCB.h>
-#include <Kernel/KUserspaceService.h>
-#include <Kernel/Profiler/KGProf.h>
-#include <Kernel/Scheduler.h>
-#include <Kernel/KHandleArray.h>
 #include <Kernel/KTime.h>
-#include <Kernel/KLogging.h>
+#include <Kernel/Scheduler.h>
 #include <Threads/ThreadUserspaceState.h>
 
 
@@ -32,227 +24,9 @@ thread_local KThread* KThread::st_CurrentThread = nullptr;
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-KThread::KThread(const PString& name) : m_Name(name)
-{
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-KThread::~KThread()
-{
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
 KThread* KThread::GetCurrentThread()
 {
     return st_CurrentThread;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void KThread::Start_trw(KSpawnThreadFlags flags, PThreadDetachState detachState, int priority, int stackSize)
-{
-    if (m_ThreadHandle == INVALID_HANDLE)
-    {
-        m_DetachState = detachState;
-        PThreadAttribs attrs(m_Name.c_str(), priority, detachState, stackSize);
-        m_ThreadHandle = kthread_spawn_trw(
-            &attrs,
-            nullptr,    // spawnAttr
-#ifdef PADOS_MODULE_USER_SPACE
-            nullptr,    // threadUserData
-#endif // PADOS_MODULE_USER_SPACE
-            flags | KSpawnThreadFlag::Privileged,
-            nullptr,
-            ThreadEntry,
-            this
-        );
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void* KThread::Join_trw(TimeValNanos deadline)
-{
-    if (m_DetachState != PThreadDetachState_Joinable) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    void* returnValue = kthread_join_trw(m_ThreadHandle);
-
-    if (m_DeleteOnExit) {
-        delete this;
-    }
-    return returnValue;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void* KThread::Run()
-{
-    if (!VFRun.Empty()) {
-        return VFRun(this);
-    }
-    return nullptr;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void KThread::Exit(void* returnValue)
-{
-    if (m_DetachState == PThreadDetachState_Detached && m_DeleteOnExit) {
-        delete this;
-    }
-    kthread_exit(returnValue);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void* KThread::ThreadEntry(void* data)
-{
-    KThread* self = static_cast<KThread*>(data);
-    try
-    {
-        st_CurrentThread = self;
-        self->Exit(self->Run());
-    }
-    catch (const std::exception& e)
-    {
-        kernel_log<PLogSeverity::FATAL>(LogCatKernel_Scheduler, "Uncaught exception in KThread {}: {}", self->GetName(), e.what());
-        self->Exit(nullptr);
-    }
-    catch (...)
-    {
-        kernel_log<PLogSeverity::FATAL>(LogCatKernel_Scheduler, "Uncaught exception in KThread {}: unknown", self->GetName());
-        self->Exit(nullptr);
-    }
-    return nullptr;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-PErrorCode kthread_attribs_init(PThreadAttribs& outAttribs) noexcept
-{
-    outAttribs = PThreadAttribs(nullptr);
-    return PErrorCode::Success;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-thread_id kthread_spawn_trw(
-    const PThreadAttribs* threadAttr,
-    const PPosixSpawnAttribs* spawnAttr,
-#ifdef PADOS_MODULE_USER_SPACE
-    PThreadUserData* threadUserData,
-#endif // PADOS_MODULE_USER_SPACE
-    KSpawnThreadFlags flags,
-    ThreadEntryTrampoline_t entryTrampoline,
-    ThreadEntryPoint_t entryPoint,
-    void* arguments
-)
-{
-    kassert(!g_PIDMapMutex.IsLocked());
-    KScopedLock lock(g_PIDMapMutex);
-
-    const Ptr<KPIDNode> pidNode = kallocate_pid_trw_pl();
-
-    PScopeFail scopeFail([&pidNode]() { kerase_pid_node_pl(pidNode->PID); });
-
-    Ptr<KProcess> process;
-    if (flags.Has(KSpawnThreadFlag::SpawnProcess)) {
-        process = ptr_new<KProcess>(*pidNode, ptr_tmp_cast(&kget_current_process()), spawnAttr, (threadAttr != nullptr && threadAttr->Name != nullptr) ? threadAttr->Name : "");
-    } else if (flags.Has(KSpawnThreadFlag::Privileged)) {
-        process = ptr_tmp_cast(gk_KernelProcess);
-    } else {
-        process = ptr_tmp_cast(&kget_current_process());
-    }
-
-#ifdef PADOS_MODULE_USER_SPACE
-    if (threadUserData != nullptr) {
-        threadUserData->ThreadID = pidNode->PID;
-    }
-#endif // PADOS_MODULE_USER_SPACE
-
-    Ptr<KThreadCB> thread;
-
-    thread = ptr_new<KThreadCB>(
-        pidNode->PID,
-        process,
-        threadAttr,
-        flags.Has(KSpawnThreadFlag::Privileged),
-#ifdef PADOS_MODULE_USER_SPACE
-        threadUserData,
-#endif // PADOS_MODULE_USER_SPACE
-        nullptr
-    );
-    thread->InitializeStack(entryTrampoline, entryPoint, /*skipEntryTrampoline*/ false, arguments);
-
-#ifdef PADOS_MODULE_POSIX_SIGNALS
-    const KThreadCB& currentThread = kget_current_thread();
-    if (flags.Has(KSpawnThreadFlag::SpawnProcess)) {
-        thread->m_BlockedSignals = currentThread.m_BlockedSignals;
-    }
-#ifdef PADOS_MODULE_POSIX_SPAWN
-    if (spawnAttr != nullptr && (spawnAttr->sa_flags & POSIX_SPAWN_SETSIGMASK)) {
-        thread->m_BlockedSignals = spawnAttr->sa_sigmask & KBLOCKABLE_SIGNALS_MASK;
-    }
-#endif // PADOS_MODULE_POSIX_SPAWN
-#endif // PADOS_MODULE_POSIX_SIGNALS
-
-    pidNode->Thread = thread;
-
-    CRITICAL_BEGIN(CRITICAL_IRQ)
-    {
-        add_thread_to_ready_list(ptr_raw_pointer_cast(thread));
-    } CRITICAL_END;
-
-    return pidNode->PID;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-__attribute__((noreturn)) void kthread_exit(void* returnValue)
-{
-    KThreadCB& thread = kget_current_thread();
-
-    if (thread.IsMainThread() && !thread.m_Process->IsExitStatusSet()) {
-        thread.m_Process->SetExitStatus(CLD_EXITED, (int)returnValue);
-    }
-    thread.m_Process->RemoveThread(&thread);
-
-    thread.m_ReturnValue = returnValue;
-
-    _reclaim_reent(nullptr);
-
-#ifdef PADOS_MODULE_GPROF_CALL_GRAPH
-    kgprof_thread_exited(thread);
-#endif // PADOS_MODULE_GPROF_CALL_GRAPH
-    thread.SetState(ThreadState_Zombie);
-
-    KSWITCH_CONTEXT();
-
-    panic("kthread_exit() survived a context switch!\n");
-    for (;;);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -275,24 +49,6 @@ static void kinitiate_thread_cancellation(KThreadCB& thread) noexcept
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void kthread_cancel_trw(pid_t threadID)
-{
-    Ptr<KThreadCB> thread = kget_thread_trw(threadID);
-
-    if (thread->m_ThreadUserData == nullptr) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-
-    kassert(!g_PIDMapMutex.IsLocked());
-    KScopedLock lock(g_PIDMapMutex);
-
-    kthread_cancel_pl(*thread);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
 void kthread_cancel_pl(KThreadCB& thread) noexcept
 {
     kassert(g_PIDMapMutex.IsLocked());
@@ -308,20 +64,6 @@ void kthread_cancel_pl(KThreadCB& thread) noexcept
         }
         wakeup_thread(thread, true);
     }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-PErrorCode kthread_cancel(pid_t threadID) noexcept
-{
-    try
-    {
-        kthread_cancel_trw(threadID);
-        return PErrorCode::Success;
-    }
-    PERROR_CATCH_RET_CODE;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -390,172 +132,9 @@ PErrorCode kthread_setcanceltype(PThreadCancelType type, PThreadCancelType* outO
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PErrorCode kthread_detach(thread_id handle)
-{
-    Ptr<KThreadCB> thread = kget_thread(handle);
-
-    if (thread == nullptr) {
-        return PErrorCode::INVAL;
-    }
-    CRITICAL_BEGIN(CRITICAL_IRQ)
-    {
-        if (thread->m_DetachState != PThreadDetachState_Joinable || thread->GetState() == ThreadState_Deleted) {
-            return PErrorCode::INVAL;
-        }
-        thread->m_DetachState = PThreadDetachState_Detached;
-        if (thread->GetState() == ThreadState_Zombie) {
-            add_thread_to_zombie_list(ptr_raw_pointer_cast(thread));
-        }
-    } CRITICAL_END;
-
-    return PErrorCode::Success;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void* kthread_join_trw(thread_id handle)
-{
-    KThreadCB* const thread = gk_CurrentThread;
-
-    PErrorCode result = PErrorCode::Success;
-    for (;;)
-    {
-        const Ptr<KPIDNode> pidNode = kget_pid_node(handle);
-        if (pidNode == nullptr) {
-            PERROR_THROW_CODE(PErrorCode::INVAL);
-        }
-
-        const Ptr<KThreadCB> child = pidNode->Thread;
-        if (child == nullptr) {
-            PERROR_THROW_CODE(PErrorCode::INVAL);
-        }
-
-        KThreadWaitNode waitNode;
-        waitNode.m_Thread = thread;
-
-        CRITICAL_BEGIN(CRITICAL_IRQ)
-        {
-            if (child->GetState() == ThreadState_Deleted)
-            {
-                result = PErrorCode::INVAL;
-                break;
-            }
-            if (child->GetState() != ThreadState_Zombie)
-            {
-                thread->SetState(ThreadState_Waiting);
-                child->GetWaitQueue().Append(&waitNode);
-
-                KSWITCH_CONTEXT();
-            }
-        } CRITICAL_END;
-        // If we ran KSWITCH_CONTEXT() we should be suspended here.
-        CRITICAL_BEGIN(CRITICAL_IRQ)
-        {
-            waitNode.Detatch();
-
-            if (child->GetState() == ThreadState_Deleted)
-            {
-                result = PErrorCode::INVAL;
-                break;
-            }
-
-            if (child->GetState() != ThreadState_Zombie) { // We got interrupted
-                continue;
-            }
-        } CRITICAL_END;
-        void* returnValue = child->m_ReturnValue;
-
-#ifdef PADOS_MODULE_USER_SPACE
-        if (child->m_ThreadUserData != nullptr)
-        {
-            const PErrorCode cleanupResult = kuserspace_service_schedule_thread_cleanup(child->m_ThreadUserData);
-            if (cleanupResult != PErrorCode::Success) {
-                panic("User-space service failed to clean up a thread.\n");
-            }
-            child->m_ThreadUserData = nullptr;
-            child->m_UserspaceTLS = nullptr;
-        }
-#endif // PADOS_MODULE_USER_SPACE
-
-        kassert(!g_PIDMapMutex.IsLocked());
-        KScopedLock lock(g_PIDMapMutex);
-
-        pidNode->Thread = nullptr;
-        if (pidNode->IsEmpty()) {
-            kerase_pid_node_pl(handle);
-        }
-        return returnValue;
-    }
-    PERROR_THROW_CODE(result);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
 thread_id kget_thread_id() noexcept
 {
     return gk_CurrentThread->GetHandle();
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void kthread_set_priority_trw(thread_id handle, int priority)
-{
-    Ptr<KThreadCB> thread = kget_thread(handle);
-
-    if (thread == nullptr) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    PErrorCode result = PErrorCode::Success;
-    CRITICAL_BEGIN(CRITICAL_IRQ)
-    {
-        if (thread->GetState() != ThreadState_Deleted)
-        {
-            const int prevPriorityLevel = thread->GetPriorityLevel();
-            thread->SetPriority(priority);
-            if (thread != gk_CurrentThread && thread->GetPriorityLevel() > prevPriorityLevel) {
-                KSWITCH_CONTEXT();
-            }
-        }
-        else
-        {
-            result = PErrorCode::INVAL;
-        }
-    } CRITICAL_END;
-
-    PERROR_ERRORCODE_THROW_ON_FAIL(result);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-int kthread_get_priority_trw(thread_id handle)
-{
-    Ptr<KThreadCB> thread = kget_thread(handle);
-
-    if (thread == nullptr) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-
-    PErrorCode result = PErrorCode::Success;
-    int priority = 0;
-    CRITICAL_BEGIN(CRITICAL_IRQ)
-    {
-        if (thread->GetState() != ThreadState_Deleted) {
-            priority = thread->GetPriority();
-        } else {
-            result = PErrorCode::INVAL;
-        }
-    } CRITICAL_END;
-
-    PERROR_ERRORCODE_THROW_ON_FAIL(result);
-    return priority;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

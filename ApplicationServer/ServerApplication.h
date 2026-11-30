@@ -71,7 +71,9 @@ private:
                         const PBrushData& drawingBrush,
                         PColor fgColor,
                         const PPoint& backgroundBrushOrigin,
-                        const PPoint& drawingBrushOrigin);
+                        const PPoint& drawingBrushOrigin,
+                        const PColorTransform& colorTransform,
+                        const PColorTransform& backgroundColorTransform);
     void SlotDeleteView(handler_id clientHandle);
     void SlotSetPointerCapture(handler_id rootViewHandle, PPointerID pointerID, PPointerCaptureID captureID, PPointerCaptureRequestID requestID, PPointerCaptureMode mode);
     void SlotReleasePointerCapture(PPointerID pointerID, PPointerCaptureID captureID);
@@ -93,6 +95,7 @@ private:
     void SlotPushMouseCursor(PMouseCursorToken token, PMouseCursorID cursorID);
     void SlotPopMouseCursor(PMouseCursorToken token);
     void SlotViewSetFrame(handler_id clientHandle, const PRect& frame, handler_id requestingClient);
+    void SlotViewSetFlags(handler_id viewHandle, PViewFlags flags);
     void SlotViewInvalidate(handler_id clientHandle, const PIRect& frame);
     void SlotViewAddChild(size_t index, handler_id viewHandle, handler_id childHandle, handler_id managerHandle);
     void SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const std::vector<PIRect>& rectangles);
@@ -171,6 +174,14 @@ private:
     {
         ForwardToView(viewHandle, &PServerView::SetBackgroundBrushOrigin, origin);
     }
+    void SlotViewSetColorTransform(handler_id viewHandle, const PColorTransform& transform)
+    {
+        ForwardToView(viewHandle, &PServerView::SetColorTransform, transform);
+    }
+    void SlotViewSetBackgroundColorTransform(handler_id viewHandle, const PColorTransform& transform)
+    {
+        ForwardToView(viewHandle, &PServerView::SetBackgroundColorTransform, transform);
+    }
     void SlotViewEraseRect(handler_id viewHandle, const PRect& rect)
     {
         ForwardToView(viewHandle, &PServerView::EraseRect, rect);
@@ -218,6 +229,7 @@ private:
     ASPushMouseCursor           RSPushMouseCursor;
     ASPopMouseCursor            RSPopMouseCursor;
     ASViewSetFrame              RSViewSetFrame;
+    ASViewSetFlags              RSViewSetFlags;
     ASViewInvalidate            RSViewInvalidate;
     ASViewAddChild              RSViewAddChild;
     ASViewSetDrawRegion         RSViewSetDrawRegion;
@@ -231,6 +243,8 @@ private:
     ASViewSetBrushOrigin        RSViewSetBrushOrigin;
     ASViewSetBackgroundBrush    RSViewSetBackgroundBrush;
     ASViewSetBackgroundBrushOrigin RSViewSetBackgroundBrushOrigin;
+    ASViewSetColorTransform RSViewSetColorTransform;
+    ASViewSetBackgroundColorTransform RSViewSetBackgroundColorTransform;
     ASViewEraseRect RSViewEraseRect;
     ASViewSetFocusKeyboardMode  RSViewSetFocusKeyboardMode;
     ASViewSetDrawingMode        RSViewSetDrawingMode;

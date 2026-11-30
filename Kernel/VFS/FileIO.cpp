@@ -7,18 +7,19 @@
 // Created: 08.05.2018 20:01:27
 
 
-#include <unistd.h>
-#include <string.h>
 #include <fcntl.h>
+#include <unistd.h>
+
 #include <sys/uio.h>
 
 #include <Kernel/KProcess.h>
 #include <Kernel/VFS/FileIO.h>
-#include <Kernel/VFS/KFileHandle.h>
 #include <Kernel/VFS/KFSVolume.h>
+#include <Kernel/VFS/KFileHandle.h>
+#include <Kernel/VFS/KFilesystem.h>
+#include <Kernel/VFS/KIOContext.h>
 #include <Kernel/VFS/KInode.h>
 #include <Kernel/VFS/KRootFilesystem.h>
-#include <Kernel/VFS/KVFSManager.h>
 #include <System/ExceptionHandling.h>
 
 #include "FileIOPrivate.h"
@@ -27,31 +28,8 @@
 namespace kernel
 {
 
-// Maximum recursion depth if a filesystem driver trigger nested symlink resolving.
-static constexpr int MAX_SYMLINK_RECURSIONS = 5;
-
 static Ptr<KRootFilesystem>                 kg_RootFilesystem;
 Ptr<KFSVolume>                              kg_RootVolume;
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-static void CheckInodeAccess(Ptr<KInode> inode, const KFileAccessCredentials& credentials, int mode)
-{
-    RequireActiveInode(inode);
-    if (mode != F_OK)
-    {
-        if ((mode & W_OK) != 0 && inode->m_Volume->HasFlag(FSVolumeFlags::FS_IS_READONLY)) {
-            PERROR_THROW_CODE(PErrorCode::ROFS);
-        }
-        struct stat fileStats;
-        kread_stat_trw(inode, &fileStats);
-        if (!credentials.HasAccess(fileStats, mode)) {
-            PERROR_THROW_CODE(PErrorCode::ACCES);
-        }
-    }
-}
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
@@ -149,121 +127,6 @@ Ptr<KDirectoryNode> kget_directory_node_trw(int handle)
         PERROR_THROW_CODE(PErrorCode::NOTDIR);
     }
     return ptr_static_cast<KDirectoryNode>(node);
-}
-
-static void ValidateOpenFlagsForInode(const KInode& inode, int openFlags)
-{
-    const bool isDirectory = inode.IsDirectory();
-    const bool pathOnly = (openFlags & O_PATH) != 0;
-    const bool writeAccessRequested = (openFlags & O_ACCMODE) != O_RDONLY;
-    const bool truncateRequested = (openFlags & O_TRUNC) != 0;
-
-    if (!pathOnly && (openFlags & O_NOFOLLOW) != 0 && S_ISLNK(inode.m_FileMode)) {
-        PERROR_THROW_CODE(PErrorCode::LOOP);
-    }
-    if ((openFlags & O_DIRECTORY) != 0 && !isDirectory) {
-        PERROR_THROW_CODE(PErrorCode::NOTDIR);
-    }
-    if (isDirectory && !pathOnly && (writeAccessRequested || truncateRequested)) {
-        PERROR_THROW_CODE(PErrorCode::ISDIR);
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-int kopen_trw(int baseFolderFD, const char* path, int openFlags, int permissions)
-{
-    const KLocateFlags locateFlags = (openFlags & O_KERNEL) ? KLocateFlag::KernelCtx : KLocateFlag::None;
-    const bool isExclusiveCreate = (openFlags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL);
-    int handle = kallocate_filehandle_trw(locateFlags);
-
-    PScopeFail handleGuard([handle]() { kfree_filehandle(handle); });
-
-    Ptr<KInode> baseInode;
-    if (baseFolderFD != AT_FDCWD)
-    {
-        Ptr<KFileTableNode> baseFolderFile = kget_file_table_node_trw(baseFolderFD);
-        if (!baseFolderFile->IsDirectory()) {
-            PERROR_THROW_CODE(PErrorCode::NOTDIR);
-        }
-        baseInode = baseFolderFile->GetInode();
-    }
-
-    size_t      pathLength = strlen(path);
-    const char* name;
-    size_t      nameLength;
-    Ptr<KInode> parent = klocate_parent_inode_trw(locateFlags, baseInode, path, pathLength, &name, &nameLength);
-        
-    Ptr<KInode> inode;
-    try
-    {
-        KLocateFlags flags(locateFlags | KLocateFlag::CrossMount);
-        if ((openFlags & O_NOFOLLOW) == 0 && !isExclusiveCreate) {
-            flags.SetFlag(KLocateFlag::FollowSymlinks);
-        }
-        inode = klocate_inode_by_name_trw(flags, parent, name, nameLength);
-    }
-    PERROR_CATCH_RET(([handle, &parent, name, nameLength, openFlags, permissions](const std::exception& exc, PErrorCode error)
-        {
-            if (error == PErrorCode::NOENT && (openFlags & O_CREAT))
-            {
-                if ((openFlags & O_DIRECTORY) != 0) {
-                    PERROR_THROW_CODE(PErrorCode::NOTDIR);
-                }
-                const Ptr<KFileTableNode> file = parent->m_Filesystem->CreateFile(parent->m_Volume, parent, name, nameLength, openFlags, permissions);
-                kset_filehandle(handle, file);
-                return handle;
-            }
-            else
-            {
-                throw;
-            }
-        }
-    ));
-
-    if (isExclusiveCreate) {
-        PERROR_THROW_CODE(PErrorCode::EXIST);
-    }
-    RequireActiveInode(inode);
-    ValidateOpenFlagsForInode(*inode, openFlags);
-
-    Ptr<KFileTableNode> file;
-    if (openFlags & O_PATH)
-    {
-        file = ptr_new<KFileTableNode>(openFlags);
-    }
-    else
-    {
-        if (inode->IsDirectory()) {
-            file = inode->m_FileOps->OpenDirectory(inode->m_Volume, inode, openFlags);
-        } else {
-            file = inode->m_FileOps->OpenFile(inode->m_Volume, inode, (openFlags & ~O_CREAT));
-        }
-    }
-    file->SetInode(inode);
-    kset_filehandle(handle, file);
-    return handle;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-int kopen_trw(const char* path, int openFlags, int permissions)
-{
-    return kopen_trw(AT_FDCWD, path, openFlags, permissions);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-int kreopen_file_trw(int oldHandle, int openFlags)
-{
-    Ptr<KFileTableNode> fileNode = kget_file_table_node_trw(oldHandle);
-    return kopen_from_inode_trw(fileNode->GetInode(), openFlags);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -581,45 +444,6 @@ void kdevice_control_trw(int handle, int request, const void* inData, size_t inD
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void kfaccessat_trw(int baseFolderFD, const char* path, int mode, int flags)
-{
-    if ((mode & ~(R_OK | W_OK | X_OK)) != 0 || (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW)) != 0) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    const size_t pathLength = strlen(path);
-    if (pathLength == 0) {
-        PERROR_THROW_CODE(PErrorCode::NOENT);
-    }
-    if (pathLength >= PATH_MAX) {
-        PERROR_THROW_CODE(PErrorCode::NAMETOOLONG);
-    }
-
-    Ptr<KInode> baseInode;
-    if (path[0] != '/' && baseFolderFD != AT_FDCWD)
-    {
-        if (baseFolderFD < 0) {
-            PERROR_THROW_CODE(PErrorCode::BADF);
-        }
-        const Ptr<KFileTableNode> baseDirectory = kget_file_table_node_trw(baseFolderFD);
-        if (!baseDirectory->IsDirectory()) {
-            PERROR_THROW_CODE(PErrorCode::NOTDIR);
-        }
-        baseInode = baseDirectory->GetInode();
-    }
-
-    const KFileAccessCredentials credentials = kget_current_process().GetFileAccessCredentials((flags & AT_EACCESS) != 0);
-    KLocateFlags locateFlags = KLocateFlag::CrossMount;
-    if ((flags & AT_SYMLINK_NOFOLLOW) == 0) {
-        locateFlags.SetFlag(KLocateFlag::FollowSymlinks);
-    }
-    const Ptr<KInode> inode = klocate_inode_by_path_trw(locateFlags, baseInode, path, int(pathLength), &credentials);
-    CheckInodeAccess(inode, credentials, mode);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
 off_t klseek(int handle, off_t offset, int mode) noexcept
 {
     try
@@ -684,204 +508,6 @@ Ptr<KRootFilesystem> kget_rootfs() noexcept
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-static Ptr<KInode> kfollow_sym_link_trw(
-    KLocateFlags locateFlags,
-    Ptr<KInode> parent,
-    Ptr<KInode> inode,
-    const KFileAccessCredentials* accessCredentials)
-{
-    RequireActiveInode(parent);
-    RequireActiveInode(inode);
-
-    if (gk_CurrentThread->m_SymlinkDepth >= MAX_SYMLINK_RECURSIONS) {
-        PERROR_THROW_CODE(PErrorCode::LOOP);
-    }
-
-    struct stat statBuf;
-
-    inode->m_FileOps->ReadStat(inode->m_Volume, inode, &statBuf);
-
-    gk_CurrentThread->m_SymlinkDepth++;
-    PScopeExit scopeExit([]() { gk_CurrentThread->m_SymlinkDepth--; });
-
-    int nestCount = 0;
-    while (S_ISLNK(statBuf.st_mode))
-    {
-        if (nestCount++ >= SYMLOOP_MAX) {
-            PERROR_THROW_CODE(PErrorCode::LOOP);
-        }
-        if (statBuf.st_size > SYMLINK_MAX) {
-            PERROR_THROW_CODE(PErrorCode::NAMETOOLONG);
-        }
-        if (accessCredentials != nullptr && statBuf.st_size == 0) {
-            PERROR_THROW_CODE(PErrorCode::NOENT);
-        }
-        std::vector<char> linkBuffer;
-        linkBuffer.resize(size_t(statBuf.st_size));
-        if (inode->m_FileOps->ReadLink(inode->m_Volume, inode, linkBuffer.data(), linkBuffer.size()) != linkBuffer.size()) {
-            PERROR_THROW_CODE(PErrorCode::IO);
-        }
-
-        const char* name;
-        size_t nameLen;
-        parent = klocate_parent_inode_trw(
-            locateFlags,
-            parent,
-            linkBuffer.data(),
-            linkBuffer.size(),
-            &name,
-            &nameLen,
-            accessCredentials);
-
-        if (nameLen != 0 && !PString::is_dot(name, nameLen))
-        {
-            inode = klocate_inode_by_name_trw(locateFlags | KLocateFlag::CrossMount, parent, name, nameLen, accessCredentials);
-        }
-        else
-        {
-            if (accessCredentials != nullptr && nameLen != 0) {
-                CheckInodeAccess(parent, *accessCredentials, X_OK);
-            }
-            inode = parent;
-        }
-        inode->m_FileOps->ReadStat(inode->m_Volume, inode, &statBuf);
-    }
-    return inode;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-Ptr<KInode> klocate_inode_by_name_trw(
-    KLocateFlags locateFlags,
-    Ptr<KInode> parent,
-    const char* name,
-    int nameLength,
-    const KFileAccessCredentials* accessCredentials)
-{
-    RequireActiveInode(parent);
-
-    if (nameLength == 0) {
-        return parent;
-    }
-    if (accessCredentials != nullptr) {
-        CheckInodeAccess(parent, *accessCredentials, X_OK);
-    }
-    if (PString::is_dot_dot(name, nameLength) && parent == parent->m_Volume->m_RootNode)
-    {
-        if (parent != kg_RootVolume->m_RootNode)
-        {
-            parent = parent->m_Volume->m_MountPoint;
-            RequireActiveInode(parent);
-        }
-        else
-        {
-            return parent;
-        }
-    }
-    Ptr<KInode> inode = parent->m_Filesystem->LocateInode(parent->m_Volume, parent, name, nameLength);
-    RequireActiveInode(inode);
-    if (locateFlags.Has(KLocateFlag::CrossMount) && inode->m_MountRoot != nullptr) {
-        inode = inode->m_MountRoot;
-    } else if (locateFlags.Has(KLocateFlag::FollowSymlinks)) {
-        inode = kfollow_sym_link_trw(locateFlags, parent, inode, accessCredentials);
-    }
-    RequireActiveInode(inode);
-    return inode;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-Ptr<KInode> klocate_inode_by_path_trw(
-    KLocateFlags locateFlags,
-    Ptr<KInode> parent,
-    const char* path,
-    int pathLength,
-    const KFileAccessCredentials* accessCredentials)
-{
-    const char* name;
-    size_t      nameLength;
-    parent = klocate_parent_inode_trw(locateFlags, parent, path, pathLength, &name, &nameLength, accessCredentials);
-    return klocate_inode_by_name_trw(KLocateFlag::CrossMount | locateFlags, parent, name, nameLength, accessCredentials);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-Ptr<KInode> klocate_parent_inode_trw(
-    KLocateFlags locateFlags,
-    Ptr<KInode> parent,
-    const char* path,
-    int pathLength,
-    const char** outName,
-    size_t* outNameLength,
-    const KFileAccessCredentials* accessCredentials)
-{
-    const KIOContext& ioContext = kget_io_context(locateFlags);
-    Ptr<KInode> current = parent;
-
-    int i = 0;
-    if (pathLength != 0 && path[0] == '/')
-    {
-        current = kg_RootVolume->m_RootNode;
-        ++i;
-    }
-    else if (current == nullptr)
-    {
-        current = ioContext.GetCurrentDirectory();
-    }
-    if (current == nullptr) {
-        PERROR_THROW_CODE(PErrorCode::NOENT);
-    }
-    RequireActiveInode(current);
-    if (pathLength != 0 && !current->IsDirectory()) {
-        PERROR_THROW_CODE(PErrorCode::NOTDIR);
-    }
-    int nameStart = i;
-    bool resolvedDirectory = false;
-
-    for (;; ++i)
-    {
-        if (i == pathLength)
-        {
-            if (accessCredentials != nullptr && resolvedDirectory && nameStart == pathLength) {
-                CheckInodeAccess(current, *accessCredentials, X_OK);
-            }
-            *outName = path + nameStart;
-            *outNameLength = pathLength - nameStart;
-            return current;
-        }
-        if (path[i] == '/')
-        {
-            if (i == nameStart)
-            {
-                nameStart = i + 1;
-                continue;
-            }
-            current = klocate_inode_by_name_trw(
-                { KLocateFlag::CrossMount, KLocateFlag::FollowSymlinks },
-                current,
-                path + nameStart,
-                i - nameStart,
-                accessCredentials);
-            if (!current->IsDirectory()) {
-                PERROR_THROW_CODE(PErrorCode::NOTDIR);
-            }
-            nameStart = i + 1;
-            resolvedDirectory = true;
-        }
-    }
-    PERROR_THROW_CODE(PErrorCode::NOENT);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
 int kallocate_filehandle_trw(KLocateFlags locateFlags)
 {
     KIOContext& ioContext = kget_io_context(locateFlags);
@@ -903,38 +529,6 @@ void kfree_filehandle(int handle) noexcept
 {
     KIOContext& ioContext = kget_io_context((handle & FD_KERNEL_FLAG) ? KLocateFlag::KernelCtx : KLocateFlag::None);
     ioContext.FreeFileHandle(handle & FD_INDEX_MASK);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-int kopen_from_inode_trw(Ptr<KInode> inode, int openFlags)
-{
-    int handle = kallocate_filehandle_trw((openFlags & O_KERNEL) ? KLocateFlag::KernelCtx : KLocateFlag::None);
-
-    PScopeFail handleGuard([handle]() { kfree_filehandle(handle); });
-
-    RequireActiveInode(inode);
-    ValidateOpenFlagsForInode(*inode, openFlags);
-
-    Ptr<KFileTableNode> file;
-    if (openFlags & O_PATH)
-    {
-        file = ptr_new<KFileTableNode>(openFlags);
-    }
-    else
-    {
-        if (inode->IsDirectory()) {
-            file = inode->m_FileOps->OpenDirectory(inode->m_Volume, inode, openFlags);
-        } else {
-            file = inode->m_FileOps->OpenFile(inode->m_Volume, inode, (openFlags & ~O_CREAT));
-        }
-    }
-    file->SetInode(inode);
-
-    kset_filehandle(handle, file);
-    return handle;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

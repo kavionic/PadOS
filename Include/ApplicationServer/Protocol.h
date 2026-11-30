@@ -15,6 +15,7 @@
 #include <Utils/MessagePort.h>
 #include <GUI/GUIEvent.h>
 #include <GUI/Color.h>
+#include <GUI/ColorTransform.h>
 #include <GUI/GUIDefines.h>
 #include <GUI/MouseCursor.h>
 #include <ApplicationServer/KeyboardProtocol.h>
@@ -76,6 +77,7 @@ namespace PAppserverProtocol
 
         // View messages:
         VIEW_SET_FRAME,
+        VIEW_SET_FLAGS,
         VIEW_INVALIDATE,
         VIEW_ADD_CHILD,
         VIEW_SET_DRAW_REGION,
@@ -89,6 +91,7 @@ namespace PAppserverProtocol
         VIEW_SET_FOCUS_KEYBOARD_MODE,
         VIEW_SET_DRAWING_MODE,
         VIEW_SET_FG_COLOR,
+        VIEW_SET_COLOR_TRANSFORM,
         VIEW_SET_FONT,
         VIEW_MOVE_PEN_TO,
         VIEW_SET_PEN_WIDTH,
@@ -96,6 +99,7 @@ namespace PAppserverProtocol
         VIEW_SET_BRUSH_ORIGIN,
         VIEW_SET_BACKGROUND_BRUSH,
         VIEW_SET_BACKGROUND_BRUSH_ORIGIN,
+        VIEW_SET_BACKGROUND_COLOR_TRANSFORM,
         VIEW_DRAW_LINE1,
         VIEW_DRAW_LINE2,
         VIEW_DRAW_RECT,
@@ -232,7 +236,9 @@ using ASCreateView = PRemoteSignal<PAppserverProtocol::CREATE_VIEW,
         const PBrushData& drawingBrush,
         PColor             fgColor,
         const PPoint&      backgroundBrushOrigin,
-        const PPoint&      drawingBrushOrigin
+        const PPoint&      drawingBrushOrigin,
+        const PColorTransform& colorTransform,
+        const PColorTransform& backgroundColorTransform
     )
 >;
 
@@ -281,9 +287,13 @@ using ASViewSetBrushOrigin = PRemoteSignal<PAppserverProtocol::VIEW_SET_BRUSH_OR
 using ASViewSetBackgroundBrush = PRemoteSignal<PAppserverProtocol::VIEW_SET_BACKGROUND_BRUSH, void(handler_id viewHandle, const PBrushData& brush)>;
 using ASViewSetBackgroundBrushOrigin = PRemoteSignal<PAppserverProtocol::VIEW_SET_BACKGROUND_BRUSH_ORIGIN,
     void(handler_id viewHandle, const PPoint& origin)>;
+using ASViewSetColorTransform = PRemoteSignal<PAppserverProtocol::VIEW_SET_COLOR_TRANSFORM, void(handler_id viewHandle, const PColorTransform& transform)>;
+using ASViewSetBackgroundColorTransform = PRemoteSignal<PAppserverProtocol::VIEW_SET_BACKGROUND_COLOR_TRANSFORM,
+    void(handler_id viewHandle, const PColorTransform& transform)>;
 using ASViewEraseRect = PRemoteSignal<PAppserverProtocol::VIEW_ERASE_RECT, void(handler_id viewHandle, const PRect& rect)>;
 
 using ASViewSetFrame        = PRemoteSignal<PAppserverProtocol::VIEW_SET_FRAME,       void(handler_id viewHandle, const PRect& frame, handler_id requestingClient)>;
+using ASViewSetFlags = PRemoteSignal<PAppserverProtocol::VIEW_SET_FLAGS, void(handler_id viewHandle, PViewFlags flags)>;
 using ASViewInvalidate      = PRemoteSignal<PAppserverProtocol::VIEW_INVALIDATE,      void(handler_id viewHandle, const PIRect& frame)>;
 using ASViewAddChild        = PRemoteSignal<PAppserverProtocol::VIEW_ADD_CHILD,       void(size_t index, handler_id viewHandle, handler_id childHandle, handler_id managerHandle)>;
 using ASViewSetDrawRegion = PRemoteSignal<PAppserverProtocol::VIEW_SET_DRAW_REGION,

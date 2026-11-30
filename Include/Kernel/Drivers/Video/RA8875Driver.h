@@ -130,6 +130,15 @@ public:
         const PIRect& srcRect,
         const PIPoint& dstPos,
         PDrawingMode mode) override;
+    virtual void CopyRectTransformed(
+        PDisplayBitmap* destination,
+        PDisplayBitmap* source,
+        PColor background,
+        PColor foreground,
+        const PIRect& sourceRect,
+        const PIPoint& position,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform) override;
     virtual void            ScaleRect(
         PDisplayBitmap* dstBitmap,
         PDisplayBitmap* srcBitmap,
@@ -140,6 +149,18 @@ public:
         const PRect& srcRect,
         const PIRect& dstRect,
         PDrawingMode mode) override;
+
+    virtual void ScaleRectTransformed(
+        PDisplayBitmap* destination,
+        PDisplayBitmap* source,
+        PColor background,
+        PColor foreground,
+        const PIRect& sourceOriginal,
+        const PIRect& destinationOriginal,
+        const PRect& sourceRect,
+        const PIRect& destinationRect,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform) override;
 
     virtual void WriteString(
         PDisplayBitmap* bitmap,
@@ -154,23 +175,48 @@ public:
         PDrawingMode mode,
         float width = std::numeric_limits<float>::infinity()) override;
 
-    void WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels) override;
+    virtual void FillBrushRect(PDisplayBitmap* bitmap, const PIRect& bounds) override;
+    virtual void WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels) override;
 
     virtual void WaitIdle() override;
 
+protected:
+    virtual void WriteBrushTextSpan(PDisplayBitmap* bitmap, const PIRect& bounds, PColor foreground, PDrawingMode mode) override;
+    virtual void DrawBrushBitmap(PDisplayBitmap* destination, const PDisplayBrushLayer& source, const PIRect& bounds, PDrawingMode mode) override;
+    virtual void DrawTransformedBrushBitmap(
+        PDisplayBitmap* destination,
+        const PDisplayBrushLayer& source,
+        const PIRect& bounds,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform) override;
+
 private:
+    bool HasTransparentTextPixels(const PIRect& bounds, uint8_t foregroundAlpha);
+    template<bool TColorKeyed, typename TPixelWriter>
+    void WriteBrushTextSpanPixels(const PIRect& bounds, PColor foreground, TPixelWriter writePixel16);
+    void StreamBrushBitmap(const PDisplayBrushLayer& source, const PIRect& bounds, PDrawingMode mode, const PColorTransform* colorTransform);
+    template<typename TPixelWriter>
+    void CopyTransformedBitmapPixels(
+        const PDisplayBitmap& source,
+        const PIRect& bounds,
+        const PIPoint& offset,
+        PColor background,
+        PColor foreground,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform,
+        bool colorKeyed,
+        TPixelWriter writePixel);
     void BeginTransparentWrite(const PIRect& bounds);
     template<typename PixelProducer>
     void WritePixelBlock(const PIRect& bounds, bool useBTE, PixelProducer producePixels);
-    template<typename PixelWriter>
+    template<bool TColorKeyed, typename TPixelWriter>
     void CopyBitmapPixels(
         PDisplayBitmap* srcBitmap,
         PColor bgColor,
         PColor fgColor,
         const PIRect& srcRect,
-        bool colorKeyed,
-        PixelWriter writePixel16);
-    template<typename PixelWriter>
+        TPixelWriter writePixel16);
+    template<bool TColorKeyed, typename TPixelWriter>
     void ScaleBitmapPixels(
         PDisplayBitmap* srcBitmap,
         PColor bgColor,
@@ -178,7 +224,7 @@ private:
         const PIRect& dstOrigRect,
         const PRect& srcRect,
         const PIRect& dstRect,
-        PixelWriter writePixel16);
+        TPixelWriter writePixel16);
     void WriteFontSpan(const PIRect& bounds, const std::array<uint32_t, 256>& palette, PDrawingMode mode);
     template<typename PixelWriter>
     void WriteFontSpanPixels(const PIRect& bounds, const std::array<uint32_t, 256>& palette, PixelWriter writePixel);

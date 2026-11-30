@@ -13,6 +13,7 @@
 #include <DeviceControl/DisplayFont.h>
 #include <ApplicationServer/DisplayDriverInvoker.h>
 #include <GUI/Color.h>
+#include <GUI/ColorTransform.h>
 #include <GUI/BrushTypes.h>
 #include <GUI/GUIDefines.h>
 #include <GUI/MouseCursor.h>
@@ -142,6 +143,8 @@ enum class PDisplayCommandID : uint32_t
     WriteStringWidth,
     SetBrush,
     FillBrushRect,
+    CopyRectTransformed,
+    ScaleRectTransformed,
     Count
 };
 
@@ -175,6 +178,8 @@ public:
         , WriteStringWidth(driver)
         , SetBrush(driver)
         , FillBrushRect(driver)
+        , CopyRectTransformed(driver)
+        , ScaleRectTransformed(driver)
     {
     }
 
@@ -270,4 +275,30 @@ public:
     // SetBrush payload contains layerCount PDisplayBrushBinding records. State persists across submissions.
     PDisplayDriverInvoker<PDisplayCommandID::SetBrush, void(size_t layerCount)> SetBrush;
     PDisplayDriverInvoker<PDisplayCommandID::FillBrushRect, void(PDriverResourceID bitmap, PIRect bounds)> FillBrushRect;
+    PDisplayDriverInvoker<
+        PDisplayCommandID::CopyRectTransformed,
+        void(
+            PDriverResourceID destination,
+            PDriverResourceID source,
+            PColor background,
+            PColor foreground,
+            PIRect sourceRect,
+            PIPoint position,
+            PDrawingMode mode,
+            const PColorTransform& colorTransform)
+    > CopyRectTransformed;
+    PDisplayDriverInvoker<
+        PDisplayCommandID::ScaleRectTransformed,
+        void(
+            PDriverResourceID destination,
+            PDriverResourceID source,
+            PColor background,
+            PColor foreground,
+            PIRect sourceOriginal,
+            PIRect destinationOriginal,
+            PRect sourceRect,
+            PIRect destinationRect,
+            PDrawingMode mode,
+            const PColorTransform& colorTransform)
+    > ScaleRectTransformed;
 };

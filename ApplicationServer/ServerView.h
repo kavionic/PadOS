@@ -117,7 +117,9 @@ public:
     void        SetBackgroundBrush(const PServerBrush& brush);
     void        SetBrushOrigin(const PPoint& origin);
     void        SetBackgroundBrushOrigin(const PPoint& origin);
-    void        SetFgColor(PColor color)    { m_FgColor = color; }
+    void        SetFgColor(PColor color) { m_FgColor = color; m_RenderFgColor = TransformDrawingColor(color); }
+    void        SetColorTransform(const PColorTransform& transform);
+    void        SetBackgroundColorTransform(const PColorTransform& transform);
 
     void        SetFont(Ptr<PServerFontInstance> font);
     void        SetPenWidth(float width) { m_PenWidth = width; }
@@ -160,50 +162,6 @@ public:
 private:
     friend class PViewBase<PServerView>;
 
-    static uint32_t s_BackgroundGeneration;
-
-    mutable uint32_t                m_BackgroundCacheGeneration = 0;
-    PServerBrushBinding             m_BackgroundBrush;
-    PServerBrushBinding             m_DrawingBrush;
-    mutable PServerBrushState       m_BackgroundBrushState;
-    mutable PServerBrushState       m_DrawingBrushState;
-    mutable PServerBrush            m_DrawingCacheBrush;
-    mutable uint32_t                m_DrawingCacheGeneration = 0;
-    std::vector<PServerBrushLayer>  m_PreviousBackgroundLayers;
-    PColor                          m_PreviousBackgroundColor;
-    bool                            m_HasBackgroundBrushes = false;
-    bool                            m_HasBackgroundSnapshot = false;
-    bool                            m_IsScrolling = false;
-
-    // Remember relative drawing, including explicit fills, for resize damage.
-    mutable bool m_HasViewRelativeDrawingBrushes = false;
-
-    static void AdvanceBackgroundGeneration();
-
-    void                        FillResolvedRect(const PRect& rect, const PServerBrushState& state);
-    const PServerBrushState&    GetBackgroundBrushState() const;
-    const PServerBrushState&    GetDrawingBrushState() const;
-    const PServerBrushState&    GetDrawingBrushState(const PServerBrush& brush) const;
-    bool                        HasPen() const noexcept { return m_FgColor.GetAlpha() != 0; }
-    bool                        HasDrawingBrush() const;
-    PColor                      GetDrawingBrushColor() const;
-    bool                        BrushCoversView(const PServerBrushBinding& binding) const;
-    void                        ResolveBrushState(PServerBrushState& state, const PServerBrushBinding& binding, const PServerBrushState* base) const;
-    void                        BackgroundBrushChanged();
-    void                        MarkBackgroundBrushes();
-    void                        InvalidateBackgroundDependents(bool invalidateSelf);
-    void                        CaptureBackgrounds();
-    void                        ClearBackgroundSnapshots();
-    bool                        CanReuseBackground(const PIPoint& movement) const;
-    void                        ExcludeStableBackgrounds(PRegion& region, const PIPoint& movement) const;
-    void                        ExcludeChangedBackgrounds(PRegion& region, const PIPoint& movement);
-
-    void                        UpdateClientRootState();
-    void                        NotifyScreenPositionChanged();
-    void                        UpdateScreenPos();
-    void                        DebugDrawRect(const PIRect& frame, PColor color);
-    void                        FillPolygon(std::span<const PPoint> points, PColor fillColor);
-
     struct PolylineSegData
     {
         PPoint dir;
@@ -232,6 +190,43 @@ private:
     };
 
     static constexpr size_t RECTANGLE_OUTLINE_SEGMENT_COUNT = 5;
+
+    void HandleFlagsChanged(PViewFlags changedFlags) { OnFlagsChanged(changedFlags); }
+    PColor TransformDrawingColor(PColor color) const noexcept { return m_HasColorTransform ? m_ColorTransform.Transform(color) : color; }
+
+    static void AdvanceBackgroundGeneration();
+
+    void                        EraseDamage(const PRegion& damage);
+    void                        FillResolvedRect(const PRect& rect, const PServerBrushState& state);
+    void                        FillColorRect(const PRect& rect, PColor color);
+    const PServerBrushState&    GetBackgroundBrushState() const;
+    const PServerBrushState&    GetDrawingBrushState() const;
+    const PServerBrushState&    GetDrawingBrushState(const PServerBrush& brush) const;
+    bool                        HasPen() const noexcept { return m_RenderFgColor.GetAlpha() != 0; }
+    bool                        HasDrawingBrush() const;
+    PColor                      GetDrawingBrushColor() const;
+    bool                        BrushCoversView(const PServerBrushBinding& binding) const;
+    void ResolveBrushState(
+        PServerBrushState& state,
+        const PServerBrushBinding& binding,
+        const PServerBrushState* base,
+        const PColorTransform& colorTransform) const;
+    void                        BackgroundBrushChanged();
+    void                        MarkBackgroundBrushes();
+    void                        InvalidateResizedBackground(const PIPoint& previousSize, const PIPoint& newSize);
+    void                        InvalidateBackgroundDependents(bool invalidateSelf, PViewFlags requiredFlags = PViewFlags::zero);
+    void                        CaptureBackgrounds();
+    void                        ClearBackgroundSnapshots();
+    bool                        CanReuseBackground(const PIPoint& movement) const;
+    void                        ExcludeStableBackgrounds(PRegion& region, const PIPoint& movement) const;
+    void                        ExcludeChangedBackgrounds(PRegion& region, const PIPoint& movement);
+
+    void                        UpdateClientRootState();
+    void                        NotifyScreenPositionChanged();
+    void                        UpdateScreenPos();
+    void                        DebugDrawRect(const PIRect& frame, PColor color);
+    void                        FillPolygon(std::span<const PPoint> points, PColor fillColor);
+
     // Resolve the pen to at least one device pixel for raster geometry.
     float GetRasterPenWidth() const noexcept { return std::max(1.0f, m_PenWidth); }
     void DrawRectOutline(const PIRect& bounds);
@@ -296,6 +291,22 @@ private:
                                            const PPoint& outerNext,
                                            float crossZ, float halfWidth);
 
+    static uint32_t s_BackgroundGeneration;
+
+    PColorTransform m_ColorTransform;
+    PColorTransform m_BackgroundColorTransform;
+    PColor          m_RenderFgColor;
+
+    mutable uint32_t                m_BackgroundCacheGeneration = 0;
+    PServerBrushBinding             m_BackgroundBrush;
+    PServerBrushBinding             m_DrawingBrush;
+    mutable PServerBrushState       m_BackgroundBrushState;
+    mutable PServerBrushState       m_DrawingBrushState;
+    mutable PServerBrush            m_DrawingCacheBrush;
+    mutable uint32_t                m_DrawingCacheGeneration = 0;
+    std::vector<PServerBrushLayer>  m_PreviousBackgroundLayers;
+    PColor                          m_PreviousBackgroundColor;
+
     PSrvBitmap*         m_Bitmap        = nullptr;
     ServerApplication*  m_OwnerApplication = nullptr;
     handler_id          m_ClientHandle  = INVALID_HANDLE;
@@ -303,11 +314,8 @@ private:
     
     PViewDockType       m_DockType;
 
-    PFocusKeyboardMode  m_FocusKeyboardMode = PFocusKeyboardMode::None;
-    PDrawingMode        m_DrawingMode  = PDrawingMode::Copy;
-    
-    Ptr<PServerFontInstance> m_Font;
-    std::vector<PIRect> m_TextClipRects;
+    Ptr<PServerFontInstance>    m_Font;
+    std::vector<PIRect>         m_TextClipRects;
     
     PIPoint      m_DeltaMove;             // Relative movement since last region update
     PIPoint      m_DeltaSize;             // Relative sizing since last region update
@@ -322,14 +330,21 @@ private:
     Ptr<PRegion> m_DrawReg;           // Only valid between BeginPaint()/EndPaint()
     Ptr<PRegion> m_DamageReg;         // Contains areas made visible since the last M_PAINT message sent
     Ptr<PRegion> m_ActiveDamageReg;
-    
-    bool    m_HasInvalidRegs = true; // True if something made our clipping region invalid
-    bool    m_IsUpdating = false;    // True while we paint areas from the damage list
-    bool    m_IsClientRoot = false;
-    bool    m_IsWindowManagerControlled = false;
 
-    PTriangleMode       m_TriangleMode = PTriangleMode::Fan;
     std::vector<PPoint> m_TrianglePoints;
 
     std::vector<PPoint> m_PolylinePoints;
+
+    PFocusKeyboardMode  m_FocusKeyboardMode = PFocusKeyboardMode::None;
+    PDrawingMode        m_DrawingMode  = PDrawingMode::Copy;
+    PTriangleMode       m_TriangleMode = PTriangleMode::Fan;
+
+    bool            m_HasColorTransform = false;
+    bool            m_HasBackgroundBrushes = false;
+    bool            m_HasBackgroundSnapshot = false;
+    bool            m_IsScrolling = false;
+    bool            m_HasInvalidRegs = true; // True if something made our clipping region invalid
+    bool            m_IsUpdating = false;    // True while we paint areas from the damage list
+    bool            m_IsClientRoot = false;
+    bool            m_IsWindowManagerControlled = false;
 };

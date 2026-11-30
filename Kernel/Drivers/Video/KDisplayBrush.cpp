@@ -6,18 +6,33 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include <algorithm>
-#include <bitset>
 
 #include <Kernel/Drivers/Video/KDisplayBrush.h>
-#include <System/ExceptionHandling.h>
 
 namespace kernel
 {
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void KDisplayBrush::SetLayers(std::span<const KDisplayBrushLayer> layers)
 {
     m_Layers.assign(layers.begin(), layers.end());
+    m_PreparedRuns.resize(m_Layers.size());
+    for (KDisplayBrushLayer& layer : m_Layers)
+    {
+        const bool transformed = !layer.ColorTransform.IsIdentity();
+        layer.TransformPixels = transformed && layer.Style == PBrushStyle::TexturePattern;
+        if (transformed && layer.Style == PBrushStyle::SolidPattern) {
+            layer.Color = layer.ColorTransform.Transform(layer.Color);
+        }
+    }
 }
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
 void KDisplayBrush::RenderSpan(int32_t x, int32_t y, std::span<PColor> pixels) const
 {
@@ -53,7 +68,22 @@ void KDisplayBrush::RenderSpan(int32_t x, int32_t y, std::span<PColor> pixels) c
             if (!hasPixelBackground || isOpaque)
             {
                 layer.Sampler->SampleSpan(x - layer.Origin.x, y - layer.Origin.y, pixels);
-                if (!hasPixelBackground && !isOpaque)
+                if (layer.TransformPixels)
+                {
+                    if (!hasPixelBackground && !isOpaque)
+                    {
+                        for (PColor& pixel : pixels) {
+                            pixel = Composite(layer.ColorTransform.Transform(pixel), solidBackground);
+                        }
+                    }
+                    else
+                    {
+                        for (PColor& pixel : pixels) {
+                            pixel = layer.ColorTransform.Transform(pixel);
+                        }
+                    }
+                }
+                else if (!hasPixelBackground && !isOpaque)
                 {
                     for (PColor& pixel : pixels) {
                         pixel = Composite(pixel, solidBackground);
@@ -64,8 +94,17 @@ void KDisplayBrush::RenderSpan(int32_t x, int32_t y, std::span<PColor> pixels) c
             else
             {
                 layer.Sampler->SampleSpan(x - layer.Origin.x, y - layer.Origin.y, layerPixels);
-                for (size_t i = 0; i < pixels.size(); ++i) {
-                    pixels[i] = Composite(layerPixels[i], pixels[i]);
+                if (layer.TransformPixels)
+                {
+                    for (size_t i = 0; i < pixels.size(); ++i) {
+                        pixels[i] = Composite(layer.ColorTransform.Transform(layerPixels[i]), pixels[i]);
+                    }
+                }
+                else
+                {
+                    for (size_t i = 0; i < pixels.size(); ++i) {
+                        pixels[i] = Composite(layerPixels[i], pixels[i]);
+                    }
                 }
             }
         }
@@ -75,34 +114,65 @@ void KDisplayBrush::RenderSpan(int32_t x, int32_t y, std::span<PColor> pixels) c
     }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+size_t KDisplayBrush::PrepareRun(int32_t x, int32_t y, size_t count) const
+{
+    m_PreparedColor = PColor(255, 255, 255);
+    m_PreparedLayerBegin = m_Layers.size();
+    size_t runLength = count;
+    bool hasPixelBackground = false;
+    for (size_t index = 0; index < m_Layers.size(); ++index)
+    {
+        const KDisplayBrushLayer& layer = m_Layers[index];
+        if (layer.Style == PBrushStyle::SolidPattern)
+        {
+            if (!hasPixelBackground || layer.Color.GetAlpha() == 255)
+            {
+                m_PreparedColor = Composite(layer.Color, m_PreparedColor);
+                m_PreparedLayerBegin = index + 1;
+                hasPixelBackground = false;
+                runLength = count;
+            }
+        }
+        else if (layer.Style == PBrushStyle::TexturePattern)
+        {
+            KDisplayBrushSampleRun& run = m_PreparedRuns[index];
+            run = layer.Sampler->PrepareRun(x - layer.Origin.x, y - layer.Origin.y, count);
+            const bool isOpaque = run.Constant ? run.Color.GetAlpha() == 255 : run.ColorSpace != PEColorSpace::RGBA32;
+            // Covered layers impose neither pixel reads nor run boundaries.
+            if (!hasPixelBackground || isOpaque)
+            {
+                m_PreparedLayerBegin = index;
+                if (isOpaque) {
+                    runLength = count;
+                }
+            }
+            runLength = std::min(runLength, run.Count);
+            hasPixelBackground = true;
+        }
+    }
+    return runLength;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 PColor KDisplayBrush::Composite(PColor foreground, PColor background)
 {
     return PBrushUtils::Composite(foreground, background);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void KDisplayBrush::SampleSpan(const PDisplayBrushLayer& layer, int32_t x, int32_t y, std::span<PColor> pixels)
 {
     KDisplayBrushSampler(layer).SampleSpan(x, y, pixels);
-}
-
-uint16_t KDisplayBrush::FindTransparencyKey(std::span<const PColor> pixels)
-{
-    if (pixels.size() > DISPLAY_BRUSH_BLOCK_PIXELS) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    std::bitset<DISPLAY_BRUSH_BLOCK_PIXELS + 1> used;
-    for (PColor color : pixels)
-    {
-        const uint16_t pixel = color.GetColor16();
-        if (color.GetAlpha() != 0 && pixel < used.size()) {
-            used.set(pixel);
-        }
-    }
-    size_t key = 0;
-    while (used.test(key)) {
-        ++key;
-    }
-    return uint16_t(key);
 }
 
 } // namespace kernel

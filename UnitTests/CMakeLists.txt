@@ -33,6 +33,7 @@ target_sources(PadOS_UnitTests PRIVATE
 	PosixSpawn_unittest.cpp
 	POSIXTokenizer_unittest.cpp
 	CircularBuffer_unittest.cpp
+	ColorTransform_unittest.cpp
 	NamedColors_unittest.cpp
 	ObjectWaitGroup_unittest.cpp
 	PEnumBitmask_unittest.cpp

@@ -122,6 +122,15 @@ public:
         const PIRect& srcRect,
         const PIPoint& dstPos,
         PDrawingMode mode);
+    virtual void CopyRectTransformed(
+        PDisplayBitmap* dstBitmap,
+        PDisplayBitmap* srcBitmap,
+        PColor bgColor,
+        PColor fgColor,
+        const PIRect& srcRect,
+        const PIPoint& dstPos,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform);
     virtual void    ScaleRect(
         PDisplayBitmap* dstBitmap,
         PDisplayBitmap* srcBitmap,
@@ -132,6 +141,17 @@ public:
         const PRect& srcRect,
         const PIRect& dstRect,
         PDrawingMode mode);
+    virtual void ScaleRectTransformed(
+        PDisplayBitmap* dstBitmap,
+        PDisplayBitmap* srcBitmap,
+        PColor bgColor,
+        PColor fgColor,
+        const PIRect& srcOrigRect,
+        const PIRect& dstOrigRect,
+        const PRect& srcRect,
+        const PIRect& dstRect,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform);
 
     virtual void    FillCircle(
         PDisplayBitmap* bitmap,
@@ -154,12 +174,12 @@ public:
         PDrawingMode mode,
         float width = std::numeric_limits<float>::infinity());
 
-    void FillBrushRect(PDisplayBitmap* bitmap, const PIRect& bounds);
+    virtual void FillBrushRect(PDisplayBitmap* bitmap, const PIRect& bounds);
     virtual void WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels);
     static PColor   GetPaletteEntry(uint8_t index);
 
 protected:
-    // The optional key is a pixel value in colorSpace and replaces only zero coverage.
+    // The optional key replaces zero coverage; the reserved RGB565 key is escaped in visible entries.
     const std::array<uint32_t, 256>& PrepareFontPalette(
         PEColorSpace colorSpace,
         PColor background,
@@ -176,12 +196,18 @@ protected:
         PPoint advance,
         PDrawingMode mode,
         float width);
-    void DrawBrushBitmap(PDisplayBitmap* destination, const PDisplayBrushLayer& source, const PIRect& bounds, PDrawingMode mode);
+    virtual void WriteBrushTextSpan(PDisplayBitmap* bitmap, const PIRect& bounds, PColor foreground, PDrawingMode mode);
+    virtual void DrawBrushBitmap(PDisplayBitmap* destination, const PDisplayBrushLayer& source, const PIRect& bounds, PDrawingMode mode);
+    virtual void DrawTransformedBrushBitmap(
+        PDisplayBitmap* destination,
+        const PDisplayBrushLayer& source,
+        const PIRect& bounds,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform);
 
     KDisplayText m_FontText;
     KDisplayBrush m_Brush;
     std::array<PColor, DISPLAY_BRUSH_BLOCK_PIXELS> m_BrushPixels;
-    std::array<PColor, DISPLAY_BRUSH_BLOCK_PIXELS> m_SourcePixels;
 
     KMutex          m_Mutex;
     // A faulted driver must release client memory and allow Close() without waiting for stalled hardware.
@@ -242,6 +268,15 @@ private:
         PIRect sourceRect,
         PIPoint position,
         PDrawingMode mode);
+    void HandleCopyRectTransformed(
+        PDriverResourceID destination,
+        PDriverResourceID source,
+        PColor background,
+        PColor foreground,
+        PIRect sourceRect,
+        PIPoint position,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform);
     void HandleScaleRect(
         PDriverResourceID destination,
         PDriverResourceID source,
@@ -252,6 +287,17 @@ private:
         PRect sourceRect,
         PIRect destinationRect,
         PDrawingMode mode);
+    void HandleScaleRectTransformed(
+        PDriverResourceID destination,
+        PDriverResourceID source,
+        PColor background,
+        PColor foreground,
+        PIRect sourceOriginal,
+        PIRect destinationOriginal,
+        PRect sourceRect,
+        PIRect destinationRect,
+        PDrawingMode mode,
+        const PColorTransform& colorTransform);
     void HandleFillCircle(
         PDriverResourceID bitmap,
         PIRect clipRect,
@@ -316,6 +362,7 @@ private:
     uint32_t m_FontBackgroundPixel = 0;
     PEColorSpace m_FontColorSpace = PEColorSpace::NO_COLOR_SPACE;
     bool m_FontPaletteValid = false;
+    bool m_FontPaletteEscapesRGB16 = false;
 };
 
 } // namespace kernel

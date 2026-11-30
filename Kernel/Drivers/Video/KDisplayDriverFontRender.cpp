@@ -165,7 +165,8 @@ const std::array<uint32_t, 256>& KDisplayDriver::PrepareFontPalette(
     std::optional<uint32_t> colorKey)
 {
     kassert(m_Mutex.IsLocked());
-    if (!m_FontPaletteValid || m_FontColorSpace != colorSpace
+    const bool escapeRGB16 = colorSpace == PEColorSpace::RGB16 && colorKey == PTransparentColors::RGB16;
+    if (!m_FontPaletteValid || m_FontColorSpace != colorSpace || m_FontPaletteEscapesRGB16 != escapeRGB16
         || m_FontBackground != background || m_FontForeground != foreground)
     {
         for (size_t coverage = 0; coverage < m_FontPalette.size(); ++coverage)
@@ -182,7 +183,7 @@ const std::array<uint32_t, 256>& KDisplayDriver::PrepareFontPalette(
                     m_FontPalette[coverage] = color.GetColor15();
                     break;
                 case PEColorSpace::RGB16:
-                    m_FontPalette[coverage] = color.GetColor16();
+                    m_FontPalette[coverage] = (escapeRGB16 && coverage != 0) ? PTransparentColors::EscapeRGB16(color.GetColor16()) : color.GetColor16();
                     break;
                 case PEColorSpace::RGB32:
                 case PEColorSpace::RGBA32:
@@ -197,6 +198,7 @@ const std::array<uint32_t, 256>& KDisplayDriver::PrepareFontPalette(
         m_FontForeground = foreground;
         m_FontColorSpace = colorSpace;
         m_FontPaletteValid = true;
+        m_FontPaletteEscapesRGB16 = escapeRGB16;
     }
     m_FontPalette[0] = colorKey.value_or(m_FontBackgroundPixel);
     return m_FontPalette;

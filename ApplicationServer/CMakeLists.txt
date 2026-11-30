@@ -6,7 +6,6 @@
 ###############################################################################
 
 target_sources(PadOS_ApplicationServer PRIVATE
-	ServerViewBrush.cpp
 	ApplicationServer.cpp
 	CachedSrvBitmap.cpp
 	CachedSrvBitmap.h
@@ -32,7 +31,7 @@ set_source_files_properties(${applicationServerSources}
     TARGET_DIRECTORY PadOS_ApplicationServer
     PROPERTIES UNITY_GROUP appserver
 )
-set_source_files_properties(ServerView.cpp ServerViewBrush.cpp
+set_source_files_properties(ServerView.cpp
     TARGET_DIRECTORY PadOS_ApplicationServer
     PROPERTIES UNITY_GROUP views
 )

@@ -38,7 +38,12 @@ PViewRendererDropdownMenuSkinned::PViewRendererDropdownMenuSkinned(const PDropdo
 
 Ptr<PtrTarget> PViewRendererDropdownMenuSkinned::Setup(PView& target) const
 {
-    return ptr_new<Context>(target);
+    Ptr<Context> context = ptr_new<Context>(target);
+    target.SetBrush(PBrush::zero);
+    target.SetDrawingMode(PDrawingMode::Copy);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
+    UpdateAppearance(target, context->GetTarget().GetDropdownMenuStyleData());
+    return context;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -51,9 +56,7 @@ void PViewRendererDropdownMenuSkinned::Paint(PView& target, const PRect& frame, 
     const PDropdownMenuAppearance& appearance = GetDropdownMenuAppearance(data);
     const PDrawingMode previousMode = target.GetDrawingMode();
     PScopeExit restoreMode([&target, previousMode] { target.SetDrawingMode(previousMode); });
-    target.SetBackgroundBrush(appearance.Background);
     target.SetBackgroundBrushOrigin(frame.TopLeft());
-    target.SetBrush(PBrush::zero);
     target.SetDrawingMode(PDrawingMode::Copy);
     target.EraseRect(frame);
     const PRect arrowFrame = GetDropdownMenuArrowFrame(frame);
@@ -90,11 +93,19 @@ void PViewRendererDropdownMenuSkinned::GetPreferredSize(const PView& target, PPo
 void PViewRendererDropdownMenuSkinned::PropertyChanged(PView& target, PDropdownMenuProperties properties, PtrTarget* context) const
 {
     Context& state = *static_cast<Context*>(context);
+    const PDropdownMenuProperties appearanceProperties(
+        PDropdownMenuProperty::ReadOnly,
+        PDropdownMenuProperty::Enabled,
+        PDropdownMenuProperty::Open,
+        PDropdownMenuProperty::Hovered);
+    if (properties.HasAny(appearanceProperties)) {
+        UpdateAppearance(target, state.GetTarget().GetDropdownMenuStyleData());
+    }
     if (properties.HasAny(PDropdownMenuProperties(PDropdownMenuProperty::Items, PDropdownMenuProperty::Font))) {
         state.MetricsValid = false;
     }
     if (properties != PDropdownMenuProperty::Text) {
-        target.Invalidate();
+        target.Invalidate(properties.HasAny(appearanceProperties));
     }
     const bool textAffectsSize = properties.Has(PDropdownMenuProperty::Text) && state.GetTarget().GetDropdownMenuStyleData().Items.empty();
     if (textAffectsSize || properties.HasAny(PDropdownMenuProperties(PDropdownMenuProperty::Items, PDropdownMenuProperty::Font))) {
@@ -130,15 +141,7 @@ bool PViewRendererDropdownMenuSkinned::HitTest(const PView& target, const PPoint
 
 PButtonSkinState PViewRendererDropdownMenuSkinned::GetDropdownMenuState(const PDropdownMenuStyleData& data)
 {
-    if (!data.IsEnabled) {
-        return PButtonSkinState::Disabled;
-    } else if (data.IsOpen) {
-        return PButtonSkinState::Pressed;
-    } else if (data.IsPointerOver) {
-        return PButtonSkinState::Hovered;
-    } else {
-        return PButtonSkinState::Normal;
-    }
+    return (data.IsEnabled && data.IsOpen) ? PButtonSkinState::Pressed : PButtonSkinState::Normal;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -149,6 +152,17 @@ const PDropdownMenuAppearance& PViewRendererDropdownMenuSkinned::GetDropdownMenu
 {
     const size_t stateIndex = std::to_underlying(GetDropdownMenuState(data));
     return data.IsReadOnly ? m_DropdownMenuSkin.States[stateIndex] : m_DropdownMenuSkin.EditableStates[stateIndex];
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PViewRendererDropdownMenuSkinned::UpdateAppearance(PView& target, const PDropdownMenuStyleData& data) const
+{
+    UpdateStateTransforms(target, data);
+    target.SetBackgroundBrush(GetDropdownMenuAppearance(data).Background);
+    target.SetBackgroundBrushOrigin(target.GetBounds().TopLeft());
 }
 
 ///////////////////////////////////////////////////////////////////////////////

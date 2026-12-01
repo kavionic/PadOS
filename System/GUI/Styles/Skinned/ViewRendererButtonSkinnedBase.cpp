@@ -15,24 +15,63 @@
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<PtrTarget> PViewRendererButtonSkinnedBase::Setup(PView& target)
+Ptr<PtrTarget> PViewRendererButtonSkinnedBase::Setup(PView& target, bool usesViewBackground)
 {
-    return ptr_new<Context>(target);
+    Ptr<Context> context = ptr_new<Context>(target);
+    UpdateColorTransforms(target, context->GetTarget().IsButtonEnabled(), context->GetTarget().GetButtonStyleData(), usesViewBackground);
+    return context;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PViewRendererButtonSkinnedBase::PropertyChanged(PView& target, PButtonProperties properties, PtrTarget* context)
+void PViewRendererButtonSkinnedBase::PropertyChanged(PView& target, PButtonProperties properties, PtrTarget* context, bool usesViewBackground)
 {
+    const Context& renderContext = *static_cast<Context*>(context);
+    UpdateColorTransforms(target, renderContext.GetTarget().IsButtonEnabled(), renderContext.GetTarget().GetButtonStyleData(), usesViewBackground);
     if (properties.HasAny(PButtonProperties(PButtonProperty::Label, PButtonProperty::Font))) {
         static_cast<Context*>(context)->IsLabelSizeValid = false;
     }
-    target.Invalidate();
+    const PButtonProperties appearanceProperties(PButtonProperty::Enabled, PButtonProperty::Pressed, PButtonProperty::Checked, PButtonProperty::Hovered);
+    target.Invalidate(properties.HasAny(appearanceProperties));
     if (properties.HasAny(PButtonProperties(PButtonProperty::Label, PButtonProperty::Font, PButtonProperty::LabelAlignment))) {
         target.PreferredSizeChanged();
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PViewRendererButtonSkinnedBase::UpdateColorTransforms(PView& target, bool isEnabled, const PButtonStyleData& data, bool usesViewBackground)
+{
+    const PGUIStyle& style = *target.GetStyle();
+    const PColorTransform* foreground = &PColorTransform::identity;
+    const PColorTransform* background = &PColorTransform::identity;
+    if (!isEnabled)
+    {
+        foreground = &style.GetColorTransform(PGUIColorTransformID::ForegroundDisabled);
+        background = &style.GetColorTransform(PGUIColorTransformID::BackgroundDisabled);
+    }
+    else if (data.IsPointerOver && !data.IsPressed)
+    {
+        foreground = &style.GetColorTransform(PGUIColorTransformID::ForegroundHovered);
+        background = &style.GetColorTransform(PGUIColorTransformID::BackgroundHovered);
+    }
+    target.SetColorTransform(*foreground);
+    target.SetDrawingBrushColorTransform(usesViewBackground ? PColorTransform::identity : *background);
+    target.SetBackgroundColorTransform(usesViewBackground ? *background : PColorTransform::identity);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+PGUIColorID PViewRendererButtonSkinnedBase::GetBaseLabelColorID(const std::array<PGUIColorID, 8>& colors, bool isEnabled, const PButtonStyleData& data)
+{
+    const size_t state = (isEnabled && data.IsPressed) ? 2 : 0;
+    return colors[state + (data.IsChecked ? colors.size() / 2 : 0)];
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -56,15 +95,7 @@ void PViewRendererButtonSkinnedBase::UpdateMetrics(const PView& target, const PB
 
 PButtonSkinState PViewRendererButtonSkinnedBase::GetButtonState(bool isEnabled, const PButtonStyleData& data)
 {
-    PButtonSkinState state = PButtonSkinState::Normal;
-    if (!isEnabled) {
-        state = PButtonSkinState::Disabled;
-    } else if (data.IsPressed) {
-        state = PButtonSkinState::Pressed;
-    } else if (data.IsPointerOver) {
-        state = PButtonSkinState::Hovered;
-    }
-    return state;
+    return (isEnabled && data.IsPressed) ? PButtonSkinState::Pressed : PButtonSkinState::Normal;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -82,6 +113,7 @@ void PViewRendererButtonSkinnedBase::PaintIndicatorButton(
     bool labelOverlapsIndicator,
     PGUIColorID labelColorID)
 {
+    UpdateColorTransforms(target, isEnabled, data, false);
     const PButtonSkinState state = GetButtonState(isEnabled, data);
     const PButtonSkinAppearance& appearance = data.IsChecked ? skin.CheckedStates[std::to_underlying(state)] : skin.States[std::to_underlying(state)];
     const PBrush& normal = skin.States[std::to_underlying(PButtonSkinState::Normal)].Background;

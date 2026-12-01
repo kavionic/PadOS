@@ -73,7 +73,7 @@ void PViewRendererRadioButtonSkinned::Paint(PView& target, const PRect& frame, c
             overlaps = skin.LabelSpacing < 0.0f;
         }
     }
-    const PGUIColorID labelColorID = GetLabelColorID(RADIO_BUTTON_LABEL_COLORS, isEnabled, data);
+    const PGUIColorID labelColorID = GetBaseLabelColorID(RADIO_BUTTON_LABEL_COLORS, isEnabled, data);
     PaintIndicatorButton(target, frame, isEnabled, data, skin, indicatorPosition, labelPosition, overlaps, labelColorID);
 }
 

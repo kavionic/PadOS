@@ -20,7 +20,7 @@ import zlib
 IMAGE_SIZE = 32
 CORNER_RADIUS = 5.0
 SUBPIXEL_COUNT = 8
-STATES = (("Normal", "normal", 0.42, 1.0), ("ReadOnly", "read_only", 0.24, 0.45), ("Disabled", "disabled", 0.20, 0.65))
+STATES = (("Normal", "normal", 0.42, 1.0), ("ReadOnly", "read_only", 0.24, 0.45))
 LIGHT = (255, 255, 255)
 SHADOW = (0, 0, 0)
 

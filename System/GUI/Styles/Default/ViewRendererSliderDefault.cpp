@@ -27,6 +27,12 @@ struct PViewRendererSliderDefault::Context : PViewRendererContext<PViewStyleSlid
 
 Ptr<PtrTarget> PViewRendererSliderDefault::Setup(PView& target) const
 {
+    target.SetColorTransform(PColorTransform::identity);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
+    target.SetBackgroundColorTransform(PColorTransform::identity);
+    target.SetBrush(PBrush::zero);
+    target.SetDrawingMode(PDrawingMode::Copy);
+    target.SetBackgroundBrush(PStandardColorID::SliderTrackNormal);
     return ptr_new<Context>(target);
 }
 

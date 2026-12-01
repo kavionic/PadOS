@@ -6,6 +6,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -624,5 +625,33 @@ TEST(TabViewStyle, PressedAppearanceClearsOnReleaseEvenWhenTheTabRemainsHovered)
         EXPECT_FALSE(tabsView->HasPointerCapture(mouse.PointerID));
         EXPECT_EQ(style->GetHighlightedTab(), INVALID_INDEX);
         EXPECT_EQ(style->GetPressedTab(), INVALID_INDEX);
+    });
+}
+
+TEST(TabViewStyle, DefaultSetupResetsTheContainerAndTabStripTransforms)
+{
+    RunGUITest([](PApplication&)
+    {
+        const PDefaultGUIStyle style;
+        const PColorTransform& transform = style.GetColorTransform(PGUIColorTransformID::BackgroundDisabled);
+        ASSERT_FALSE(transform.IsIdentity());
+        Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("transformed_tabs");
+        Ptr<PView> tabsTarget = ptr_new<PView>("transformed_tab_strip");
+        target->AddChild(tabsTarget);
+        target->SetTabsView(*tabsTarget);
+        const std::array<PView*, 2> targets = {&*target, &*tabsTarget};
+        for (PView* view : targets)
+        {
+            view->SetColorTransform(transform);
+            view->SetDrawingBrushColorTransform(transform);
+            view->SetBackgroundColorTransform(transform);
+        }
+        PViewRendererTestBinding<PViewRendererTabView> renderer(*target, style, PGUIComponentID::TabView);
+        for (PView* view : targets)
+        {
+            EXPECT_EQ(view->GetColorTransform(), PColorTransform::identity);
+            EXPECT_EQ(view->GetDrawingBrushColorTransform(), PColorTransform::identity);
+            EXPECT_EQ(view->GetBackgroundColorTransform(), PColorTransform::identity);
+        }
     });
 }

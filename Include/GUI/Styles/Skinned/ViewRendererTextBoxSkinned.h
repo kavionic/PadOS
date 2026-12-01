@@ -23,5 +23,7 @@ public:
     virtual PPoint GetSizeForContent(const PView& target, const PPoint& contentSize, PtrTarget* context) const override;
 
 private:
+    void UpdateAppearance(PView& target, const PTextBoxStyleData& data) const;
+
     const PTextBoxSkin m_TextBoxSkin;
 };

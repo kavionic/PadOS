@@ -14,8 +14,8 @@
 class PViewRendererButtonSkinnedBase
 {
 protected:
-    static Ptr<PtrTarget> Setup(PView& target);
-    static void PropertyChanged(PView& target, PButtonProperties properties, PtrTarget* context);
+    static Ptr<PtrTarget> Setup(PView& target, bool usesViewBackground);
+    static void PropertyChanged(PView& target, PButtonProperties properties, PtrTarget* context, bool usesViewBackground);
 
     struct Context : PViewRendererContext<PViewStyleButtonBase>
     {
@@ -25,6 +25,8 @@ protected:
         bool IsLabelSizeValid = false;
     };
 
+    static void UpdateColorTransforms(PView& target, bool isEnabled, const PButtonStyleData& data, bool usesViewBackground);
+    static PGUIColorID GetBaseLabelColorID(const std::array<PGUIColorID, 8>& colors, bool isEnabled, const PButtonStyleData& data);
     static void UpdateMetrics(const PView& target, const PButtonStyleData& data, Context& context);
     static PButtonSkinState GetButtonState(bool isEnabled, const PButtonStyleData& data);
     static void PaintIndicatorButton(

@@ -4,28 +4,16 @@
     <Normal image="DropdownMenu/FieldNormal.png" borders="Rect(8, 8, 30, 8)">
         <Arrow image="DropdownMenu/ArrowNormal.png" offset="Point(0, 0)"/>
     </Normal>
-    <Hovered image="DropdownMenu/FieldHovered.png" borders="Rect(8, 8, 30, 8)">
-        <Arrow image="DropdownMenu/ArrowHovered.png" offset="Point(0, 0)"/>
-    </Hovered>
     <Pressed image="DropdownMenu/FieldPressed.png" borders="Rect(8, 8, 30, 8)">
         <Arrow image="DropdownMenu/ArrowPressed.png" offset="Point(1, 1)"/>
     </Pressed>
-    <Disabled image="DropdownMenu/FieldDisabled.png" borders="Rect(8, 8, 30, 8)">
-        <Arrow image="DropdownMenu/ArrowDisabled.png" offset="Point(0, 0)"/>
-    </Disabled>
     <Editable>
         <Normal image="DropdownMenu/FieldEditableNormal.png" borders="Rect(8, 8, 30, 8)">
             <Arrow image="DropdownMenu/ArrowNormal.png" offset="Point(0, 0)"/>
         </Normal>
-        <Hovered image="DropdownMenu/FieldEditableHovered.png" borders="Rect(8, 8, 30, 8)">
-            <Arrow image="DropdownMenu/ArrowHovered.png" offset="Point(0, 0)"/>
-        </Hovered>
         <Pressed image="DropdownMenu/FieldEditablePressed.png" borders="Rect(8, 8, 30, 8)">
             <Arrow image="DropdownMenu/ArrowPressed.png" offset="Point(1, 1)"/>
         </Pressed>
-        <Disabled image="DropdownMenu/FieldEditableDisabled.png" borders="Rect(8, 8, 30, 8)">
-            <Arrow image="DropdownMenu/ArrowDisabled.png" offset="Point(0, 0)"/>
-        </Disabled>
     </Editable>
     <Popup frame_insets="Rect(4, 4, 4, 4)" row_padding="Rect(8, 4, 8, 5)" minimum_row_height="32"
            background_color="#E7EDF4">

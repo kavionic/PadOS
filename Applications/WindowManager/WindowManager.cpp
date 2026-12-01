@@ -264,12 +264,15 @@ void WindowManager::SlotKeyboardAnimTimer()
 
 void WindowManager::SlotStyleChanged()
 {
-    if (m_SidebarView != nullptr) {
+    if (m_SidebarView != nullptr)
+    {
         m_SidebarView->SetBackgroundBrush(PGUIColorID::Background);
-        m_SidebarView->Invalidate();
+        m_SidebarView->Invalidate(true);
     }
-    if (m_ClientsView != nullptr) {
+    if (m_ClientsView != nullptr)
+    {
         m_ClientsView->SetBackgroundBrush(PGUIColorID::Background);
+        m_ClientsView->Invalidate(true);
     }
 }
 

@@ -213,7 +213,7 @@ public:
     virtual void        ToggleDepth() { Post<ASViewToggleDepth>(); }
 
     void                Invalidate(const PRect& rect);
-    void                Invalidate();
+    void                Invalidate(bool recursive = false);
 
     void                SetFocusKeyboardMode(PFocusKeyboardMode mode);
     PFocusKeyboardMode  GetFocusKeyboardMode() const { return m_FocusKeyboardMode; }
@@ -231,11 +231,14 @@ public:
     void            SetFgColor(PNamedColors colorID)                                            { SetFgColor(PColor(colorID)); }
 
     // Local transforms compose before ancestor transforms unless the corresponding IgnoreParent flag is set.
-    // ColorTransform applies to drawing sources; BackgroundColorTransform applies only to this view's background brush.
+    // ColorTransform applies to foreground colors, text, and bitmap sources; DrawingBrushColorTransform applies to drawing brushes.
+    // BackgroundColorTransform applies only to this view's background brush.
     // Inherited backgrounds retain their owner's transform. Alpha is preserved, and RGB is transformed before blending.
     const PColorTransform&  GetColorTransform() const noexcept { return m_ColorTransform; }
+    const PColorTransform&  GetDrawingBrushColorTransform() const noexcept { return m_DrawingBrushColorTransform; }
     const PColorTransform&  GetBackgroundColorTransform() const noexcept { return m_BackgroundColorTransform; }
     void                    SetColorTransform(const PColorTransform& transform);
+    void                    SetDrawingBrushColorTransform(const PColorTransform& transform);
     void                    SetBackgroundColorTransform(const PColorTransform& transform);
 
     PBrush GetStandardBrush(PStandardColorID color) const;
@@ -423,6 +426,7 @@ private:
 
     void HandleFlagsChanged(PViewFlags changedFlags);
     void UpdateEffectiveColorTransform();
+    void UpdateEffectiveDrawingBrushColorTransform();
     void UpdateEffectiveBackgroundColorTransform();
 
     void HandleAddedToParent(Ptr<PView> parent, size_t index);
@@ -514,8 +518,10 @@ private:
     PScrollBar*         m_VScrollBar = nullptr;
 
     PColorTransform     m_ColorTransform;
+    PColorTransform     m_DrawingBrushColorTransform;
     PColorTransform     m_BackgroundColorTransform;
     PColorTransform     m_EffectiveColorTransform;
+    PColorTransform     m_EffectiveDrawingBrushColorTransform;
     PColorTransform     m_EffectiveBackgroundColorTransform;
     PBrush              m_BackgroundBrush;
     PBrush              m_DrawingBrush;

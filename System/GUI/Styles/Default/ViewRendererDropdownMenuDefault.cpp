@@ -29,7 +29,14 @@ struct PViewRendererDropdownMenuDefault::Context : PViewRendererContext<PViewSty
 
 Ptr<PtrTarget> PViewRendererDropdownMenuDefault::Setup(PView& target) const
 {
-    return ptr_new<Context>(target);
+    Ptr<Context> context = ptr_new<Context>(target);
+    const PDropdownMenuStyleData& data = context->GetTarget().GetDropdownMenuStyleData();
+    target.SetBrush(PBrush::zero);
+    target.SetDrawingMode(PDrawingMode::Copy);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
+    UpdateStateTransforms(target, data);
+    target.SetBackgroundBrush(target.GetStyle()->GetBrush(GetBackgroundColorID(data)));
+    return context;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -69,10 +76,11 @@ void PViewRendererDropdownMenuDefault::Paint(PView& target, const PRect& frame, 
     {
         target.SetFgColor(255, 255, 255);
         target.DrawBitmap(state.ArrowBitmap, arrowFrame, center - PPoint(8.0f, 4.0f));
-        target.SetFgColor(110, 110, 110);
+        target.SetFgColor(0, 0, 0);
         target.DrawBitmap(state.ArrowBitmap, arrowFrame, center - PPoint(9.0f, 5.0f));
     }
     target.SetDrawingMode(PDrawingMode::Copy);
+    target.SetBackgroundBrush(target.GetStyle()->GetBrush(GetBackgroundColorID(data)));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -101,11 +109,22 @@ void PViewRendererDropdownMenuDefault::GetPreferredSize(const PView& target, PPo
 void PViewRendererDropdownMenuDefault::PropertyChanged(PView& target, PDropdownMenuProperties properties, PtrTarget* context) const
 {
     Context& state = *static_cast<Context*>(context);
+    const PDropdownMenuProperties appearanceProperties(
+        PDropdownMenuProperty::ReadOnly,
+        PDropdownMenuProperty::Enabled,
+        PDropdownMenuProperty::Open,
+        PDropdownMenuProperty::Hovered);
+    if (properties.HasAny(appearanceProperties))
+    {
+        const PDropdownMenuStyleData& data = state.GetTarget().GetDropdownMenuStyleData();
+        UpdateStateTransforms(target, data);
+        target.SetBackgroundBrush(target.GetStyle()->GetBrush(GetBackgroundColorID(data)));
+    }
     if (properties.HasAny(PDropdownMenuProperties(PDropdownMenuProperty::Items, PDropdownMenuProperty::Font))) {
         state.AreMetricsValid = false;
     }
     if (properties != PDropdownMenuProperty::Text) {
-        target.Invalidate();
+        target.Invalidate(properties.HasAny(appearanceProperties));
     }
     const bool textAffectsSize = properties.Has(PDropdownMenuProperty::Text) && state.GetTarget().GetDropdownMenuStyleData().Items.empty();
     if (textAffectsSize || properties.HasAny(PDropdownMenuProperties(PDropdownMenuProperty::Items, PDropdownMenuProperty::Font))) {

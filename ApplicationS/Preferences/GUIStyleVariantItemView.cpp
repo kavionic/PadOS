@@ -114,7 +114,7 @@ void GUIStyleVariantItemView::UpdateAppearance()
         m_ContentView->SetBorders(appearance.ContentInsets);
     }
     m_NameView->SetTextColor(appearance.Foreground);
-    Invalidate();
+    Invalidate(true);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

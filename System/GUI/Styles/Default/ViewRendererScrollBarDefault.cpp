@@ -37,6 +37,12 @@ struct PViewRendererScrollBarDefault::ScrollBarGeometry
 
 Ptr<PtrTarget> PViewRendererScrollBarDefault::Setup(PView& target) const
 {
+    target.SetColorTransform(PColorTransform::identity);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
+    target.SetBackgroundColorTransform(PColorTransform::identity);
+    target.SetBrush(PBrush::zero);
+    target.SetDrawingMode(PDrawingMode::Copy);
+    target.SetBackgroundBrush(PStandardColorID::ScrollBarKnob);
     return ptr_new<Context>(target);
 }
 

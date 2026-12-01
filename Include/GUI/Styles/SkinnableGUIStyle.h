@@ -28,9 +28,7 @@ class xml_node;
 enum class PButtonSkinState : uint8_t
 {
     Normal,
-    Hovered,
     Pressed,
-    Disabled,
     Count
 };
 
@@ -141,7 +139,6 @@ struct PScrollBarSkin
 enum class PTabSkinState : uint8_t
 {
     Normal,
-    Hovered,
     Pressed,
     Count
 };
@@ -208,7 +205,6 @@ enum class PTextBoxSkinState : uint8_t
 {
     Normal,
     ReadOnly,
-    Disabled,
     Count
 };
 
@@ -258,13 +254,13 @@ public:
     static Ptr<const PGUIStyle> CreateStyle(PApplication* application, const PString& variant);
 
 private:
-    static constexpr std::array<const char*, std::to_underlying(PButtonSkinState::Count)> STATE_NAMES = {"Normal", "Hovered", "Pressed", "Disabled"};
+    static constexpr std::array<const char*, std::to_underlying(PButtonSkinState::Count)> STATE_NAMES = {"Normal", "Pressed"};
 
-    static constexpr std::array<const char*, std::to_underlying(PTabSkinState::Count)> TAB_STATE_NAMES = {"Normal", "Hovered", "Pressed"};
+    static constexpr std::array<const char*, std::to_underlying(PTabSkinState::Count)> TAB_STATE_NAMES = {"Normal", "Pressed"};
 
     static constexpr std::array<const char*, std::to_underlying(PDropdownMenuRowState::Count)> DROPDOWN_ROW_STATE_NAMES = {"Normal", "Selected", "Pressed"};
 
-    static constexpr std::array<const char*, std::to_underlying(PTextBoxSkinState::Count)> TEXT_BOX_STATE_NAMES = {"Normal", "ReadOnly", "Disabled"};
+    static constexpr std::array<const char*, std::to_underlying(PTextBoxSkinState::Count)> TEXT_BOX_STATE_NAMES = {"Normal", "ReadOnly"};
 
     static PGUIStyleVariantInfo LoadVariantInfo(const PString& variant, const PPath& directory);
     static void ValidateIndicatorSkin(const PButtonIndicatorSkin& skin);

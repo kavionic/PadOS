@@ -22,12 +22,19 @@ public:
 
     static PGUIColorID GetBackgroundColorID(const PTextBoxStyleData& data)
     {
-        return !data.IsEnabled ? PGUIColorID::TextBoxBackgroundDisabled
-            : data.IsReadOnly ? PGUIColorID::TextBoxBackgroundReadOnly : PGUIColorID::TextBoxBackgroundNormal;
+        return data.IsReadOnly ? PGUIColorID::TextBoxBackgroundReadOnly : PGUIColorID::TextBoxBackgroundNormal;
     }
 
     static PGUIColorID GetTextColorID(const PTextBoxStyleData& data)
     {
-        return !data.IsEnabled ? PGUIColorID::TextBoxTextDisabled : data.IsReadOnly ? PGUIColorID::TextBoxTextReadOnly : PGUIColorID::TextBoxTextNormal;
+        return data.IsReadOnly ? PGUIColorID::TextBoxTextReadOnly : PGUIColorID::TextBoxTextNormal;
+    }
+
+protected:
+    static void UpdateStateTransforms(PView& target, const PTextBoxStyleData& data)
+    {
+        const PGUIStyle& style = *target.GetStyle();
+        target.SetColorTransform(data.IsEnabled ? PColorTransform::identity : style.GetColorTransform(PGUIColorTransformID::ForegroundDisabled));
+        target.SetBackgroundColorTransform(data.IsEnabled ? PColorTransform::identity : style.GetColorTransform(PGUIColorTransformID::BackgroundDisabled));
     }
 };

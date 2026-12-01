@@ -49,6 +49,7 @@ ServerApplication::ServerApplication(ApplicationServer* server, const PString& n
     RegisterRemoteSignal(&RSViewSetFrame,           &ServerApplication::SlotViewSetFrame);
     RegisterRemoteSignal(&RSViewSetFlags,           &ServerApplication::SlotViewSetFlags);
     RegisterRemoteSignal(&RSViewInvalidate,         &ServerApplication::SlotViewInvalidate);
+    RegisterRemoteSignal(&RSViewInvalidateFull,     &ServerApplication::SlotViewInvalidateFull);
     RegisterRemoteSignal(&RSViewAddChild,           &ServerApplication::SlotViewAddChild);
     RegisterRemoteSignal(&RSViewSetDrawRegion,      &ServerApplication::SlotViewSetDrawRegion);
     RegisterRemoteSignal(&RSViewToggleDepth,        &ServerApplication::SlotViewToggleDepth);
@@ -63,6 +64,7 @@ ServerApplication::ServerApplication(ApplicationServer* server, const PString& n
     RegisterRemoteSignal(&RSViewSetBackgroundBrush,     &ServerApplication::SlotViewSetBackgroundBrush);
     RegisterRemoteSignal(&RSViewSetBackgroundBrushOrigin, &ServerApplication::SlotViewSetBackgroundBrushOrigin);
     RegisterRemoteSignal(&RSViewSetColorTransform,       &ServerApplication::SlotViewSetColorTransform);
+    RegisterRemoteSignal(&RSViewSetDrawingBrushColorTransform, &ServerApplication::SlotViewSetDrawingBrushColorTransform);
     RegisterRemoteSignal(&RSViewSetBackgroundColorTransform, &ServerApplication::SlotViewSetBackgroundColorTransform);
     RegisterRemoteSignal(&RSViewEraseRect,              &ServerApplication::SlotViewEraseRect);
     RegisterRemoteSignal(&RSViewSetFocusKeyboardMode,   &ServerApplication::SlotViewSetFocusKeyboardMode);
@@ -227,6 +229,7 @@ bool ServerApplication::CanDeferRegionUpdate(int32_t messageCode) const
         case PAppserverProtocol::DELETE_FONT:
         case PAppserverProtocol::VIEW_SET_FRAME:
         case PAppserverProtocol::VIEW_INVALIDATE:
+        case PAppserverProtocol::VIEW_INVALIDATE_FULL:
         case PAppserverProtocol::VIEW_ADD_CHILD:
         case PAppserverProtocol::VIEW_SHOW:
         case PAppserverProtocol::VIEW_SET_DRAW_REGION:
@@ -444,6 +447,7 @@ void ServerApplication::SlotCreateView(port_id              replyPort,
                                        const PPoint& backgroundBrushOrigin,
                                        const PPoint& drawingBrushOrigin,
                                        const PColorTransform& colorTransform,
+                                       const PColorTransform& drawingBrushColorTransform,
                                        const PColorTransform& backgroundColorTransform)
 {
     Ptr<PServerFontInstance> font = GetFont(fontHandle);
@@ -464,7 +468,7 @@ void ServerApplication::SlotCreateView(port_id              replyPort,
         parent = m_Server->FindView(parentHandle);
     }
     if (font == nullptr || (dockType == PViewDockType::ChildView && parent == nullptr) || brushError != PErrorCode::Success
-        || !colorTransform.IsFinite() || !backgroundColorTransform.IsFinite())
+        || !colorTransform.IsFinite() || !drawingBrushColorTransform.IsFinite() || !backgroundColorTransform.IsFinite())
     {
         MsgCreateViewReply reply{};
         reply.m_ViewHandle = INVALID_HANDLE;
@@ -510,6 +514,7 @@ void ServerApplication::SlotCreateView(port_id              replyPort,
         backgroundBrushOrigin,
         drawingBrushOrigin);
     view->SetColorTransform(colorTransform);
+    view->SetDrawingBrushColorTransform(drawingBrushColorTransform);
     view->SetBackgroundColorTransform(backgroundColorTransform);
     m_Server->RegisterView(view);
     if (parent != nullptr) {
@@ -871,19 +876,48 @@ void ServerApplication::SlotViewSetFlags(handler_id viewHandle, PViewFlags flags
 
 void ServerApplication::SlotViewInvalidate(handler_id clientHandle, const PIRect& frame)
 {
-    Ptr<PServerView> view = m_Server->FindView(clientHandle);
+    const Ptr<PServerView> view = m_Server->FindView(clientHandle);
     if (view != nullptr)
     {
         PIRect invalidFrame = frame + PIPoint(view->GetScrollOffset());
-        view = PServerView::GetOpacParent(view, &invalidFrame);
-        assert(view != nullptr);
         view->Invalidate(invalidFrame);
-        UpdateLowestInvalidView(view);
+
+        const Ptr<PServerView> opaqueParent = PServerView::GetOpacParent(view, &invalidFrame);
+        assert(opaqueParent != nullptr);
+        if (opaqueParent != view) {
+            opaqueParent->Invalidate(invalidFrame);
+        }
+        UpdateLowestInvalidView(opaqueParent);
     }
     else
     {
         p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, clientHandle);
     }    
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotViewInvalidateFull(handler_id viewHandle, bool recursive)
+{
+    const Ptr<PServerView> view = m_Server->FindView(viewHandle);
+    if (view != nullptr)
+    {
+        view->Invalidate(recursive);
+
+        PIRect invalidFrame = view->GetNormalizedIBounds();
+        const Ptr<PServerView> opaqueParent = PServerView::GetOpacParent(view, &invalidFrame);
+        assert(opaqueParent != nullptr);
+        if (opaqueParent != view) {
+            opaqueParent->Invalidate(invalidFrame);
+        }
+        UpdateLowestInvalidView(opaqueParent);
+    }
+    else
+    {
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, viewHandle);
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////

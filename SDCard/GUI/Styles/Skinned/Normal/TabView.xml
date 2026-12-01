@@ -7,12 +7,10 @@
     <OverflowRight image="TabView/TabViewOverflowRight.png"/>
     <Tab>
         <Normal image="TabView/TabViewTabNormal.png" borders="Rect(6, 6, 6, 4)" text_offset="Point(0, 0)"/>
-        <Hovered image="TabView/TabViewTabHovered.png" borders="Rect(6, 6, 6, 4)" text_offset="Point(0, 0)"/>
         <Pressed image="TabView/TabViewTabPressed.png" borders="Rect(6, 6, 6, 4)" text_offset="Point(1, 1)"/>
     </Tab>
     <Selected>
         <Normal image="TabView/TabViewSelectedNormal.png" borders="Rect(11, 7, 11, 9)" text_offset="Point(0, 0)"/>
-        <Hovered image="TabView/TabViewSelectedHovered.png" borders="Rect(11, 7, 11, 9)" text_offset="Point(0, 0)"/>
         <Pressed image="TabView/TabViewSelectedPressed.png" borders="Rect(11, 7, 11, 9)" text_offset="Point(1, 1)"/>
     </Selected>
 </TabView>

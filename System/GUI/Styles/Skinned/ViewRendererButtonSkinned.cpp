@@ -27,6 +27,7 @@ void PViewRendererButtonSkinned::Paint(PView& target, const PRect& bounds, const
     Context& renderContext = *static_cast<Context*>(context);
     const PButtonStyleData& data = renderContext.GetTarget().GetButtonStyleData();
     const bool isEnabled = renderContext.GetTarget().IsButtonEnabled();
+    UpdateColorTransforms(target, isEnabled, data, true);
     const PBrush normal = m_ButtonSkin.States[std::to_underlying(PButtonSkinState::Normal)].Background;
     UpdateMetrics(target, data, renderContext);
     const PButtonSkinState state = GetButtonState(isEnabled, data);
@@ -50,7 +51,7 @@ void PViewRendererButtonSkinned::Paint(PView& target, const PRect& bounds, const
         position += m_ButtonSkin.PressedLabelOffset;
     }
     position.y += target.GetFontHeight().ascender;
-    target.SetFgColor(target.GetStyle()->GetColor(GetLabelColorID(BUTTON_LABEL_COLORS, isEnabled, data)));
+    target.SetFgColor(target.GetStyle()->GetColor(GetBaseLabelColorID(BUTTON_LABEL_COLORS, isEnabled, data)));
     const PDrawingMode previousMode = target.GetDrawingMode();
     target.SetDrawingMode(PDrawingMode::Copy);
     target.DrawString(data.Label, position, bounds);

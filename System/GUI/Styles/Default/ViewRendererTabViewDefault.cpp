@@ -46,7 +46,17 @@ struct PViewRendererTabViewDefault::TabViewGeometry
 
 Ptr<PtrTarget> PViewRendererTabViewDefault::Setup(PView& target) const
 {
-    return ptr_new<Context>(target);
+    Ptr<Context> state = ptr_new<Context>(target);
+    for (PView* view : {&target, &state->GetTarget().GetTabsView()})
+    {
+        view->SetColorTransform(PColorTransform::identity);
+        view->SetDrawingBrushColorTransform(PColorTransform::identity);
+        view->SetBackgroundColorTransform(PColorTransform::identity);
+        view->SetBackgroundBrush(PStandardColorID::DefaultBackground);
+        view->SetBrush(PBrush::zero);
+        view->SetDrawingMode(PDrawingMode::Copy);
+    }
+    return state;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

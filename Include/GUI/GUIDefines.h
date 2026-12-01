@@ -39,11 +39,13 @@ enum class PViewFlag : uint32_t
     IsAttachedToScreen                      = 0x0100,   ///< Set while the view is registered with the server.
     IgnoreParentColorTransform              = 0x0200,
     IgnoreParentBackgroundColorTransform    = 0x0400,
+    IgnoreParentDrawingBrushColorTransform  = 0x0800,
 };
 
 PDEFINE_ENUM_BITMASK(PViewFlags, PViewFlag);
 
-static constexpr PViewFlags PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS = PViewFlag::IgnoreParentColorTransform | PViewFlag::IgnoreParentBackgroundColorTransform;
+static constexpr PViewFlags PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS =
+    PViewFlag::IgnoreParentColorTransform | PViewFlag::IgnoreParentDrawingBrushColorTransform | PViewFlag::IgnoreParentBackgroundColorTransform;
 
 // Widget-specific flags start at this bit to avoid the common view flags.
 static constexpr int PVIEW_FIRST_USER_FLAG_BIT = 16;

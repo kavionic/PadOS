@@ -14,12 +14,12 @@ class PViewRendererButtonSkinned : public PViewRendererButton, protected PViewRe
 {
 public:
     explicit PViewRendererButtonSkinned(const PButtonSkin& skin);
-    virtual Ptr<PtrTarget> Setup(PView& target) const override { return PViewRendererButtonSkinnedBase::Setup(target); }
+    virtual Ptr<PtrTarget> Setup(PView& target) const override { return PViewRendererButtonSkinnedBase::Setup(target, true); }
     virtual void Paint(PView& target, const PRect& bounds, const PRect& updateRect, PtrTarget* context) const override;
     virtual void GetPreferredSize(const PView& target, PPoint* minSize, PPoint* maxSize, PtrTarget* context) const override;
     virtual void PropertyChanged(PView& target, PButtonProperties properties, PtrTarget* context) const override
     {
-        PViewRendererButtonSkinnedBase::PropertyChanged(target, properties, context);
+        PViewRendererButtonSkinnedBase::PropertyChanged(target, properties, context, true);
     }
 
 private:

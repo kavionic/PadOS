@@ -25,35 +25,48 @@ public:
     static PGUIColorID GetBackgroundColorID(const PDropdownMenuStyleData& data) { return BACKGROUND_COLORS[GetColorIndex(data)]; }
     static PGUIColorID GetTextColorID(const PDropdownMenuStyleData& data) { return TEXT_COLORS[GetColorIndex(data)]; }
 
+protected:
+    static void UpdateStateTransforms(PView& target, const PDropdownMenuStyleData& data)
+    {
+        const PGUIStyle& style = *target.GetStyle();
+        if (!data.IsEnabled)
+        {
+            target.SetColorTransform(style.GetColorTransform(PGUIColorTransformID::ForegroundDisabled));
+            target.SetBackgroundColorTransform(style.GetColorTransform(PGUIColorTransformID::BackgroundDisabled));
+        }
+        else if (!data.IsOpen && data.IsPointerOver)
+        {
+            target.SetColorTransform(style.GetColorTransform(PGUIColorTransformID::ForegroundHovered));
+            target.SetBackgroundColorTransform(style.GetColorTransform(PGUIColorTransformID::BackgroundHovered));
+        }
+        else
+        {
+            target.SetColorTransform(PColorTransform::identity);
+            target.SetBackgroundColorTransform(PColorTransform::identity);
+        }
+    }
+
 private:
     static size_t GetColorIndex(const PDropdownMenuStyleData& data)
     {
-        const size_t state = !data.IsEnabled ? 3 : data.IsOpen ? 2 : data.IsPointerOver ? 1 : 0;
+        const size_t state = (data.IsEnabled && data.IsOpen) ? 1 : 0;
         return state + (data.IsReadOnly ? 0 : BACKGROUND_COLORS.size() / 2);
     }
 
-    // Normal, hovered, open, disabled, then the corresponding editable states.
-    static constexpr std::array<PGUIColorID, 8> BACKGROUND_COLORS =
+    // Normal and open, then the corresponding editable states.
+    static constexpr std::array<PGUIColorID, 4> BACKGROUND_COLORS =
     {
         PGUIColorID::DropdownBackgroundNormal,
-        PGUIColorID::DropdownBackgroundHovered,
         PGUIColorID::DropdownBackgroundPressed,
-        PGUIColorID::DropdownBackgroundDisabled,
         PGUIColorID::DropdownBackgroundEditableNormal,
-        PGUIColorID::DropdownBackgroundEditableHovered,
-        PGUIColorID::DropdownBackgroundEditablePressed,
-        PGUIColorID::DropdownBackgroundEditableDisabled
+        PGUIColorID::DropdownBackgroundEditablePressed
     };
 
-    static constexpr std::array<PGUIColorID, 8> TEXT_COLORS =
+    static constexpr std::array<PGUIColorID, 4> TEXT_COLORS =
     {
         PGUIColorID::DropdownTextNormal,
-        PGUIColorID::DropdownTextHovered,
         PGUIColorID::DropdownTextPressed,
-        PGUIColorID::DropdownTextDisabled,
         PGUIColorID::DropdownTextEditableNormal,
-        PGUIColorID::DropdownTextEditableHovered,
-        PGUIColorID::DropdownTextEditablePressed,
-        PGUIColorID::DropdownTextEditableDisabled
+        PGUIColorID::DropdownTextEditablePressed
     };
 };

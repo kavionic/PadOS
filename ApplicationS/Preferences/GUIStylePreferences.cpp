@@ -111,6 +111,7 @@ void GUIStylePreferencesView::OnStyleChanged()
     m_ListFrame->SetBackgroundBrushOrigin(m_ListFrame->GetBounds().TopLeft());
     m_StyleList->SetBorders(appearance.ContentInsets);
     m_StyleList->SetContentBackground(PGUIColorID::BackgroundL1);
+    Invalidate(true);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

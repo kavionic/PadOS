@@ -88,8 +88,8 @@ TEST(SkinnableGUIStyle, XMLThemesLoadAllStatesWithOpaqueNineSliceCenters)
         constexpr std::array<const char*, 2> THEMES = {"Normal", "Dark"};
         constexpr std::array<std::array<uint32_t, 8>, 2> LABEL_COLORS =
         {{
-            {0x25354a, 0x203b59, 0x25354a, 0x8a96a6, 0x173f63, 0x103b60, 0x153c5c, 0x8297a9},
-            {0xeef4fc, 0xffffff, 0xe8f1fc, 0x78879c, 0xf1f8ff, 0xffffff, 0xeaf5ff, 0x8095a9}
+            {0x25354a, 0x25354a, 0x25354a, 0x25354a, 0x173f63, 0x173f63, 0x153c5c, 0x173f63},
+            {0xeef4fc, 0xeef4fc, 0xe8f1fc, 0xeef4fc, 0xf1f8ff, 0xf1f8ff, 0xeaf5ff, 0xf1f8ff}
         }};
         Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("loaded_skin", PViewFlag::WillDraw);
         ASSERT_TRUE(application.AddHandler(target));
@@ -118,6 +118,7 @@ TEST(SkinnableGUIStyle, XMLThemesLoadAllStatesWithOpaqueNineSliceCenters)
             data = PButtonStyleData();
             PViewRendererTestBinding<PViewRendererButton> buttonRenderer(*target, *style, PGUIComponentID::Button);
             data.Label = "Loaded button";
+            PBrush normalBrush;
             for (size_t index = 0; index < 8; ++index)
             {
                 const size_t state = index % 4;
@@ -127,6 +128,18 @@ TEST(SkinnableGUIStyle, XMLThemesLoadAllStatesWithOpaqueNineSliceCenters)
                 target->SetButtonEnabled(state != 3);
                 buttonRenderer->Paint(*target, target->GetBounds(), target->GetBounds(), buttonRenderer.GetContext());
                 const PBrush brush = target->GetBackgroundBrush();
+                if (state == 0) {
+                    normalBrush = brush;
+                } else if (state != 2) {
+                    EXPECT_EQ(brush, normalBrush);
+                }
+                const PColorTransform& foreground = (state == 3) ? style->GetColorTransform(PGUIColorTransformID::ForegroundDisabled)
+                    : (state == 1) ? style->GetColorTransform(PGUIColorTransformID::ForegroundHovered) : PColorTransform::identity;
+                const PColorTransform& backgroundTransform = (state == 3) ? style->GetColorTransform(PGUIColorTransformID::BackgroundDisabled)
+                    : (state == 1) ? style->GetColorTransform(PGUIColorTransformID::BackgroundHovered) : PColorTransform::identity;
+                EXPECT_EQ(target->GetColorTransform(), foreground);
+                EXPECT_EQ(target->GetBackgroundColorTransform(), backgroundTransform);
+                EXPECT_TRUE(target->GetDrawingBrushColorTransform().IsIdentity());
                 ASSERT_TRUE(brush.IsValid());
                 ASSERT_TRUE(brush.GetImage().IsValid());
                 EXPECT_EQ(brush.GetApplication(), &application);
@@ -251,13 +264,13 @@ TEST(SkinnableGUIStyle, XMLCheckBoxesKeepIndicatorSizeAndLabelPositionAcrossAllS
         constexpr std::array<PGUIColorID, 8> LABEL_COLORS =
         {
             PGUIColorID::CheckBoxLabelNormal,
-            PGUIColorID::CheckBoxLabelHovered,
+            PGUIColorID::CheckBoxLabelNormal,
             PGUIColorID::CheckBoxLabelPressed,
-            PGUIColorID::CheckBoxLabelDisabled,
+            PGUIColorID::CheckBoxLabelNormal,
             PGUIColorID::CheckBoxLabelCheckedNormal,
-            PGUIColorID::CheckBoxLabelCheckedHovered,
+            PGUIColorID::CheckBoxLabelCheckedNormal,
             PGUIColorID::CheckBoxLabelCheckedPressed,
-            PGUIColorID::CheckBoxLabelCheckedDisabled
+            PGUIColorID::CheckBoxLabelCheckedNormal
         };
         Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("checkbox_skin", PViewFlag::WillDraw);
         ASSERT_TRUE(application.AddHandler(target));
@@ -342,13 +355,13 @@ TEST(SkinnableGUIStyle, XMLRadioButtonsKeepLayoutAcrossStatesAndLabelAlignments)
         constexpr std::array<PGUIColorID, 8> LABEL_COLORS =
         {
             PGUIColorID::RadioButtonLabelNormal,
-            PGUIColorID::RadioButtonLabelHovered,
+            PGUIColorID::RadioButtonLabelNormal,
             PGUIColorID::RadioButtonLabelPressed,
-            PGUIColorID::RadioButtonLabelDisabled,
+            PGUIColorID::RadioButtonLabelNormal,
             PGUIColorID::RadioButtonLabelCheckedNormal,
-            PGUIColorID::RadioButtonLabelCheckedHovered,
+            PGUIColorID::RadioButtonLabelCheckedNormal,
             PGUIColorID::RadioButtonLabelCheckedPressed,
-            PGUIColorID::RadioButtonLabelCheckedDisabled
+            PGUIColorID::RadioButtonLabelCheckedNormal
         };
         constexpr std::array<PAlignment, 5> ALIGNMENTS = {PAlignment::Right, PAlignment::Left, PAlignment::Top, PAlignment::Bottom, PAlignment::Center};
         Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("radio_skin", PViewFlag::WillDraw);
@@ -702,9 +715,9 @@ TEST(SkinnableGUIStyle, SliderLayoutUsesBitmapSizesAndAsymmetricAnchorsAcrossSta
             PSliderKnobAppearance& normal = knob.States[std::to_underlying(PButtonSkinState::Normal)];
             normal.Bitmap = ptr_new<PBitmap>(isHorizontal ? 31 : 9, isHorizontal ? 9 : 31, PEColorSpace::RGBA32);
             normal.Anchor = isHorizontal ? PPoint(5.0f, 3.0f) : PPoint(3.0f, 5.0f);
-            PSliderKnobAppearance& hovered = knob.States[std::to_underlying(PButtonSkinState::Hovered)];
-            hovered.Bitmap = ptr_new<PBitmap>(isHorizontal ? 41 : 13, isHorizontal ? 13 : 41, PEColorSpace::RGBA32);
-            hovered.Anchor = isHorizontal ? PPoint(9.0f, 5.0f) : PPoint(5.0f, 9.0f);
+            PSliderKnobAppearance& pressed = knob.States[std::to_underlying(PButtonSkinState::Pressed)];
+            pressed.Bitmap = ptr_new<PBitmap>(isHorizontal ? 41 : 13, isHorizontal ? 13 : 41, PEColorSpace::RGBA32);
+            pressed.Anchor = isHorizontal ? PPoint(9.0f, 5.0f) : PPoint(5.0f, 9.0f);
             knob.Shadow.Bitmap = ptr_new<PBitmap>(isHorizontal ? 37 : 11, isHorizontal ? 11 : 37, PEColorSpace::RGBA32);
             knob.Shadow.Anchor = isHorizontal ? PPoint(7.0f, 4.0f) : PPoint(4.0f, 7.0f);
             PSliderSkin skin;
@@ -881,11 +894,11 @@ TEST(SkinnableGUIStyle, XMLScrollBarsUseSkinGeometryForBothOrientationsAndAllSta
                         EXPECT_EQ(scrollBarRenderer->HitTest(*target, position, scrollBarRenderer.GetContext()), PScrollBarPart::Knob);
                         for (PScrollBarPart part : {PScrollBarPart::Knob, PScrollBarPart::DecrementStart, PScrollBarPart::PageIncrement})
                         {
-                            for (size_t state = 0; state < std::to_underlying(PButtonSkinState::Count); ++state)
+                            for (size_t state = 0; state < 4; ++state)
                             {
-                                data.IsEnabled = state != std::to_underlying(PButtonSkinState::Disabled);
-                                data.HoveredPart = (state == std::to_underlying(PButtonSkinState::Hovered)) ? part : PScrollBarPart::None;
-                                data.PressedPart = (state == std::to_underlying(PButtonSkinState::Pressed)) ? part : PScrollBarPart::None;
+                                data.IsEnabled = state != 3;
+                                data.HoveredPart = (state == 1) ? part : PScrollBarPart::None;
+                                data.PressedPart = (state == 2) ? part : PScrollBarPart::None;
                                 target->SetDrawingMode(PDrawingMode::Overlay);
                                 scrollBarRenderer->Paint(*target, target->GetNormalizedBounds(), target->GetBounds(), scrollBarRenderer.GetContext());
                                 EXPECT_EQ(target->GetDrawingMode(), PDrawingMode::Overlay);
@@ -1103,7 +1116,8 @@ TEST(SkinnableGUIStyle, SharedButtonRenderersReadTheActivePalette)
                     data.IsPressed = state >= 2;
                     target->SetButtonEnabled(state != 3);
                     renderer->Paint(*target, target->GetBounds(), target->GetBounds(), renderer.GetContext());
-                    EXPECT_EQ(target->GetFgColor(), PColor(uint8_t(std::to_underlying(colors[index]) + colorOffset), 20, 40));
+                    const size_t colorIndex = (rendererIndex == 3) ? index : ((state == 2) ? 2 : 0) + (data.IsChecked ? 4 : 0);
+                    EXPECT_EQ(target->GetFgColor(), PColor(uint8_t(std::to_underlying(colors[colorIndex]) + colorOffset), 20, 40));
                 }
             }
         }
@@ -1117,10 +1131,10 @@ TEST(SkinnableGUIStyle, TabLabelsReadAllStatesFromTheActivePalette)
         constexpr std::array<PGUIColorID, 6> LABEL_COLORS =
         {
             PGUIColorID::TabLabelNormal,
-            PGUIColorID::TabLabelHovered,
+            PGUIColorID::TabLabelNormal,
             PGUIColorID::TabLabelPressed,
             PGUIColorID::TabLabelSelectedNormal,
-            PGUIColorID::TabLabelSelectedHovered,
+            PGUIColorID::TabLabelSelectedNormal,
             PGUIColorID::TabLabelSelectedPressed
         };
         const PPath directory(PStandardPaths::GetPath(PStandardPath::GUI, "Styles/Skinned/Normal"));
@@ -1178,17 +1192,20 @@ TEST(SkinnableGUIStyle, StatePrecedenceFallbackAndLabelLayoutAreStable)
         for (bool checked : {false, true})
         {
             data.IsChecked = checked;
-            for (size_t index = 0; index < skin.States.size(); ++index)
+            for (size_t index = 0; index < 4; ++index)
             {
                 data.IsPointerOver = index >= 1;
                 data.IsPressed = index >= 2;
                 const bool enabled = index != 3;
                 target->SetButtonEnabled(enabled);
                 buttonRenderer->Paint(*target, target->GetBounds(), target->GetBounds(), buttonRenderer.GetContext());
-                const PButtonSkinAppearance& appearance = checked ? skin.CheckedStates[index] : skin.States[index];
+                const size_t appearanceIndex = (enabled && data.IsPressed) ? std::to_underlying(PButtonSkinState::Pressed) : 0;
+                const PButtonSkinAppearance& appearance = checked ? skin.CheckedStates[appearanceIndex] : skin.States[appearanceIndex];
                 EXPECT_EQ(target->GetBackgroundBrush(), appearance.Background);
                 EXPECT_FALSE(target->GetBrush().IsValid());
-                const PGUIColorID labelColor = enabled ? PGUIColorID::ButtonLabelNormal : PGUIColorID::ButtonLabelDisabled;
+                const PGUIColorID labelColor = checked
+                    ? ((enabled && data.IsPressed) ? PGUIColorID::ButtonLabelCheckedPressed : PGUIColorID::ButtonLabelCheckedNormal)
+                    : ((enabled && data.IsPressed) ? PGUIColorID::ButtonLabelPressed : PGUIColorID::ButtonLabelNormal);
                 EXPECT_EQ(target->GetFgColor(), target->GetStyle()->GetColor(labelColor));
                 PPoint minimum;
                 PPoint maximum;
@@ -1197,12 +1214,58 @@ TEST(SkinnableGUIStyle, StatePrecedenceFallbackAndLabelLayoutAreStable)
                 EXPECT_EQ(maximum, normalMaximum);
             }
         }
-        skin.CheckedStates[std::to_underlying(PButtonSkinState::Disabled)].Background = PBrush::zero;
+        skin.CheckedStates[std::to_underlying(PButtonSkinState::Pressed)].Background = PBrush::zero;
         const Ptr<const PViewRendererButton> fallbackRenderer = ptr_new<PViewRendererButtonSkinned>(skin);
         PViewRendererTestBinding<PViewRendererButton> fallbackButtonRenderer(*target, fallbackRenderer);
-        target->SetButtonEnabled(false);
+        target->SetButtonEnabled(true);
         fallbackButtonRenderer->Paint(*target, target->GetBounds(), target->GetBounds(), fallbackButtonRenderer.GetContext());
         EXPECT_EQ(target->GetBackgroundBrush(), skin.States[0].Background);
+    });
+}
+
+TEST(SkinnableGUIStyle, ButtonEffectsUpdateBeforePaintingAndResetWhenChangingRenderer)
+{
+    RunGUITest([](PApplication& application)
+    {
+        const PPath directory(PStandardPaths::GetPath(PStandardPath::GUI, "Styles/Skinned/Dark"));
+        const Ptr<const PSkinnableGUIStyle> style = ptr_new<PSkinnableGUIStyle>(directory, &application);
+        application.SetGUIStyle(style);
+        Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("button_effects", PViewFlag::WillDraw);
+        ASSERT_TRUE(application.AddHandler(target));
+        PScopeExit removeTarget([&application, &target] { application.RemoveHandler(target); });
+        PButtonStyleData& data = target->GetButtonStyleData();
+        for (PGUIComponentID component : {PGUIComponentID::Button, PGUIComponentID::CheckBox, PGUIComponentID::RadioButton})
+        {
+            target->SetButtonEnabled(false);
+            data.IsPressed = true;
+            data.IsPointerOver = true;
+            data.IsChecked = true;
+            {
+                PViewRendererTestBinding<PViewRendererButtonBase> renderer(*target, *style, component);
+                EXPECT_EQ(target->GetColorTransform(), style->GetColorTransform(PGUIColorTransformID::ForegroundDisabled));
+                const bool usesViewBackground = component == PGUIComponentID::Button;
+                EXPECT_EQ(
+                    target->GetBackgroundColorTransform(),
+                    usesViewBackground ? style->GetColorTransform(PGUIColorTransformID::BackgroundDisabled) : PColorTransform::identity);
+                EXPECT_EQ(
+                    target->GetDrawingBrushColorTransform(),
+                    usesViewBackground ? PColorTransform::identity : style->GetColorTransform(PGUIColorTransformID::BackgroundDisabled));
+                target->SetButtonEnabled(true);
+                renderer->PropertyChanged(*target, PButtonProperty::Enabled, renderer.GetContext());
+                EXPECT_TRUE(target->GetColorTransform().IsIdentity());
+                EXPECT_TRUE(target->GetDrawingBrushColorTransform().IsIdentity());
+                EXPECT_TRUE(target->GetBackgroundColorTransform().IsIdentity());
+                data.IsPressed = false;
+                renderer->PropertyChanged(*target, PButtonProperty::Pressed, renderer.GetContext());
+                EXPECT_EQ(target->GetColorTransform(), style->GetColorTransform(PGUIColorTransformID::ForegroundHovered));
+            }
+            const Ptr<const PViewRendererButtonBase> defaultRenderer =
+                ptr_dynamic_cast<const PViewRendererButtonBase>(PGUIStyle::CreateDefaultRenderer(component));
+            PViewRendererTestBinding<PViewRendererButtonBase> renderer(*target, defaultRenderer);
+            EXPECT_TRUE(target->GetColorTransform().IsIdentity());
+            EXPECT_TRUE(target->GetDrawingBrushColorTransform().IsIdentity());
+            EXPECT_TRUE(target->GetBackgroundColorTransform().IsIdentity());
+        }
     });
 }
 
@@ -1217,7 +1280,7 @@ TEST(SkinnableGUIStyle, SliceBordersSetMinimumWithoutAddingLabelPaddingAndBrushC
         skin.States[0].Background = PBrush(PColor(0, 0, 0));
         PImage image(bitmap);
         image.SetSliceRect(PRect(15, 11, 17, 13));
-        skin.CheckedStates[2].Background = PBrush(image);
+        skin.CheckedStates[std::to_underlying(PButtonSkinState::Pressed)].Background = PBrush(image);
         const Ptr<const PViewRendererButton> sharedRenderer = ptr_new<PViewRendererButtonSkinned>(skin);
         Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("skin_bindings", PViewFlag::WillDraw);
         ASSERT_TRUE(application.AddHandler(target));
@@ -1584,10 +1647,10 @@ TEST(SkinnableGUIStyle, XMLTabViewsUseTheSameFramesForPaintingScrollingAndHitTes
             for (size_t selected = 0; selected < data.Titles.size(); ++selected)
             {
                 data.Selection = selected;
-                for (PTabSkinState appearance : {PTabSkinState::Normal, PTabSkinState::Hovered, PTabSkinState::Pressed})
+                for (size_t state = 0; state < 3; ++state)
                 {
-                    data.HighlightedTab = (appearance == PTabSkinState::Normal) ? INVALID_INDEX : selected;
-                    data.PressedTab = (appearance == PTabSkinState::Pressed) ? selected : INVALID_INDEX;
+                    data.HighlightedTab = (state == 0) ? INVALID_INDEX : selected;
+                    data.PressedTab = (state == 2) ? selected : INVALID_INDEX;
                     tabViewRenderer->PropertyChanged(*target, appearanceProperties, INVALID_INDEX, tabViewRenderer.GetContext());
                     tabsTarget->SetDrawingMode(PDrawingMode::Overlay);
                     const Ptr<const PRegion> region = ptr_new<PRegion>(PIRect(tabsTarget->GetNormalizedBounds()));

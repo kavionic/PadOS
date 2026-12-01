@@ -47,6 +47,7 @@ void PMVCBaseView::OnStyleChanged()
 {
     PControl::OnStyleChanged();
     m_ContentView->SetBackgroundBrush(m_ContentBackground);
+    m_ContentView->Invalidate(true);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -70,6 +71,7 @@ void PMVCBaseView::SetContentBackground(PGUIColorID colorID)
     {
         m_ContentView->SetBackgroundBrush(colorID);
         m_ContentBackground = colorID;
+        m_ContentView->Invalidate(true);
     }
 }
 

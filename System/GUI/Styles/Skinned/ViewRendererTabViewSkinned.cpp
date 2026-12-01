@@ -69,7 +69,17 @@ PViewRendererTabViewSkinned::PViewRendererTabViewSkinned(const PTabViewSkin& ski
 
 Ptr<PtrTarget> PViewRendererTabViewSkinned::Setup(PView& target) const
 {
-    return ptr_new<Context>(target);
+    Ptr<Context> state = ptr_new<Context>(target);
+    for (PView* view : {&target, &state->GetTarget().GetTabsView()})
+    {
+        view->SetColorTransform(PColorTransform::identity);
+        view->SetDrawingBrushColorTransform(PColorTransform::identity);
+        view->SetBackgroundColorTransform(PColorTransform::identity);
+        view->SetBackgroundBrush(m_BackgroundBrush);
+        view->SetBrush(PBrush::zero);
+        view->SetDrawingMode(PDrawingMode::Copy);
+    }
+    return state;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -87,6 +97,8 @@ void PViewRendererTabViewSkinned::Paint(PView& target, const PRect& frame, const
     target.SetDrawingMode(PDrawingMode::Copy);
     target.SetBackgroundBrush(m_BackgroundBrush);
     target.SetBrush(PBrush::zero);
+    target.SetColorTransform(PColorTransform::identity);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
     target.EraseRect(PRect(geometry.Bounds.left, geometry.Bounds.top, geometry.Bounds.right, geometry.Panel.top) & updateRect);
     if (geometry.Panel.IsValid())
     {
@@ -120,6 +132,8 @@ void PViewRendererTabViewSkinned::PaintTabs(PView& target, const PView& tabView,
     target.SetDrawingMode(PDrawingMode::Copy);
     target.SetBackgroundBrush(m_BackgroundBrush);
     target.SetBrush(PBrush::zero);
+    target.SetColorTransform(PColorTransform::identity);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
     target.EraseRect(updateRect);
     if (geometry.Panel.IsValid())
     {
@@ -365,13 +379,7 @@ PRect PViewRendererTabViewSkinned::GetSkinnedTabFrame(const Context& state, cons
 
 PTabSkinState PViewRendererTabViewSkinned::GetTabViewState(const PTabViewStyleData& data, size_t index)
 {
-    if (index == data.PressedTab) {
-        return PTabSkinState::Pressed;
-    } else if (index == data.HighlightedTab) {
-        return PTabSkinState::Hovered;
-    } else {
-        return PTabSkinState::Normal;
-    }
+    return (index == data.PressedTab) ? PTabSkinState::Pressed : PTabSkinState::Normal;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -403,8 +411,23 @@ void PViewRendererTabViewSkinned::PaintSkinnedTab(
         frame.left + padding.left + (frame.Width() - padding.left - padding.right - tab.LabelWidth) * 0.5f,
         padding.top + (geometry.HeaderHeight - padding.top - padding.bottom - labelHeight) * 0.5f + state.FontHeight.ascender)
         + appearance.LabelOffset).GetRounded();
+    const PGUIStyle& style = *target.GetStyle();
+    const bool pressed = index == data.PressedTab;
+    if (index == data.HighlightedTab && !pressed)
+    {
+        target.SetColorTransform(style.GetColorTransform(PGUIColorTransformID::ForegroundHovered));
+        target.SetDrawingBrushColorTransform(style.GetColorTransform(PGUIColorTransformID::BackgroundHovered));
+    }
+    else
+    {
+        target.SetColorTransform(PColorTransform::identity);
+        target.SetDrawingBrushColorTransform(PColorTransform::identity);
+    }
+    const PGUIColorID labelColor = selected
+        ? (pressed ? PGUIColorID::TabLabelSelectedPressed : PGUIColorID::TabLabelSelectedNormal)
+        : (pressed ? PGUIColorID::TabLabelPressed : PGUIColorID::TabLabelNormal);
     target.SetBrushOrigin(frame.TopLeft());
-    target.SetFgColor(target.GetStyle()->GetColor(GetLabelColorID(data, index)));
+    target.SetFgColor(style.GetColor(labelColor));
     const PRect labelBounds(baseline.x, baseline.y - state.FontHeight.ascender, baseline.x + tab.LabelWidth, baseline.y + state.FontHeight.descender);
     if ((labelBounds & frame) == labelBounds)
     {

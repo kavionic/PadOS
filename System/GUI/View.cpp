@@ -43,6 +43,7 @@ const std::map<PString, PViewFlags> PVIEW_FLAG_MAP
     DEFINE_FLAG_MAP_ENTRY(PViewFlag, DrawOnChildren),
     DEFINE_FLAG_MAP_ENTRY(PViewFlag, Eavesdropper),
     DEFINE_FLAG_MAP_ENTRY(PViewFlag, IgnoreParentColorTransform),
+    DEFINE_FLAG_MAP_ENTRY(PViewFlag, IgnoreParentDrawingBrushColorTransform),
     DEFINE_FLAG_MAP_ENTRY(PViewFlag, IgnoreParentBackgroundColorTransform)
 };
 
@@ -1342,9 +1343,25 @@ void PView::Invalidate(const PRect& rect)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PView::Invalidate()
+void PView::Invalidate(bool recursive)
 {
-    Invalidate(GetBounds());
+    if (m_ServerHandle != INVALID_HANDLE)
+    {
+        Post<ASViewInvalidateFull>(recursive);
+    }
+    else if (!HasFlags(PViewFlag::WillDraw))
+    {
+        if (recursive)
+        {
+            for (Ptr<PView> child : m_ChildrenList) {
+                child->Invalidate(true);
+            }
+        }
+        else
+        {
+            p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "{}: Called on client-only view {}[{}].", __PRETTY_FUNCTION__, typeid(*this).name(), GetName());
+        }
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1475,6 +1492,22 @@ void PView::SetColorTransform(const PColorTransform& transform)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void PView::SetDrawingBrushColorTransform(const PColorTransform& transform)
+{
+    if (!transform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    if (m_DrawingBrushColorTransform != transform)
+    {
+        m_DrawingBrushColorTransform = transform;
+        UpdateEffectiveDrawingBrushColorTransform();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PView::SetBackgroundColorTransform(const PColorTransform& transform)
 {
     if (!transform.IsFinite()) {
@@ -1527,9 +1560,6 @@ void PView::SetBackgroundBrush(const PBrush& brush)
     {
         Post<ASViewSetBackgroundBrush>(GetServerBrushData(brush));
         m_BackgroundBrush = brush;
-        if (m_BeginPainCount == 0) {
-            Invalidate();
-        }
     }
 }
 
@@ -1576,9 +1606,6 @@ void PView::SetBackgroundBrushOrigin(const PPoint& origin)
     {
         m_BackgroundBrushOrigin = origin;
         Post<ASViewSetBackgroundBrushOrigin>(origin);
-        if (m_BackgroundBrush.IsValid() && m_BackgroundBrush.GetStyle() == PBrushStyle::TexturePattern && m_BeginPainCount == 0) {
-            Invalidate();
-        }
     }
 }
 
@@ -1972,6 +1999,9 @@ void PView::HandleFlagsChanged(PViewFlags changedFlags)
         if (changedFlags.HasAny(PViewFlag::IgnoreParentColorTransform)) {
             UpdateEffectiveColorTransform();
         }
+        if (changedFlags.HasAny(PViewFlag::IgnoreParentDrawingBrushColorTransform)) {
+            UpdateEffectiveDrawingBrushColorTransform();
+        }
         if (changedFlags.HasAny(PViewFlag::IgnoreParentBackgroundColorTransform)) {
             UpdateEffectiveBackgroundColorTransform();
         }
@@ -2022,6 +2052,36 @@ void PView::UpdateEffectiveColorTransform()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void PView::UpdateEffectiveDrawingBrushColorTransform()
+{
+    if (HasFlags(PViewFlag::Eavesdropper)) {
+        return;
+    }
+    PColorTransform transform = m_DrawingBrushColorTransform;
+    const Ptr<const PView> parent = GetParent();
+    if (parent != nullptr && !HasFlags(PViewFlag::IgnoreParentDrawingBrushColorTransform) && !parent->m_EffectiveDrawingBrushColorTransform.IsIdentity()) {
+        transform = transform.IsIdentity() ? parent->m_EffectiveDrawingBrushColorTransform : parent->m_EffectiveDrawingBrushColorTransform * transform;
+    }
+    if (!transform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    if (m_EffectiveDrawingBrushColorTransform != transform)
+    {
+        m_EffectiveDrawingBrushColorTransform = transform;
+        Post<ASViewSetDrawingBrushColorTransform>(transform);
+        for (const Ptr<PView>& child : m_ChildrenList)
+        {
+            if (!child->HasFlags(PViewFlag::IgnoreParentDrawingBrushColorTransform)) {
+                child->UpdateEffectiveDrawingBrushColorTransform();
+            }
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PView::UpdateEffectiveBackgroundColorTransform()
 {
     if (HasFlags(PViewFlag::Eavesdropper)) {
@@ -2057,6 +2117,7 @@ void PView::UpdateEffectiveBackgroundColorTransform()
 void PView::HandleAddedToParent(Ptr<PView> parent, size_t index)
 {
     UpdateEffectiveColorTransform();
+    UpdateEffectiveDrawingBrushColorTransform();
     UpdateEffectiveBackgroundColorTransform();
     UpdatePosition(PView::UpdatePositionNotifyServer::IfChanged);
     if (!parent->IsVisible()) {
@@ -2092,6 +2153,7 @@ void PView::HandleAddedToParent(Ptr<PView> parent, size_t index)
 void PView::HandleRemovedFromParent(Ptr<PView> parent)
 {
     UpdateEffectiveColorTransform();
+    UpdateEffectiveDrawingBrushColorTransform();
     UpdateEffectiveBackgroundColorTransform();
     if (!parent->IsVisible()) {
         Show(true);

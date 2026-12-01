@@ -1248,11 +1248,8 @@ void PServerView::EndUpdate( void )
     
     m_IsUpdating = false;
     
-    if (m_DamageReg != nullptr)
-    {
-        m_ActiveDamageReg = m_DamageReg;
-        m_DamageReg = nullptr;
-        Paint(static_cast<PRect>(m_ActiveDamageReg->GetBounds()));
+    if (m_DamageReg != nullptr) {
+        RequestPaintIfNeeded();
     }
 }
 
@@ -1286,10 +1283,30 @@ void PServerView::RequestPaintIfNeeded()
     
     if (m_DamageReg != nullptr && m_ActiveDamageReg == nullptr && !m_IsUpdating)
     {
-        m_ActiveDamageReg = m_DamageReg;
-        m_DamageReg = nullptr;
-        m_ActiveDamageReg->Optimize();
-        Paint( static_cast<PRect>(m_ActiveDamageReg->GetBounds()));
+        // Transparent views must follow pending repaints through the first opaque ancestor.
+        // Already queued ancestor requests have the required order; only unsent damage blocks this request.
+        bool hasPendingParentPaint = false;
+        if (HasFlags(PViewFlag::Transparent))
+        {
+            for (Ptr<PServerView> parent = GetParent(); parent != nullptr; parent = parent->GetParent())
+            {
+                if (parent->m_DamageReg != nullptr)
+                {
+                    hasPendingParentPaint = true;
+                    break;
+                }
+                if (!parent->HasFlags(PViewFlag::Transparent)) {
+                    break;
+                }
+            }
+        }
+        if (!hasPendingParentPaint)
+        {
+            m_ActiveDamageReg = m_DamageReg;
+            m_DamageReg = nullptr;
+            m_ActiveDamageReg->Optimize();
+            Paint(static_cast<PRect>(m_ActiveDamageReg->GetBounds()));
+        }
     }
     for (Ptr<PServerView> child : m_ChildrenList) {
         child->RequestPaintIfNeeded();
@@ -1518,20 +1535,22 @@ void PServerView::SetColorTransform(const PColorTransform& transform)
         m_ColorTransform = transform;
         m_HasColorTransform = !transform.IsIdentity();
         m_RenderFgColor = TransformDrawingColor(m_FgColor);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::SetDrawingBrushColorTransform(const PColorTransform& transform)
+{
+    if (!transform.IsFinite()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    if (m_DrawingBrushColorTransform != transform)
+    {
+        m_DrawingBrushColorTransform = transform;
         m_DrawingCacheGeneration = 0;
-        Ptr<PServerView> paintRoot = ptr_tmp_cast(this);
-        if (!m_IsUpdating)
-        {
-            PIRect frame = GetNormalizedIBounds();
-            paintRoot = GetOpacParent(paintRoot, &frame);
-            if (paintRoot != nullptr && paintRoot != this) {
-                paintRoot->Invalidate(frame);
-            }
-            Invalidate();
-        }
-        if (m_OwnerApplication != nullptr && paintRoot != nullptr) {
-            paintRoot->RequestPaintIfNeeded();
-        }
     }
 }
 
@@ -4154,7 +4173,7 @@ const PServerBrushState& PServerView::GetDrawingBrushState(const PServerBrush& b
     {
         const PServerBrushBinding binding{brush, m_DrawingBrush.Origin};
         const PServerBrushState* base = BrushCoversView(binding) ? nullptr : &GetBackgroundBrushState();
-        ResolveBrushState(m_DrawingBrushState, binding, base, m_ColorTransform);
+        ResolveBrushState(m_DrawingBrushState, binding, base, m_DrawingBrushColorTransform);
         m_DrawingCacheBrush = brush;
         m_DrawingCacheGeneration = s_BackgroundGeneration;
     }
@@ -4182,8 +4201,10 @@ PColor PServerView::GetDrawingBrushColor() const
     if (!HasDrawingBrush()) {
         return PColor(0, 0, 0, 0);
     }
-    if (m_DrawingBrush.Brush.GetData().Style == PBrushStyle::SolidPattern) {
-        return TransformDrawingColor(m_DrawingBrush.Brush.GetData().Color);
+    if (m_DrawingBrush.Brush.GetData().Style == PBrushStyle::SolidPattern)
+    {
+        const PColor color = m_DrawingBrush.Brush.GetData().Color;
+        return m_DrawingBrushColorTransform.IsIdentity() ? color : m_DrawingBrushColorTransform.Transform(color);
     }
     const PServerBrushState& state = GetDrawingBrushState();
     if (!state.IsSolid()) {
@@ -4262,13 +4283,12 @@ void PServerView::BackgroundBrushChanged()
     if (m_BackgroundBrush.Brush.GetData().Style != PBrushStyle::SolidPattern || !m_BackgroundBrush.Brush.IsOpaque()) {
         MarkBackgroundBrushes();
     }
-    InvalidateBackgroundDependents(!m_IsUpdating);
-    if (m_OwnerApplication != nullptr)
+    if (InvalidateBackgroundDependents(!m_IsUpdating, PViewFlag::ClearBackground) && m_OwnerApplication != nullptr)
     {
         // Background changes run after pending geometry updates. Queue repainting
         // directly, including the parent painting required by Transparent views.
         Ptr<PServerView> paintRoot = ptr_tmp_cast(this);
-        if (!m_IsUpdating && HasFlags(PViewFlag::Transparent))
+        if (!m_IsUpdating && HasFlags(PViewFlag::ClearBackground) && HasFlags(PViewFlag::Transparent))
         {
             PIRect frame = GetNormalizedIBounds();
             paintRoot = GetOpacParent(paintRoot, &frame);
@@ -4318,17 +4338,19 @@ void PServerView::InvalidateResizedBackground(const PIPoint& previousSize, const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PServerView::InvalidateBackgroundDependents(bool invalidateSelf, PViewFlags requiredFlags)
+bool PServerView::InvalidateBackgroundDependents(bool invalidateSelf, PViewFlags requiredFlags)
 {
-    if (invalidateSelf && m_Flags.HasAll(requiredFlags)) {
+    bool invalidated = invalidateSelf && m_Flags.HasAll(requiredFlags);
+    if (invalidated) {
         Invalidate();
     }
     for (Ptr<PServerView> child : m_ChildrenList)
     {
         if (!child->BrushCoversView(child->m_BackgroundBrush)) {
-            child->InvalidateBackgroundDependents(true, requiredFlags);
+            invalidated |= child->InvalidateBackgroundDependents(true, requiredFlags);
         }
     }
+    return invalidated;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

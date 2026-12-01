@@ -14,6 +14,9 @@
 
 Ptr<PtrTarget> PViewRendererButtonDefaultBase::Setup(PView& target)
 {
+    target.SetColorTransform(PColorTransform::identity);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
+    target.SetBackgroundColorTransform(PColorTransform::identity);
     return ptr_new<Context>(target);
 }
 
@@ -27,7 +30,7 @@ void PViewRendererButtonDefaultBase::PropertyChanged(PView& target, PButtonPrope
     if (sizeChanged) {
         static_cast<Context*>(context)->IsLabelSizeValid = false;
     }
-    target.Invalidate();
+    target.Invalidate(properties.HasAny(PButtonProperties(PButtonProperty::Enabled, PButtonProperty::Hovered)));
     if (sizeChanged) {
         target.PreferredSizeChanged();
     }

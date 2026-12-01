@@ -119,6 +119,7 @@ public:
     void        SetBackgroundBrushOrigin(const PPoint& origin);
     void        SetFgColor(PColor color) { m_FgColor = color; m_RenderFgColor = TransformDrawingColor(color); }
     void        SetColorTransform(const PColorTransform& transform);
+    void        SetDrawingBrushColorTransform(const PColorTransform& transform);
     void        SetBackgroundColorTransform(const PColorTransform& transform);
 
     void        SetFont(Ptr<PServerFontInstance> font);
@@ -214,7 +215,7 @@ private:
     void                        BackgroundBrushChanged();
     void                        MarkBackgroundBrushes();
     void                        InvalidateResizedBackground(const PIPoint& previousSize, const PIPoint& newSize);
-    void                        InvalidateBackgroundDependents(bool invalidateSelf, PViewFlags requiredFlags = PViewFlags::zero);
+    bool                        InvalidateBackgroundDependents(bool invalidateSelf, PViewFlags requiredFlags = PViewFlags::zero);
     void                        CaptureBackgrounds();
     void                        ClearBackgroundSnapshots();
     bool                        CanReuseBackground(const PIPoint& movement) const;
@@ -294,6 +295,7 @@ private:
     static uint32_t s_BackgroundGeneration;
 
     PColorTransform m_ColorTransform;
+    PColorTransform m_DrawingBrushColorTransform;
     PColorTransform m_BackgroundColorTransform;
     PColor          m_RenderFgColor;
 

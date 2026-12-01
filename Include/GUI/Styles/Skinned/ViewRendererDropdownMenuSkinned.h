@@ -26,6 +26,7 @@ private:
 
     static PButtonSkinState GetDropdownMenuState(const PDropdownMenuStyleData& data);
     const PDropdownMenuAppearance& GetDropdownMenuAppearance(const PDropdownMenuStyleData& data) const;
+    void UpdateAppearance(PView& target, const PDropdownMenuStyleData& data) const;
     PRect GetDropdownMenuArrowFrame(const PRect& frame) const;
     static Context& GetDropdownMenuStyleData(const PView& target, const PDropdownMenuStyleData& data, PtrTarget* context);
 

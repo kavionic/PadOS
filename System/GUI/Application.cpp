@@ -1037,6 +1037,7 @@ bool PApplication::CreateServerView(Ptr<PView> view, handler_id parentHandle, PV
         , view->m_BackgroundBrushOrigin
         , view->m_DrawingBrushOrigin
         , view->m_EffectiveColorTransform
+        , view->m_EffectiveDrawingBrushColorTransform
         , view->m_EffectiveBackgroundColorTransform
         );
     Flush();

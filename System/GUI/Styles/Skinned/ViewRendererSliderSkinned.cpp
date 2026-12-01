@@ -48,6 +48,12 @@ PViewRendererSliderSkinned::PViewRendererSliderSkinned(const PSliderSkin& skin) 
 
 Ptr<PtrTarget> PViewRendererSliderSkinned::Setup(PView& target) const
 {
+    target.SetColorTransform(PColorTransform::identity);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
+    target.SetBackgroundColorTransform(PColorTransform::identity);
+    target.SetBrush(PBrush::zero);
+    target.SetDrawingMode(PDrawingMode::Copy);
+    target.SetBackgroundBrush(PBrush::zero);
     return ptr_new<Context>(target);
 }
 
@@ -61,6 +67,9 @@ void PViewRendererSliderSkinned::Paint(PView& target, const PRect& frame, const 
     Context& state = GetSliderStyleData(data, context);
     PSliderStyleLayout& layout = state.Layout;
     const PSliderSkinColors& colors = m_SliderSkin.Colors[std::to_underlying(GetSliderState(data))];
+    const PGUIStyle& style = *target.GetStyle();
+    const PColorTransform& foregroundTransform = data.IsEnabled ? PColorTransform::identity : style.GetColorTransform(PGUIColorTransformID::ForegroundDisabled);
+    const PColorTransform& backgroundTransform = data.IsEnabled ? PColorTransform::identity : style.GetColorTransform(PGUIColorTransformID::BackgroundDisabled);
     const PSliderOrientationSkin& skin = (data.Orientation == POrientation::Horizontal) ? m_SliderSkin.Horizontal : m_SliderSkin.Vertical;
     const PRect trackFrame = layout.GetTrackFrame(target, frame.Bounds(), data) + frame.TopLeft();
     const PPoint knobPosition = PSliderStyleLayout::GetPosition(trackFrame, data.Orientation, data.Value);
@@ -84,6 +93,8 @@ void PViewRendererSliderSkinned::Paint(PView& target, const PRect& frame, const 
             afterFrame.top = beforeFrame.bottom;
         }
     }
+    target.SetColorTransform(foregroundTransform);
+    target.SetDrawingBrushColorTransform(backgroundTransform);
     target.SetBackgroundBrush(PBrush::zero);
     target.SetBrush(PBrush::zero);
     const PDrawingMode previousMode = target.GetDrawingMode();
@@ -103,6 +114,7 @@ void PViewRendererSliderSkinned::Paint(PView& target, const PRect& frame, const 
             target.FillRect(afterFrame, state.AfterBrush);
         }
     }
+    target.SetColorTransform(backgroundTransform);
     const PSliderKnobAppearance& shadow = (knob.Shadow.Bitmap != nullptr) ? knob.Shadow : normal;
     const PRect shadowBounds = shadow.GetBounds();
     for (float value : data.ShadowValues)
@@ -110,10 +122,14 @@ void PViewRendererSliderSkinned::Paint(PView& target, const PRect& frame, const 
         const PRect shadowFrame = shadowBounds + PSliderStyleLayout::GetPosition(trackFrame, data.Orientation, value);
         DrawSkinSliderKnob(target, shadowFrame, beforeFrame, afterFrame, state, shadow.Bitmap);
     }
+    if (data.IsEnabled && data.IsPointerOver && !data.IsPressed) {
+        target.SetColorTransform(style.GetColorTransform(PGUIColorTransformID::BackgroundHovered));
+    }
     DrawSkinSliderKnob(target, knobFrame, beforeFrame, afterFrame, state, appearance.Bitmap);
     const PRect labelFrame = layout.GetValueLabelFrame(target, data) + frame.TopLeft();
     if (labelFrame.IsValid())
     {
+        target.SetColorTransform(foregroundTransform);
         target.SetFgColor(colors.Label);
         target.DrawString(data.ValueLabel, labelFrame.TopLeft() + PPoint(0.0f, target.GetFontHeight().ascender), labelFrame);
     }
@@ -192,15 +208,7 @@ PViewRendererSliderSkinned::Context& PViewRendererSliderSkinned::GetSliderStyleD
 
 PButtonSkinState PViewRendererSliderSkinned::GetSliderState(const PSliderStyleData& data)
 {
-    if (!data.IsEnabled) {
-        return PButtonSkinState::Disabled;
-    } else if (data.IsPressed) {
-        return PButtonSkinState::Pressed;
-    } else if (data.IsPointerOver) {
-        return PButtonSkinState::Hovered;
-    } else {
-        return PButtonSkinState::Normal;
-    }
+    return (data.IsEnabled && data.IsPressed) ? PButtonSkinState::Pressed : PButtonSkinState::Normal;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

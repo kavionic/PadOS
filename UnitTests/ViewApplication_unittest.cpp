@@ -320,12 +320,15 @@ TEST(ViewApplication, ColorTransformsRemainLocalAcrossAttachmentAndReparenting)
         Ptr<PView> secondParent = ptr_new<PView>("second_layout_parent");
         Ptr<PViewApplicationTestView> child = ptr_new<PViewApplicationTestView>("transform_child", PViewFlag::WillDraw);
         EXPECT_TRUE(child->GetColorTransform().IsIdentity());
+        EXPECT_TRUE(child->GetDrawingBrushColorTransform().IsIdentity());
         EXPECT_TRUE(child->GetBackgroundColorTransform().IsIdentity());
         root->SetFrame(PRect::FromSize(80.0f, 80.0f));
         child->SetFrame(PRect::FromSize(40.0f, 40.0f));
         firstParent->SetColorTransform(parentTransform);
+        firstParent->SetDrawingBrushColorTransform(parentTransform);
         secondParent->SetBackgroundColorTransform(parentTransform);
         child->SetColorTransform(childTransform);
+        child->SetDrawingBrushColorTransform(childTransform);
         child->SetBackgroundColorTransform(childTransform);
         root->AddChild(firstParent);
         root->AddChild(secondParent);
@@ -337,25 +340,30 @@ TEST(ViewApplication, ColorTransformsRemainLocalAcrossAttachmentAndReparenting)
         EXPECT_EQ(secondParent->GetServerHandle(), INVALID_HANDLE);
         ASSERT_NE(child->GetServerHandle(), INVALID_HANDLE);
         EXPECT_EQ(child->GetColorTransform(), childTransform);
+        EXPECT_EQ(child->GetDrawingBrushColorTransform(), childTransform);
         EXPECT_EQ(child->GetBackgroundColorTransform(), childTransform);
 
         firstParent->SetColorTransform(childTransform);
+        firstParent->SetDrawingBrushColorTransform(childTransform);
         firstParent->MergeFlags(PViewFlag::IgnoreParentBackgroundColorTransform);
-        child->MergeFlags(PViewFlag::IgnoreParentColorTransform);
+        child->MergeFlags(PViewFlag::IgnoreParentColorTransform | PViewFlag::IgnoreParentDrawingBrushColorTransform);
         application.Sync();
-        EXPECT_TRUE(child->m_ChangedFlags.HasAny(PViewFlag::IgnoreParentColorTransform));
+        EXPECT_TRUE(child->m_ChangedFlags.HasAll(PViewFlag::IgnoreParentColorTransform | PViewFlag::IgnoreParentDrawingBrushColorTransform));
         EXPECT_EQ(child->GetColorTransform(), childTransform);
+        EXPECT_EQ(child->GetDrawingBrushColorTransform(), childTransform);
         EXPECT_EQ(child->GetBackgroundColorTransform(), childTransform);
 
         firstParent->RemoveChild(child);
         EXPECT_EQ(child->GetServerHandle(), INVALID_HANDLE);
         secondParent->AddChild(child);
         ASSERT_NE(child->GetServerHandle(), INVALID_HANDLE);
-        child->ClearFlags(PViewFlag::IgnoreParentColorTransform);
+        child->ClearFlags(PViewFlag::IgnoreParentColorTransform | PViewFlag::IgnoreParentDrawingBrushColorTransform);
         child->MergeFlags(PViewFlag::IgnoreParentBackgroundColorTransform);
+        secondParent->SetDrawingBrushColorTransform(parentTransform);
         secondParent->SetBackgroundColorTransform(childTransform);
         application.Sync();
         EXPECT_EQ(child->GetColorTransform(), childTransform);
+        EXPECT_EQ(child->GetDrawingBrushColorTransform(), childTransform);
         EXPECT_EQ(child->GetBackgroundColorTransform(), childTransform);
         EXPECT_TRUE(child->m_ChangedFlags.HasAll(PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS));
     });
@@ -369,9 +377,11 @@ TEST(ViewApplication, NonFiniteColorTransformsLeaveLocalValuesUnchanged)
         std::array<float, 12> matrix = view->GetColorTransform().GetMatrix();
         matrix[0] = std::numeric_limits<float>::infinity();
         EXPECT_THROW(view->SetColorTransform(PColorTransform(matrix)), std::system_error);
+        EXPECT_THROW(view->SetDrawingBrushColorTransform(PColorTransform(matrix)), std::system_error);
         matrix[0] = std::numeric_limits<float>::quiet_NaN();
         EXPECT_THROW(view->SetBackgroundColorTransform(PColorTransform(matrix)), std::system_error);
         EXPECT_TRUE(view->GetColorTransform().IsIdentity());
+        EXPECT_TRUE(view->GetDrawingBrushColorTransform().IsIdentity());
         EXPECT_TRUE(view->GetBackgroundColorTransform().IsIdentity());
     });
 }
@@ -385,10 +395,17 @@ TEST(ViewApplication, XMLColorTransformInheritanceFlagsAreIndependent)
         ASSERT_TRUE(document.load_string("<View flags='IgnoreParentColorTransform'/>"));
         Ptr<PView> drawing = ptr_new<PView>(context, document.first_child());
         EXPECT_TRUE(drawing->HasFlags(PViewFlag::IgnoreParentColorTransform));
+        EXPECT_FALSE(drawing->HasFlags(PViewFlag::IgnoreParentDrawingBrushColorTransform));
         EXPECT_FALSE(drawing->HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform));
+        ASSERT_TRUE(document.load_string("<View flags='IgnoreParentDrawingBrushColorTransform'/>"));
+        Ptr<PView> brush = ptr_new<PView>(context, document.first_child());
+        EXPECT_FALSE(brush->HasFlags(PViewFlag::IgnoreParentColorTransform));
+        EXPECT_TRUE(brush->HasFlags(PViewFlag::IgnoreParentDrawingBrushColorTransform));
+        EXPECT_FALSE(brush->HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform));
         ASSERT_TRUE(document.load_string("<View flags='IgnoreParentBackgroundColorTransform'/>"));
         Ptr<PView> background = ptr_new<PView>(context, document.first_child());
         EXPECT_FALSE(background->HasFlags(PViewFlag::IgnoreParentColorTransform));
+        EXPECT_FALSE(background->HasFlags(PViewFlag::IgnoreParentDrawingBrushColorTransform));
         EXPECT_TRUE(background->HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform));
     });
 }

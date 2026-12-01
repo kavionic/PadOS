@@ -17,7 +17,14 @@
 
 Ptr<PtrTarget> PViewRendererTextBoxDefault::Setup(PView& target) const
 {
-    return ptr_new<PViewRendererContext<PViewStyleTextBox>>(target);
+    Ptr<PViewRendererContext<PViewStyleTextBox>> context = ptr_new<PViewRendererContext<PViewStyleTextBox>>(target);
+    const PTextBoxStyleData& data = context->GetTarget().GetTextBoxStyleData();
+    target.SetBrush(PBrush::zero);
+    target.SetDrawingMode(PDrawingMode::Copy);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
+    UpdateStateTransforms(target, data);
+    target.SetBackgroundBrush(target.GetStyle()->GetBrush(GetBackgroundColorID(data)));
+    return context;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -27,7 +34,6 @@ Ptr<PtrTarget> PViewRendererTextBoxDefault::Setup(PView& target) const
 void PViewRendererTextBoxDefault::Paint(PView& target, const PRect& frame, const PRect& updateRect, PtrTarget* context) const
 {
     const PTextBoxStyleData& data = static_cast<PViewRendererContext<PViewStyleTextBox>*>(context)->GetTarget().GetTextBoxStyleData();
-    target.SetBackgroundBrush(target.GetStyle()->GetBrush(GetBackgroundColorID(data)));
     target.DrawFrame(frame, data.HasRaisedFrame ? FRAME_RAISED : FRAME_RECESSED);
 }
 
@@ -48,11 +54,18 @@ void PViewRendererTextBoxDefault::GetPreferredSize(const PView& target, PPoint* 
 
 void PViewRendererTextBoxDefault::PropertyChanged(PView& target, PTextBoxProperties properties, PtrTarget* context) const
 {
+    const PTextBoxProperties appearanceProperties(PTextBoxProperty::ReadOnly, PTextBoxProperty::Enabled);
+    if (properties.HasAny(appearanceProperties))
+    {
+        const PTextBoxStyleData& data = static_cast<PViewRendererContext<PViewStyleTextBox>*>(context)->GetTarget().GetTextBoxStyleData();
+        UpdateStateTransforms(target, data);
+        target.SetBackgroundBrush(target.GetStyle()->GetBrush(GetBackgroundColorID(data)));
+    }
     if (properties.Has(PTextBoxProperty::EditorSize)) {
         target.PreferredSizeChanged();
     }
     if (properties != PTextBoxProperty::EditorSize) {
-        target.Invalidate();
+        target.Invalidate(properties.HasAny(appearanceProperties));
     }
 }
 

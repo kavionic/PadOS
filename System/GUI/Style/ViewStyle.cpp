@@ -29,7 +29,7 @@ void PViewStyleBase::HandleStyleChanged()
     {
         UpdateRenderer();
         m_View.PreferredSizeChanged();
-        m_View.Invalidate();
+        m_View.Invalidate(true);
     }
 }
 

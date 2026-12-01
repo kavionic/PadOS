@@ -27,7 +27,12 @@ PViewRendererTextBoxSkinned::PViewRendererTextBoxSkinned(const PTextBoxSkin& ski
 
 Ptr<PtrTarget> PViewRendererTextBoxSkinned::Setup(PView& target) const
 {
-    return ptr_new<PViewRendererContext<PViewStyleTextBox>>(target);
+    Ptr<PViewRendererContext<PViewStyleTextBox>> context = ptr_new<PViewRendererContext<PViewStyleTextBox>>(target);
+    target.SetBrush(PBrush::zero);
+    target.SetDrawingMode(PDrawingMode::Copy);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
+    UpdateAppearance(target, context->GetTarget().GetTextBoxStyleData());
+    return context;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -36,15 +41,9 @@ Ptr<PtrTarget> PViewRendererTextBoxSkinned::Setup(PView& target) const
 
 void PViewRendererTextBoxSkinned::Paint(PView& target, const PRect& frame, const PRect& updateRect, PtrTarget* context) const
 {
-    const PTextBoxStyleData& data = static_cast<PViewRendererContext<PViewStyleTextBox>*>(context)->GetTarget().GetTextBoxStyleData();
-    const PTextBoxSkinState state = !data.IsEnabled ? PTextBoxSkinState::Disabled : data.IsReadOnly ? PTextBoxSkinState::ReadOnly : PTextBoxSkinState::Normal;
-    const size_t stateIndex = std::to_underlying(state);
-    const PBrush& background = data.HasRaisedFrame ? m_TextBoxSkin.RaisedStates[stateIndex] : m_TextBoxSkin.States[stateIndex];
     const PDrawingMode previousMode = target.GetDrawingMode();
     PScopeExit restoreMode([&target, previousMode] { target.SetDrawingMode(previousMode); });
-    target.SetBackgroundBrush(background);
     target.SetBackgroundBrushOrigin(frame.TopLeft());
-    target.SetBrush(PBrush::zero);
     target.SetDrawingMode(PDrawingMode::Copy);
     target.EraseRect(frame);
 }
@@ -66,11 +65,17 @@ void PViewRendererTextBoxSkinned::GetPreferredSize(const PView& target, PPoint* 
 
 void PViewRendererTextBoxSkinned::PropertyChanged(PView& target, PTextBoxProperties properties, PtrTarget* context) const
 {
+    const PTextBoxProperties appearanceProperties(PTextBoxProperty::ReadOnly, PTextBoxProperty::RaisedFrame, PTextBoxProperty::Enabled);
+    if (properties.HasAny(appearanceProperties))
+    {
+        const PTextBoxStyleData& data = static_cast<PViewRendererContext<PViewStyleTextBox>*>(context)->GetTarget().GetTextBoxStyleData();
+        UpdateAppearance(target, data);
+    }
     if (properties.Has(PTextBoxProperty::EditorSize)) {
         target.PreferredSizeChanged();
     }
     if (properties != PTextBoxProperty::EditorSize) {
-        target.Invalidate();
+        target.Invalidate(properties.HasAny(appearanceProperties));
     }
 }
 
@@ -93,4 +98,18 @@ PPoint PViewRendererTextBoxSkinned::GetSizeForContent(const PView& target, const
     return PPoint(
         std::max(m_TextBoxSkin.MinimumSize.x, contentSize.x + insets.left + insets.right),
         std::max(m_TextBoxSkin.MinimumSize.y, contentSize.y + insets.top + insets.bottom));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PViewRendererTextBoxSkinned::UpdateAppearance(PView& target, const PTextBoxStyleData& data) const
+{
+    const PTextBoxSkinState state = data.IsReadOnly ? PTextBoxSkinState::ReadOnly : PTextBoxSkinState::Normal;
+    const size_t stateIndex = std::to_underlying(state);
+    const PBrush& background = data.HasRaisedFrame ? m_TextBoxSkin.RaisedStates[stateIndex] : m_TextBoxSkin.States[stateIndex];
+    UpdateStateTransforms(target, data);
+    target.SetBackgroundBrush(background);
+    target.SetBackgroundBrushOrigin(target.GetBounds().TopLeft());
 }

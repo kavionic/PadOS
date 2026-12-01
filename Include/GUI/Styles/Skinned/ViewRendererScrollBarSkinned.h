@@ -35,8 +35,15 @@ private:
     SkinnedScrollBarGeometry GetScrollBarGeometry(const PRect& frame, const PScrollBarStyleData& data, float relativeValue) const;
     static PRect GetScrollBarPartFrame(const SkinnedScrollBarGeometry& geometry, PScrollBarPart part);
     static PButtonSkinState GetScrollBarState(const PScrollBarStyleData& data, PScrollBarPart part);
+    void UpdateScrollBarBackground(PView& target, const PRect& frame, const PScrollBarStyleData& data, Context& state) const;
     static PBrush GetScrollBarBrush(SkinnedScrollBarPart& cache, const PScrollBarSkinPart& part, PButtonSkinState state, const PPoint& size);
-    static void PaintScrollBarPart(PView& target, const PRect& frame, const PScrollBarSkinPart& part, SkinnedScrollBarPart& cache, PButtonSkinState state);
+    static void PaintScrollBarPart(
+        PView& target,
+        const PRect& frame,
+        const PScrollBarSkinPart& part,
+        SkinnedScrollBarPart& cache,
+        const PScrollBarStyleData& data,
+        PScrollBarPart partID);
     static void ClearScrollBarTrack(PView& target, const SkinnedScrollBarGeometry& geometry);
 
     const PScrollBarSkin m_ScrollBarSkin;

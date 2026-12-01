@@ -290,14 +290,20 @@ TEST(DropdownMenuStyle, SkinnedFieldsConfigureTheirEditorAndTrackHoverWithoutOpe
                 EXPECT_EQ(editor->GetColors()->DisabledTextColor, textColor);
             };
             checkEditorColors(PGUIColorID::DropdownBackgroundNormal, PGUIColorID::DropdownTextNormal);
+            const PBrush normalReadOnlyBrush = menu->GetBackgroundBrush();
             EXPECT_TRUE(menuRenderer->HitTest(*menu, PPoint(20, 16), menu->GetRendererContext()));
             PPointerEvent mouse;
             mouse.PointerID = PMousePointerID;
             mouse.SupportsHover = true;
             mouse.ToolType = PMotionToolType::Mouse;
             menu->OnPointerEnter(mouse.PointerID, PPoint(20, 16), mouse, PEventPhase::Target);
-            checkEditorColors(PGUIColorID::DropdownBackgroundHovered, PGUIColorID::DropdownTextHovered);
+            checkEditorColors(PGUIColorID::DropdownBackgroundNormal, PGUIColorID::DropdownTextNormal);
+            EXPECT_EQ(menu->GetBackgroundBrush(), normalReadOnlyBrush);
+            EXPECT_EQ(menu->GetColorTransform(), style->GetColorTransform(PGUIColorTransformID::ForegroundHovered));
+            EXPECT_EQ(menu->GetBackgroundColorTransform(), style->GetColorTransform(PGUIColorTransformID::BackgroundHovered));
             menu->OnPointerLeave(mouse.PointerID, PPoint(-1, 16), mouse, PEventPhase::Target);
+            EXPECT_TRUE(menu->GetColorTransform().IsIdentity());
+            EXPECT_TRUE(menu->GetBackgroundColorTransform().IsIdentity());
             checkEditorColors(PGUIColorID::DropdownBackgroundNormal, PGUIColorID::DropdownTextNormal);
             const PColor readOnlyBackground = editor->GetColors()->ReadOnlyBackgroundColor;
             menu->ClearFlags(PDropdownMenuFlag::ReadOnly);
@@ -310,9 +316,19 @@ TEST(DropdownMenuStyle, SkinnedFieldsConfigureTheirEditorAndTrackHoverWithoutOpe
             menu->OnPointerEnter(mouse.PointerID, PPoint(20, 16), mouse, PEventPhase::Target);
             checkEditorColors(PGUIColorID::DropdownBackgroundEditableNormal, PGUIColorID::DropdownTextEditableNormal);
             menu->OnPointerMove(mouse.PointerID, PPoint(185, 16), mouse, PEventPhase::Target);
-            checkEditorColors(PGUIColorID::DropdownBackgroundEditableHovered, PGUIColorID::DropdownTextEditableHovered);
+            checkEditorColors(PGUIColorID::DropdownBackgroundEditableNormal, PGUIColorID::DropdownTextEditableNormal);
+            const PBrush normalEditableBrush = menu->GetBackgroundBrush();
+            EXPECT_EQ(menu->GetColorTransform(), style->GetColorTransform(PGUIColorTransformID::ForegroundHovered));
+            EXPECT_EQ(menu->GetBackgroundColorTransform(), style->GetColorTransform(PGUIColorTransformID::BackgroundHovered));
             menu->SetEnable(false);
-            checkEditorColors(PGUIColorID::DropdownBackgroundEditableDisabled, PGUIColorID::DropdownTextEditableDisabled);
+            checkEditorColors(PGUIColorID::DropdownBackgroundEditableNormal, PGUIColorID::DropdownTextEditableNormal);
+            EXPECT_EQ(menu->GetBackgroundBrush(), normalEditableBrush);
+            EXPECT_EQ(menu->GetColorTransform(), style->GetColorTransform(PGUIColorTransformID::ForegroundDisabled));
+            EXPECT_EQ(menu->GetBackgroundColorTransform(), style->GetColorTransform(PGUIColorTransformID::BackgroundDisabled));
+            EXPECT_TRUE(editor->GetColorTransform().IsIdentity());
+            EXPECT_TRUE(editor->GetBackgroundColorTransform().IsIdentity());
+            EXPECT_FALSE(editor->HasFlags(PViewFlag::IgnoreParentColorTransform));
+            EXPECT_FALSE(editor->HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform));
             EXPECT_FALSE(menuRenderer->HitTest(*menu, PPoint(185, 16), menu->GetRendererContext()));
 
             Ptr<PViewRendererTestView> drawingTarget = ptr_new<PViewRendererTestView>("dropdown_paint_target", PViewFlag::WillDraw);
@@ -321,16 +337,19 @@ TEST(DropdownMenuStyle, SkinnedFieldsConfigureTheirEditorAndTrackHoverWithoutOpe
             PDropdownMenuStyleData& data = drawingTarget->GetDropdownMenuStyleData();
             PViewRendererTestBinding<PViewRendererDropdownMenu> drawingRenderer(*drawingTarget, *style, PGUIComponentID::DropdownMenu);
             PBrush previousBrush;
-            for (PButtonSkinState state : {PButtonSkinState::Normal, PButtonSkinState::Hovered, PButtonSkinState::Pressed, PButtonSkinState::Disabled})
+            for (PButtonSkinState state : {PButtonSkinState::Normal, PButtonSkinState::Pressed})
             {
-                data.IsEnabled = state != PButtonSkinState::Disabled;
                 data.IsOpen = state == PButtonSkinState::Pressed;
-                data.IsPointerOver = state == PButtonSkinState::Hovered;
                 drawingTarget->SetDrawingMode(PDrawingMode::Blend);
                 data.IsReadOnly = true;
+                drawingRenderer->PropertyChanged(
+                    *drawingTarget,
+                    PDropdownMenuProperties(PDropdownMenuProperty::ReadOnly, PDropdownMenuProperty::Open),
+                    drawingRenderer.GetContext());
                 drawingRenderer->Paint(*drawingTarget, drawingTarget->GetBounds(), drawingTarget->GetBounds(), drawingRenderer.GetContext());
                 const PBrush readOnlyBackground = drawingTarget->GetBackgroundBrush();
                 data.IsReadOnly = false;
+                drawingRenderer->PropertyChanged(*drawingTarget, PDropdownMenuProperty::ReadOnly, drawingRenderer.GetContext());
                 drawingRenderer->Paint(*drawingTarget, drawingTarget->GetBounds(), drawingTarget->GetBounds(), drawingRenderer.GetContext());
                 EXPECT_NE(drawingTarget->GetBackgroundBrush(), readOnlyBackground);
                 EXPECT_EQ(drawingTarget->GetDrawingMode(), PDrawingMode::Blend);
@@ -340,6 +359,9 @@ TEST(DropdownMenuStyle, SkinnedFieldsConfigureTheirEditorAndTrackHoverWithoutOpe
                 EXPECT_EQ(drawingRenderer->GetEditorFrame(*drawingTarget, drawingRenderer.GetContext()), PRect(10, 4, 164, 27));
             }
             menu->SetEnable(true);
+            EXPECT_TRUE(menu->GetColorTransform().IsIdentity());
+            EXPECT_TRUE(menu->GetBackgroundColorTransform().IsIdentity());
+            EXPECT_TRUE(menu->GetDrawingBrushColorTransform().IsIdentity());
             menu->SetFont(ptr_new<PFont>(PFontID::e_FontLarge));
             EXPECT_GT(menu->GetPreferredSize(PPrefSizeType::Smallest).y, preferred.y);
             for (const PPoint& size : {PPoint(10, 5), PPoint()})

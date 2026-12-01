@@ -58,7 +58,15 @@ PViewRendererScrollBarSkinned::PViewRendererScrollBarSkinned(const PScrollBarSki
 
 Ptr<PtrTarget> PViewRendererScrollBarSkinned::Setup(PView& target) const
 {
-    return ptr_new<Context>(target);
+    target.SetColorTransform(PColorTransform::identity);
+    target.SetDrawingBrushColorTransform(PColorTransform::identity);
+    target.SetBackgroundColorTransform(PColorTransform::identity);
+    target.SetBrush(PBrush::zero);
+    target.SetDrawingMode(PDrawingMode::Copy);
+    target.SetBackgroundBrush(PBrush::zero);
+    Ptr<Context> state = ptr_new<Context>(target);
+    UpdateScrollBarBackground(target, target.GetNormalizedBounds(), state->GetTarget().GetScrollBarStyleData(), *state);
+    return state;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -77,14 +85,13 @@ void PViewRendererScrollBarSkinned::Paint(PView& target, const PRect& frame, con
     const PDrawingMode previousMode = target.GetDrawingMode();
     PScopeExit restoreDrawing([&target, previousMode] { target.SetBrush(PBrush::zero); target.SetDrawingMode(previousMode); });
     target.SetDrawingMode(PDrawingMode::Copy);
-    target.SetBackgroundBrush(GetScrollBarBrush(state.Track, skin.Track, GetScrollBarState(data, PScrollBarPart::None), frame.Size()));
-    target.SetBackgroundBrushOrigin(frame.TopLeft());
+    UpdateScrollBarBackground(target, frame, data, state);
     ClearScrollBarTrack(target, geometry);
-    PaintScrollBarPart(target, geometry.KnobFrame, skin.Knob, state.Knob, GetScrollBarState(data, PScrollBarPart::Knob));
+    PaintScrollBarPart(target, geometry.KnobFrame, skin.Knob, state.Knob, data, PScrollBarPart::Knob);
     for (size_t index = 0; index < geometry.ArrowFrames.size(); ++index)
     {
         const PScrollBarSkinPart& part = (index % 2 == 0) ? skin.Decrement : skin.Increment;
-        PaintScrollBarPart(target, geometry.ArrowFrames[index], part, state.Arrows[index], GetScrollBarState(data, SCROLL_BAR_ARROW_PARTS[index]));
+        PaintScrollBarPart(target, geometry.ArrowFrames[index], part, state.Arrows[index], data, SCROLL_BAR_ARROW_PARTS[index]);
     }
     state.PressedPart = data.PressedPart;
     state.HoveredPart = data.HoveredPart;
@@ -114,6 +121,15 @@ void PViewRendererScrollBarSkinned::PropertyChanged(PView& target, PScrollBarPro
 {
     const PScrollBarStyleData& data = static_cast<Context*>(context)->GetTarget().GetScrollBarStyleData();
     Context& state = *static_cast<Context*>(context);
+    const PScrollBarProperties backgroundProperties(
+        PScrollBarProperty::Range,
+        PScrollBarProperty::Pressed,
+        PScrollBarProperty::Enabled,
+        PScrollBarProperty::Frame,
+        PScrollBarProperty::Hovered);
+    if (properties.HasAny(backgroundProperties)) {
+        UpdateScrollBarBackground(target, target.GetNormalizedBounds(), data, state);
+    }
     const PScrollBarProperties trackProperties(PScrollBarProperty::Value, PScrollBarProperty::Proportion);
     const PScrollBarProperties incremental = trackProperties | PScrollBarProperty::Pressed | PScrollBarProperty::Hovered;
     if (!state.HasVisualState || !(properties & ~incremental).Empty())
@@ -303,20 +319,33 @@ PRect PViewRendererScrollBarSkinned::GetScrollBarPartFrame(const SkinnedScrollBa
 
 PButtonSkinState PViewRendererScrollBarSkinned::GetScrollBarState(const PScrollBarStyleData& data, PScrollBarPart part)
 {
-    if (!data.IsEnabled || !data.HasRange) {
-        return PButtonSkinState::Disabled;
-    }
-    const bool track = part == PScrollBarPart::None;
-    const bool pressed = track
+    const bool pressed = (part == PScrollBarPart::None)
         ? data.PressedPart == PScrollBarPart::PageDecrement || data.PressedPart == PScrollBarPart::PageIncrement : data.PressedPart == part;
-    const bool hovered = track
-        ? data.HoveredPart == PScrollBarPart::PageDecrement || data.HoveredPart == PScrollBarPart::PageIncrement : data.HoveredPart == part;
-    if (pressed) {
-        return PButtonSkinState::Pressed;
-    } else if (hovered) {
-        return PButtonSkinState::Hovered;
-    } else {
-        return PButtonSkinState::Normal;
+    return (data.IsEnabled && data.HasRange && pressed) ? PButtonSkinState::Pressed : PButtonSkinState::Normal;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PViewRendererScrollBarSkinned::UpdateScrollBarBackground(PView& target, const PRect& frame, const PScrollBarStyleData& data, Context& state) const
+{
+    if (frame.IsValid())
+    {
+        const PScrollBarOrientationSkin& skin = GetScrollBarOrientation(data.Orientation);
+        const PButtonSkinState appearance = GetScrollBarState(data, PScrollBarPart::None);
+        const bool enabled = data.IsEnabled && data.HasRange;
+        const bool hovered = data.HoveredPart == PScrollBarPart::PageDecrement || data.HoveredPart == PScrollBarPart::PageIncrement;
+        const PGUIStyle& style = *target.GetStyle();
+        if (!enabled) {
+            target.SetBackgroundColorTransform(style.GetColorTransform(PGUIColorTransformID::BackgroundDisabled));
+        } else if (hovered && appearance != PButtonSkinState::Pressed) {
+            target.SetBackgroundColorTransform(style.GetColorTransform(PGUIColorTransformID::BackgroundHovered));
+        } else {
+            target.SetBackgroundColorTransform(PColorTransform::identity);
+        }
+        target.SetBackgroundBrush(GetScrollBarBrush(state.Track, skin.Track, appearance, frame.Size()));
+        target.SetBackgroundBrushOrigin(frame.TopLeft());
     }
 }
 
@@ -348,10 +377,30 @@ void PViewRendererScrollBarSkinned::PaintScrollBarPart(
     const PRect& frame,
     const PScrollBarSkinPart& part,
     SkinnedScrollBarPart& cache,
-    PButtonSkinState state)
+    const PScrollBarStyleData& data,
+    PScrollBarPart partID)
 {
     if (!frame.IsValid()) {
         return;
+    }
+    const PButtonSkinState state = GetScrollBarState(data, partID);
+    const bool enabled = data.IsEnabled && data.HasRange;
+    const bool hovered = data.HoveredPart == partID && state != PButtonSkinState::Pressed;
+    const PGUIStyle& style = *target.GetStyle();
+    if (!enabled)
+    {
+        target.SetColorTransform(style.GetColorTransform(PGUIColorTransformID::ForegroundDisabled));
+        target.SetDrawingBrushColorTransform(style.GetColorTransform(PGUIColorTransformID::BackgroundDisabled));
+    }
+    else if (hovered)
+    {
+        target.SetColorTransform(style.GetColorTransform(PGUIColorTransformID::ForegroundHovered));
+        target.SetDrawingBrushColorTransform(style.GetColorTransform(PGUIColorTransformID::BackgroundHovered));
+    }
+    else
+    {
+        target.SetColorTransform(PColorTransform::identity);
+        target.SetDrawingBrushColorTransform(PColorTransform::identity);
     }
     const PBrush brush = GetScrollBarBrush(cache, part, state, frame.Size());
     const size_t index = std::to_underlying(state);

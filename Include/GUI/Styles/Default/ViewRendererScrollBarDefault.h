@@ -59,7 +59,9 @@ private:
     static PRect GetScrollBarFrame(POrientation orientation, float start, float end, float crossStart, float crossEnd);
     static PScrollBarPart GetScrollBarArrowPart(size_t index);
     static PColor GetScrollBarTint(PColor color, float tint);
-    static void DrawScrollBarKnob(PView& target, const PRect& knobFrame, POrientation orientation);
-    static void DrawScrollBarTrack(PView& target, const ScrollBarGeometry& geometry, POrientation orientation);
+    static bool IsScrollBarPartHovered(const PScrollBarStyleData& data, PScrollBarPart part);
+    static PColor GetScrollBarPartColor(const PView& target, const PScrollBarStyleData& data, PScrollBarPart part, PColor color);
+    static void DrawScrollBarKnob(PView& target, const PRect& knobFrame, const PScrollBarStyleData& data, const Context& state);
+    static void DrawScrollBarTrack(PView& target, const ScrollBarGeometry& geometry, const PScrollBarStyleData& data);
     static void DrawScrollBarArrows(PView& target, const ScrollBarGeometry& geometry, const PScrollBarStyleData& data, Context& state);
 };

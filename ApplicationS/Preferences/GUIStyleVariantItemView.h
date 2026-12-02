@@ -7,7 +7,6 @@
 
 #pragma once
 
-#include <GUI/Style/GUIElementAppearance.h>
 #include <GUI/Style/GUIStyleInfo.h>
 #include <GUI/View.h>
 #include <GUI/Widgets/BitmapView.h>
@@ -42,7 +41,8 @@ private:
     Ptr<PView> m_ContentView;
     Ptr<PBitmapView> m_PreviewView;
     Ptr<PTextView> m_NameView;
-    PGUIElementStates m_ElementStates;
+    bool m_IsSelected = false;
+    bool m_IsHighlighted = false;
 };
 
 } // namespace guistylepreferences

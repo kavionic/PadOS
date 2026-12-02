@@ -165,6 +165,21 @@ enum class PStandardColorID : int32_t
 };
 
 
+enum class PGUIFrameStyle : uint8_t
+{
+    Recessed,
+    Raised,
+    Flat,
+    Count
+};
+
+enum class PGUIFrameMode : uint8_t
+{
+    Filled,
+    Transparent,
+    Count
+};
+
 enum
 {
     FRAME_RECESSED = 0x000008,

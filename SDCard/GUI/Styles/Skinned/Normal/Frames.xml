@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Content insets keep all rounded frame artwork outside the rectangular fill. -->
+<Frames>
+    <Recessed image="Frames/Recessed.png" borders="Rect(8, 8, 8, 8)" filled_insets="Rect(3, 3, 3, 3)" transparent_insets="Rect(3, 3, 3, 3)"/>
+    <Raised image="Frames/Raised.png" borders="Rect(8, 8, 8, 8)" filled_insets="Rect(3, 3, 3, 3)" transparent_insets="Rect(3, 3, 3, 3)"/>
+    <Flat image="Frames/Flat.png" borders="Rect(8, 8, 8, 8)" filled_insets="Rect(3, 3, 3, 3)" transparent_insets="Rect(3, 3, 3, 3)"/>
+</Frames>

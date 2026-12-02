@@ -267,6 +267,56 @@ TEST(ViewApplication, ExplicitRectangleFillsPreserveDrawingState)
     });
 }
 
+TEST(ViewApplication, ExplicitLayoutRectangleFillsPreserveDrawingStateAndImageDefinitions)
+{
+    RunGUITest([](PApplication& application)
+    {
+        Ptr<PBitmap> bitmap = ptr_new<PBitmap>(2, 2, PEColorSpace::RGB32);
+        {
+            const PBitmapRasterRW raster = bitmap->LockRaster();
+            uint32_t* pixels = reinterpret_cast<uint32_t*>(raster.Get());
+            pixels[0] = PColor(PNamedColors::red).GetColor32();
+            pixels[1] = PColor(PNamedColors::green).GetColor32();
+            pixels[2] = PColor(PNamedColors::blue).GetColor32();
+            pixels[3] = PColor(PNamedColors::white).GetColor32();
+        }
+        const PImage image(bitmap);
+        const PImageDescription description = image.GetDescription();
+        const PImageID imageID = image.GetImageID();
+        const PBrush brush(image);
+        Ptr<PView> view = ptr_new<PView>("rectangle_layouts", PViewFlag::WillDraw);
+        view->SetFrame(PRect::FromSize(64.0f, 64.0f));
+        view->SetBackgroundBrush(PNamedColors::black);
+        view->SetBackgroundBrushOrigin(PPoint(7, 9));
+        view->SetBrush(brush);
+        view->SetBrushOrigin(PPoint(3, 5));
+        const PBrush background = view->GetBackgroundBrush();
+        view->Hide();
+        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        PScopeExit removeView([&application, &view] { application.RemoveView(view); });
+        view->ScrollBy(PPoint(-3.5f, -5.25f));
+        const Ptr<const PRegion> clip = ptr_new<PRegion>(PIRect(0, 0, 48, 48));
+        view->SetDrawingRegion(clip);
+        for (const PRect& frame : {PRect(8.25f, 9.5f, 32.75f, 35.5f), PRect(-2.5f, -1.75f, 18.5f, 20.25f)})
+        {
+            const PRect strip(frame.left, frame.top, frame.right, frame.top + 2.0f);
+            view->FillRect(strip, brush, frame);
+            view->FillRect(frame, brush);
+            view->FillRect(strip, brush, frame);
+            view->DrawRect(frame);
+        }
+        view->FillRect(view->GetBounds(), PBrush::zero, view->GetBounds());
+        application.Sync();
+        EXPECT_EQ(view->GetBrush(), brush);
+        EXPECT_EQ(view->GetBackgroundBrush(), background);
+        EXPECT_EQ(view->GetDrawingBrushOrigin(), PPoint(3, 5));
+        EXPECT_EQ(view->GetBackgroundBrushOrigin(), PPoint(7, 9));
+        EXPECT_EQ(view->GetDrawingRegion(), clip);
+        EXPECT_EQ(image.GetDescription(), description);
+        EXPECT_EQ(image.GetImageID(), imageID);
+    });
+}
+
 TEST(ViewApplication, DrawingRegionsPreserveSnapshotsAcrossAttachmentAndScrolling)
 {
     RunGUITest([](PApplication& application)

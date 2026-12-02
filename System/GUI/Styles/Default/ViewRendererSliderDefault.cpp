@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include <GUI/Style/GUIStyle.h>
 #include <GUI/Style/SliderStyleLayout.h>
 #include <GUI/Style/ViewRendererContext.h>
 #include <GUI/Style/ViewStyleSlider.h>
@@ -61,11 +62,15 @@ void PViewRendererSliderDefault::Paint(PView& target, const PRect& frame, const 
     layout.DrawLabels(target, bounds, sliderFrame, data, PColor(0, 0, 0));
 
     DrawSliderTrack(target, sliderFrame, knobFrame, data);
+    const PColor shadowColor = pget_standard_color(PStandardColorID::SliderKnobShadow);
     for (float value : data.ShadowValues) {
-        DrawSliderKnob(target, sliderFrame, data, PStandardColorID::SliderKnobShadow, value);
+        DrawSliderKnob(target, sliderFrame, data, shadowColor, value);
     }
 
-    const PStandardColorID knobColor = data.IsPressed ? PStandardColorID::SliderKnobPressed : PStandardColorID::SliderKnobNormal;
+    PColor knobColor = pget_standard_color(data.IsPressed ? PStandardColorID::SliderKnobPressed : PStandardColorID::SliderKnobNormal);
+    if (data.IsEnabled && data.IsPointerOver && !data.IsPressed) {
+        knobColor = target.GetStyle()->GetColorTransform(PGUIColorTransformID::BackgroundHovered).Transform(knobColor);
+    }
     DrawSliderKnob(target, sliderFrame, data, knobColor, data.Value);
     if (labelFrame.IsValid())
     {
@@ -266,12 +271,7 @@ void PViewRendererSliderDefault::DrawSliderTrack(PView& target, const PRect& sli
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PViewRendererSliderDefault::DrawSliderKnob(
-    PView& target,
-    const PRect& trackFrame,
-    const PSliderStyleData& data,
-    PStandardColorID knobColor,
-    float relativeValue)
+void PViewRendererSliderDefault::DrawSliderKnob(PView& target, const PRect& trackFrame, const PSliderStyleData& data, PColor knobColor, float relativeValue)
 {
     const PPoint knobPosition = PSliderStyleLayout::GetPosition(trackFrame, data.Orientation, relativeValue);
     PRect knobFrame = GetSliderKnobBounds(data, data.Orientation, SliderKnobFrameMode::SquareFrame) + knobPosition;
@@ -316,7 +316,7 @@ void PViewRendererSliderDefault::DrawHorizontalSliderKnob(
     const PRect& knobFrame,
     const PRect& knobFullFrame,
     const PSliderStyleData& data,
-    PStandardColorID knobColor)
+    PColor knobColor)
 {
     const PColor shineColor = pget_standard_color(PStandardColorID::Shine);
     const PColor shadowColor = pget_standard_color(PStandardColorID::Shadow);
@@ -375,7 +375,7 @@ void PViewRendererSliderDefault::DrawVerticalSliderKnob(
     const PRect& knobFrame,
     const PRect& knobFullFrame,
     const PSliderStyleData& data,
-    PStandardColorID knobColor)
+    PColor knobColor)
 {
     const PColor shineColor = pget_standard_color(PStandardColorID::Shine);
     const PColor shadowColor = pget_standard_color(PStandardColorID::Shadow);

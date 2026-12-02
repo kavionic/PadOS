@@ -27,7 +27,7 @@
 #include "GUI/Color.h"
 #include <GUI/ColorTransform.h>
 #include <GUI/Brush.h>
-#include <GUI/Style/GUIElementAppearance.h>
+#include <GUI/GUIDefines.h>
 #include "GUI/LayoutNode.h"
 #include "ApplicationServer/Protocol.h"
 #include "ViewFactoryContext.h"
@@ -73,7 +73,6 @@ public:
     // Screen attachment is tracked separately by PViewFlag::IsAttachedToScreen.
     PApplication* GetApplication() const;
     const PGUIStyle* GetStyle() const;
-    PGUIElementAppearance GetElementAppearance(PGUIElementID element, PGUIElementStates state = PGUIElementStates::zero) const;
     handler_id   GetServerHandle() const { return m_ServerHandle; }
     handler_id   GetParentServerHandle() const;
 
@@ -291,9 +290,12 @@ public:
     // The rectangle is the fill area; the pen outline extends outside it.
     // A transparent pen suppresses the outline; a None brush suppresses the fill.
     void            DrawRect(const PRect& rect) { Post<ASViewDrawRect>(rect); }
-    // Explicit fills leave the selected brush and pen unchanged. Brush sources
-    // use this view's drawing-brush origin.
+    // Explicit fills leave the selected brush and pen unchanged. The two-argument
+    // overload uses this view's drawing-brush origin and image reference size.
     void            FillRect(const PRect& rect, const PBrush& brush);
+    // brushFrame supplies the origin and relative image reference size for this
+    // call. Clipping rect does not change the brush layout.
+    void            FillRect(const PRect& rect, const PBrush& brush, const PRect& brushFrame);
     void            FillRect(const PRect& rect, PColor color) { Post<ASViewFillRect>(rect, color); }
     void            FillRect(const PRect& rect, PStandardColorID color) { FillRect(rect, pget_standard_color(color)); }
     void            FillRect(const PRect& rect, PNamedColors color) { FillRect(rect, PColor(color)); }
@@ -370,8 +372,12 @@ public:
     void            DrawBitmap(Ptr<const PBitmap> bitmap, const PRect& srcRect, const PPoint& dstPos);
     void            DrawBitmap(Ptr<const PBitmap> bitmap, const PRect& srcRect, const PRect& dstRect);
     void            DrawFrame(const PRect& rect, uint32_t styleFlags);
-    // Draw a styled surface covering this view; updateRect is damage, not geometry.
-    void DrawElement(PGUIElementID element, const PRect& updateRect, PGUIElementStates state = PGUIElementStates::zero);
+    // Frame geometry is independent of repaint damage and the view bounds.
+    // Filled uses the drawing brush inside the insets, or the style default when
+    // the brush is empty/None. Transparent leaves that content rectangle untouched.
+    void            DrawFrame(const PRect& frame, PGUIFrameStyle frameStyle, PGUIFrameMode mode);
+    // Insets delimit the content rectangle left untouched by transparent frames.
+    PRect           GetFrameInsets(PGUIFrameStyle frameStyle, PGUIFrameMode mode) const;
         
     PFontHeight      GetFontHeight() const;
     float           GetStringWidth(const char* string, size_t length) const;

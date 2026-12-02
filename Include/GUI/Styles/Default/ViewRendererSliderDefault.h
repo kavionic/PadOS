@@ -31,17 +31,7 @@ private:
     static PSliderStyleLayout& GetSliderLayout(const PSliderStyleData& data, Context& state);
     static PRect GetSliderKnobBounds(const PSliderStyleData& data, POrientation orientation, SliderKnobFrameMode mode);
     static void DrawSliderTrack(PView& target, const PRect& sliderFrame, const PRect& knobFrame, const PSliderStyleData& data);
-    static void DrawSliderKnob(PView& target, const PRect& trackFrame, const PSliderStyleData& data, PStandardColorID knobColor, float relativeValue);
-    static void DrawHorizontalSliderKnob(
-        PView& target,
-        const PRect& knobFrame,
-        const PRect& knobFullFrame,
-        const PSliderStyleData& data,
-        PStandardColorID knobColor);
-    static void DrawVerticalSliderKnob(
-        PView& target,
-        const PRect& knobFrame,
-        const PRect& knobFullFrame,
-        const PSliderStyleData& data,
-        PStandardColorID knobColor);
+    static void DrawSliderKnob(PView& target, const PRect& trackFrame, const PSliderStyleData& data, PColor knobColor, float relativeValue);
+    static void DrawHorizontalSliderKnob(PView& target, const PRect& knobFrame, const PRect& knobFullFrame, const PSliderStyleData& data, PColor knobColor);
+    static void DrawVerticalSliderKnob(PView& target, const PRect& knobFrame, const PRect& knobFullFrame, const PSliderStyleData& data, PColor knobColor);
 };

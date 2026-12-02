@@ -390,19 +390,15 @@ public:
         WriteString(&bitmap, position, text, font, {}, clips, background, foreground, advance, mode);
     }
 
-    void WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels) override
+    virtual void WriteBrushTextSpan(PDisplayBitmap* bitmap, const PIRect& bounds, PColor foreground, PDrawingMode mode) override
     {
         for (int y = bounds.top; y < bounds.bottom; ++y)
         {
-            for (int x = bounds.left; x < bounds.right; ++x)
-            {
-                const size_t index = size_t(y) * 16 + size_t(x);
-                if (pixels[size_t(y - bounds.top) * size_t(bounds.Width()) + size_t(x - bounds.left)].GetAlpha() != 0) {
-                    ++m_BrushWrites[index];
-                }
+            for (int x = bounds.left; x < bounds.right; ++x) {
+                ++m_TextSpanCounts[size_t(y) * 16 + size_t(x)];
             }
         }
-        KDisplayDriver::WriteBrushBlock(bitmap, bounds, pixels);
+        KDisplayDriver::WriteBrushTextSpan(bitmap, bounds, foreground, mode);
     }
 
     void CheckPaletteEndpoints(PColor background, PColor foreground)
@@ -430,7 +426,7 @@ public:
         EXPECT_EQ(restored[255], foreground.GetColor16());
     }
 
-    std::array<uint8_t, 16 * 12> m_BrushWrites{};
+    std::array<uint8_t, 16 * 12> m_TextSpanCounts{};
 };
 
 class DisplayFontRasterTest : public ::testing::Test
@@ -707,7 +703,7 @@ TEST_F(DisplayFontRasterTest, BrushTextCombinesCoverageBeforeApplyingForegroundA
     for (PDrawingMode mode : {PDrawingMode::Copy, PDrawingMode::Overlay})
     {
         m_Pixels.fill(untouched);
-        m_Driver->m_BrushWrites.fill(0);
+        m_Driver->m_TextSpanCounts.fill(0);
         m_Driver->Render(m_Bitmap, m_Position, "AA", m_Font, PPoint(), m_Clips, m_Background, m_Foreground, mode, layers);
         EXPECT_EQ(Pixel(2, 2), (mode == PDrawingMode::Copy) ? artwork[0] : untouched);
         EXPECT_EQ(Pixel(3, 2), PColor(190, 80, 32).GetColor32());
@@ -717,9 +713,8 @@ TEST_F(DisplayFontRasterTest, BrushTextCombinesCoverageBeforeApplyingForegroundA
         {
             for (size_t x = 0; x < 16; ++x)
             {
-                const bool covered = (x >= 2 && x < 4 && y >= 2 && y < 4)
-                    && (mode == PDrawingMode::Copy || (x == 3 && y == 2) || (x == 2 && y == 3));
-                EXPECT_EQ(m_Driver->m_BrushWrites[y * 16 + x], covered ? 1 : 0) << x << ',' << y;
+                const bool covered = x >= 2 && x < 4 && y >= 2 && y < 4;
+                EXPECT_EQ(m_Driver->m_TextSpanCounts[y * 16 + x], covered ? 1 : 0) << x << ',' << y;
                 if (x < 2 || x >= 4 || y < 2 || y >= 4) {
                     EXPECT_EQ(Pixel(x, y), untouched) << x << ',' << y;
                 }
@@ -728,7 +723,7 @@ TEST_F(DisplayFontRasterTest, BrushTextCombinesCoverageBeforeApplyingForegroundA
     }
 }
 
-TEST_F(DisplayFontRasterTest, BrushCopyReplacesHoverAppearanceWithOneWritePerTextPixel)
+TEST_F(DisplayFontRasterTest, BrushCopyReplacesHoverAppearanceWithOneSpanPerTextPixel)
 {
     std::array<uint32_t, 2> artwork;
     PDisplayBrushLayer layer;
@@ -745,7 +740,7 @@ TEST_F(DisplayFontRasterTest, BrushCopyReplacesHoverAppearanceWithOneWritePerTex
     {
         artwork[0] = hovered ? PColor(0, 80, 160).GetColor32() : PColor(80, 120, 160).GetColor32();
         artwork[1] = hovered ? PColor(40, 160, 80).GetColor32() : PColor(160, 80, 40).GetColor32();
-        m_Driver->m_BrushWrites.fill(0);
+        m_Driver->m_TextSpanCounts.fill(0);
         m_Driver->Render(m_Bitmap, m_Position, "A", m_Font, advance, m_Clips, m_Background, m_Foreground, PDrawingMode::Copy, layers);
         EXPECT_EQ(Pixel(2, 2), artwork[0]);
         EXPECT_EQ(Pixel(3, 2), (hovered ? PColor(148, 208, 168) : PColor(208, 168, 148)).GetColor32());
@@ -757,7 +752,7 @@ TEST_F(DisplayFontRasterTest, BrushCopyReplacesHoverAppearanceWithOneWritePerTex
             for (size_t x = 0; x < 16; ++x)
             {
                 const bool covered = (x >= 3 && x < 7 && y >= 1 && y < 5) || (x == 2 && y >= 2 && y < 4);
-                EXPECT_EQ(m_Driver->m_BrushWrites[y * 16 + x], covered ? 1 : 0) << x << ',' << y;
+                EXPECT_EQ(m_Driver->m_TextSpanCounts[y * 16 + x], covered ? 1 : 0) << x << ',' << y;
             }
         }
     }

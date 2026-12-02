@@ -28,7 +28,6 @@ public:
         PViewHitMode hitMode,
         int32_t hideCount,
         float penWidth,
-        PColor fgColor,
         PCapStyle capStyle = PCapStyle::Flat,
         PJointStyle jointStyle = PJointStyle::Bevel,
         float miterLimit = 4.0f,
@@ -45,8 +44,7 @@ public:
         , m_MiterLimit(miterLimit)
         , m_DashPattern(dashPattern)
         , m_DashOffset(dashOffset)
-        , m_HideCount(hideCount)
-        , m_FgColor(fgColor) {}
+        , m_HideCount(hideCount) {}
 
     Ptr<ViewType>       GetParent()       { return m_Parent.Lock(); }
     Ptr<const ViewType> GetParent() const { return ptr_static_cast<const ViewType>(m_Parent.Lock()); }

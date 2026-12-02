@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include <GUI/Bitmap.h>
+#include <GUI/Style/GUIStyle.h>
 #include <GUI/Style/ViewRendererContext.h>
 #include <GUI/Style/ViewStyleScrollBar.h>
 #include <GUI/Styles/Default/ViewRendererScrollBarDefault.h>
@@ -20,7 +21,9 @@ struct PViewRendererScrollBarDefault::Context : PViewRendererContext<PViewStyleS
 
     Ptr<PBitmap> DecrementArrowBitmap;
     Ptr<PBitmap> IncrementArrowBitmap;
+    PBrush HoveredBrush;
     PScrollBarPart PressedPart = PScrollBarPart::None;
+    PScrollBarPart HoveredPart = PScrollBarPart::None;
     bool HasVisualState = false;
 };
 
@@ -43,7 +46,10 @@ Ptr<PtrTarget> PViewRendererScrollBarDefault::Setup(PView& target) const
     target.SetBrush(PBrush::zero);
     target.SetDrawingMode(PDrawingMode::Copy);
     target.SetBackgroundBrush(PStandardColorID::ScrollBarKnob);
-    return ptr_new<Context>(target);
+    Ptr<Context> state = ptr_new<Context>(target);
+    const PColorTransform& hoverTransform = target.GetStyle()->GetColorTransform(PGUIColorTransformID::BackgroundHovered);
+    state->HoveredBrush = PBrush(hoverTransform.Transform(pget_standard_color(PStandardColorID::ScrollBarKnob)), target.GetApplication());
+    return state;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -55,10 +61,11 @@ void PViewRendererScrollBarDefault::Paint(PView& target, const PRect& frame, con
     Context& state = *static_cast<Context*>(context);
     const PScrollBarStyleData& data = state.GetTarget().GetScrollBarStyleData();
     const ScrollBarGeometry geometry = GetScrollBarGeometry(frame, data, data.Value);
-    DrawScrollBarKnob(target, geometry.KnobFrame, data.Orientation);
-    DrawScrollBarTrack(target, geometry, data.Orientation);
+    DrawScrollBarKnob(target, geometry.KnobFrame, data, state);
+    DrawScrollBarTrack(target, geometry, data);
     DrawScrollBarArrows(target, geometry, data, state);
     state.PressedPart = data.PressedPart;
+    state.HoveredPart = data.HoveredPart;
     state.HasVisualState = true;
 }
 
@@ -91,7 +98,7 @@ void PViewRendererScrollBarDefault::PropertyChanged(PView& target, PScrollBarPro
     Context& state = *static_cast<Context*>(context);
     const PScrollBarStyleData& data = state.GetTarget().GetScrollBarStyleData();
 
-    const PScrollBarProperties  trackProperties(PScrollBarProperty::Value, PScrollBarProperty::Proportion, PScrollBarProperty::Range);
+    const PScrollBarProperties  trackProperties(PScrollBarProperty::Value, PScrollBarProperty::Proportion);
     const PScrollBarProperties  incrementalProperties = trackProperties | PScrollBarProperty::Pressed | PScrollBarProperty::Hovered;
     const bool                  propertiesRequireFullUpdate = !(properties & ~incrementalProperties).Empty();
 
@@ -102,21 +109,32 @@ void PViewRendererScrollBarDefault::PropertyChanged(PView& target, PScrollBarPro
     else
     {
         const ScrollBarGeometry geometry = GetScrollBarGeometry(target.GetNormalizedBounds(), data, data.Value);
-        if (properties.HasAny(trackProperties) && geometry.TrackFrame.IsValid()) {
+        const bool pressedChanged = properties.Has(PScrollBarProperty::Pressed);
+        const bool hoveredChanged = properties.Has(PScrollBarProperty::Hovered);
+        const auto isTrackPart = [](PScrollBarPart part)
+        {
+            return part == PScrollBarPart::Knob || part == PScrollBarPart::PageDecrement || part == PScrollBarPart::PageIncrement;
+        };
+        const bool trackStateChanged = (pressedChanged && (isTrackPart(state.PressedPart) || isTrackPart(data.PressedPart)))
+            || (hoveredChanged && (isTrackPart(state.HoveredPart) || isTrackPart(data.HoveredPart)));
+        if ((properties.HasAny(trackProperties) || trackStateChanged) && geometry.TrackFrame.IsValid()) {
             target.Invalidate(geometry.TrackFrame);
         }
-        if (properties.Has(PScrollBarProperty::Pressed))
+        if (pressedChanged || hoveredChanged)
         {
             for (size_t i = 0; i < std::size(geometry.ArrowFrames); ++i)
             {
                 const PScrollBarPart part = GetScrollBarArrowPart(i);
-                if ((part == state.PressedPart || part == data.PressedPart) && geometry.ArrowFrames[i].IsValid()) {
+                const bool pressedPartChanged = pressedChanged && (part == state.PressedPart || part == data.PressedPart);
+                const bool hoveredPartChanged = hoveredChanged && (part == state.HoveredPart || part == data.HoveredPart);
+                if ((pressedPartChanged || hoveredPartChanged) && geometry.ArrowFrames[i].IsValid()) {
                     target.Invalidate(geometry.ArrowFrames[i]);
                 }
             }
         }
     }
     state.PressedPart = data.PressedPart;
+    state.HoveredPart = data.HoveredPart;
     state.HasVisualState = true;
 }
 
@@ -271,14 +289,39 @@ PColor PViewRendererScrollBarDefault::GetScrollBarTint(PColor color, float tint)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PViewRendererScrollBarDefault::DrawScrollBarKnob(PView& target, const PRect& knobFrame, POrientation orientation)
+bool PViewRendererScrollBarDefault::IsScrollBarPartHovered(const PScrollBarStyleData& data, PScrollBarPart part)
+{
+    return data.IsEnabled && data.HasRange && data.HoveredPart == part && data.PressedPart != part;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+PColor PViewRendererScrollBarDefault::GetScrollBarPartColor(const PView& target, const PScrollBarStyleData& data, PScrollBarPart part, PColor color)
+{
+    if (IsScrollBarPartHovered(data, part)) {
+        color = target.GetStyle()->GetColorTransform(PGUIColorTransformID::BackgroundHovered).Transform(color);
+    }
+    return color;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PViewRendererScrollBarDefault::DrawScrollBarKnob(PView& target, const PRect& knobFrame, const PScrollBarStyleData& data, const Context& state)
 {
     if (!knobFrame.IsValid()) {
         return;
     }
-    target.SetBackgroundBrush(PStandardColorID::ScrollBarKnob);
+    if (IsScrollBarPartHovered(data, PScrollBarPart::Knob)) {
+        target.SetBackgroundBrush(state.HoveredBrush);
+    } else {
+        target.SetBackgroundBrush(PStandardColorID::ScrollBarKnob);
+    }
     target.DrawFrame(knobFrame, FRAME_RAISED);
-    const bool isHorizontal = orientation == POrientation::Horizontal;
+    const bool isHorizontal = data.Orientation == POrientation::Horizontal;
     const float length = isHorizontal ? knobFrame.Width() : knobFrame.Height();
     if (length > 30.0f)
     {
@@ -304,13 +347,13 @@ void PViewRendererScrollBarDefault::DrawScrollBarKnob(PView& target, const PRect
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PViewRendererScrollBarDefault::DrawScrollBarTrack(PView& target, const ScrollBarGeometry& geometry, POrientation orientation)
+void PViewRendererScrollBarDefault::DrawScrollBarTrack(PView& target, const ScrollBarGeometry& geometry, const PScrollBarStyleData& data)
 {
     const PRect& trackFrame = geometry.TrackFrame;
     if (!trackFrame.IsValid()) {
         return;
     }
-    const bool isHorizontal = orientation == POrientation::Horizontal;
+    const bool isHorizontal = data.Orientation == POrientation::Horizontal;
     PRect beforeKnob = trackFrame;
     PRect afterKnob = trackFrame;
     if (isHorizontal)
@@ -323,11 +366,12 @@ void PViewRendererScrollBarDefault::DrawScrollBarTrack(PView& target, const Scro
         beforeKnob.bottom = geometry.KnobFrame.top;
         afterKnob.top = geometry.KnobFrame.bottom;
     }
+    const PColor trackColor = pget_standard_color(PStandardColorID::ScrollBarBackground);
     if (beforeKnob.IsValid()) {
-        target.FillRect(beforeKnob, PStandardColorID::ScrollBarBackground);
+        target.FillRect(beforeKnob, GetScrollBarPartColor(target, data, PScrollBarPart::PageDecrement, trackColor));
     }
     if (afterKnob.IsValid()) {
-        target.FillRect(afterKnob, PStandardColorID::ScrollBarBackground);
+        target.FillRect(afterKnob, GetScrollBarPartColor(target, data, PScrollBarPart::PageIncrement, trackColor));
     }
     target.SetFgColor(GetScrollBarTint(pget_standard_color(PStandardColorID::Shadow), 0.5f));
     if (isHorizontal) {
@@ -359,7 +403,6 @@ void PViewRendererScrollBarDefault::DrawScrollBarArrows(PView& target, const Scr
         state.DecrementArrowBitmap = ptr_new<PBitmap>(width, height, PEColorSpace::MONO1, decrementRaster, sizeof(uint32_t));
         state.IncrementArrowBitmap = ptr_new<PBitmap>(width, height, PEColorSpace::MONO1, incrementRaster, sizeof(uint32_t));
     }
-    target.SetBackgroundBrush(PStandardColorID::ScrollBarKnob);
     for (size_t i = 0; i < std::size(geometry.ArrowFrames); ++i)
     {
         const PRect& arrowFrame = geometry.ArrowFrames[i];
@@ -368,7 +411,13 @@ void PViewRendererScrollBarDefault::DrawScrollBarArrows(PView& target, const Scr
             const Ptr<PBitmap>& arrowBitmap = (i & 0x01) ? state.IncrementArrowBitmap : state.DecrementArrowBitmap;
             const PRect bitmapBounds(arrowBitmap->GetBounds());
             const PPoint arrowPosition = arrowFrame.TopLeft() + (arrowFrame.Size() - bitmapBounds.Size()) * 0.5f;
-            const bool isPressed = data.PressedPart == GetScrollBarArrowPart(i);
+            const PScrollBarPart part = GetScrollBarArrowPart(i);
+            const bool isPressed = data.PressedPart == part;
+            if (IsScrollBarPartHovered(data, part)) {
+                target.SetBackgroundBrush(state.HoveredBrush);
+            } else {
+                target.SetBackgroundBrush(PStandardColorID::ScrollBarKnob);
+            }
             target.DrawFrame(arrowFrame, (isPressed ? FRAME_RECESSED : FRAME_RAISED) | FRAME_THIN);
             target.SetDrawingMode(PDrawingMode::Overlay);
             target.SetFgColor(0, 0, 0);

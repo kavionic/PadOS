@@ -1203,60 +1203,114 @@ TEST(GUIStyle, ServerAPIsListStylesAndRejectInvalidSelections)
     });
 }
 
-TEST(GUIStyle, ElementsUseBackgroundLevelsAndPreserveIndependentDrawingState)
+TEST(GUIStyle, DefaultFramesUseExplicitBoundsAndPreserveDrawingState)
 {
     RunGUITest([](PApplication& application)
     {
         const Ptr<const PDefaultGUIStyle> style = ptr_new<PDefaultGUIStyle>(&application);
         application.SetGUIStyle(style);
-        Ptr<PView> target = ptr_new<PView>("element_surface", PViewFlag::WillDraw);
+        Ptr<PView> target = ptr_new<PView>("frame_surface", PViewFlag::WillDraw);
         target->SetFrame(PRect::FromSize(160.0f, 96.0f));
-        Ptr<PMVCListView> list = ptr_new<PMVCListView>("element_list");
-        target->AddChild(list);
         target->Hide();
         ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
         PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
-        EXPECT_NE(style->GetColor(PGUIColorID::Background), style->GetColor(PGUIColorID::BackgroundL1));
-        EXPECT_NE(style->GetColor(PGUIColorID::BackgroundL1), style->GetColor(PGUIColorID::BackgroundL2));
-        EXPECT_NE(style->GetColor(PGUIColorID::BackgroundL2), style->GetColor(PGUIColorID::BackgroundL3));
-        const PGUIElementAppearance panel = target->GetElementAppearance(PGUIElementID::Panel);
-        const PGUIElementAppearance item = target->GetElementAppearance(PGUIElementID::Item);
-        EXPECT_EQ(panel.Background, style->GetBrush(PGUIColorID::BackgroundL1));
-        EXPECT_EQ(item.Background, style->GetBrush(PGUIColorID::BackgroundL2));
-        EXPECT_EQ(item.Foreground, style->GetColor(PGUIColorID::Foreground));
-        EXPECT_EQ(item.ContentInsets, PRect(8.0f, 8.0f, 8.0f, 8.0f));
-        const PGUIElementStates selectedHovered(PGUIElementState::Selected, PGUIElementState::Hovered);
-        const PGUIElementAppearance hovered = target->GetElementAppearance(PGUIElementID::Item, selectedHovered);
-        EXPECT_EQ(hovered.Background, style->GetBrush(PGUIColorID::BackgroundSelectedHovered));
-        EXPECT_EQ(hovered.Foreground, style->GetColor(PGUIColorID::ForegroundSelectedHovered));
-        const PGUIElementStates selectedPressed = selectedHovered | PGUIElementState::Pressed;
-        const PGUIElementAppearance pressed = target->GetElementAppearance(PGUIElementID::Item, selectedPressed);
-        EXPECT_EQ(pressed.Background, style->GetBrush(PGUIColorID::BackgroundSelectedPressed));
-        EXPECT_EQ(pressed.Foreground, style->GetColor(PGUIColorID::ForegroundSelectedPressed));
-        EXPECT_EQ(pressed.ContentInsets, item.ContentInsets);
-        const PGUIElementAppearance unselected = target->GetElementAppearance(PGUIElementID::Item, selectedPressed & ~PGUIElementState::Selected);
-        EXPECT_EQ(unselected.Background, style->GetBrush(PGUIColorID::BackgroundPressed));
-        EXPECT_NE(unselected.Background, pressed.Background);
-
+        const PBrush background = style->GetBrush(PGUIColorID::Background);
         const PBrush drawingBrush(PColor(13, 27, 41), &application);
-        target->SetBrush(drawingBrush);
+        const PBrush disabledBrush(PBrushStyle::None, &application);
+        const PColor foreground(59, 73, 89);
+        const PColorTransform foregroundTransform = style->GetColorTransform(PGUIColorTransformID::ForegroundDisabled);
+        const PColorTransform surfaceTransform = style->GetColorTransform(PGUIColorTransformID::BackgroundSelected);
+        target->SetBackgroundBrush(background);
         target->SetBrushOrigin(PPoint(7.0f, 9.0f));
         target->SetBackgroundBrushOrigin(PPoint(11.0f, 13.0f));
+        target->SetColorTransform(foregroundTransform);
+        target->SetDrawingBrushColorTransform(surfaceTransform);
+        target->SetBackgroundColorTransform(surfaceTransform);
+        const std::array<float, 2> dashPattern = {2.0f, 3.0f};
+        target->SetDashPattern(dashPattern);
+        target->SetFgColor(foreground);
+        target->SetPenWidth(3.0f);
+        target->MovePenTo(PPoint(5.0f, 17.0f));
         target->SetDrawingMode(PDrawingMode::Overlay);
-        target->DrawElement(PGUIElementID::Item, PRect(0.0f, 0.0f, 40.0f, 24.0f), selectedPressed);
-        EXPECT_EQ(target->GetBackgroundBrush(), pressed.Background);
-        EXPECT_EQ(target->GetBackgroundBrushOrigin(), target->GetBounds().TopLeft());
-        EXPECT_EQ(target->GetBrush(), drawingBrush);
-        EXPECT_EQ(target->GetDrawingBrushOrigin(), PPoint(7.0f, 9.0f));
-        EXPECT_EQ(target->GetDrawingMode(), PDrawingMode::Overlay);
+        const std::array<PRect, 4> frames = {
+            PRect(11.0f, 17.0f, 87.0f, 63.0f),
+            PRect(4.0f, 6.0f, 5.0f, 7.0f),
+            PRect(4.0f, 6.0f, 5.0f, 20.0f),
+            PRect(11.0f, 17.0f, 11.0f, 17.0f)
+        };
+        for (PGUIFrameStyle frameStyle : {PGUIFrameStyle::Recessed, PGUIFrameStyle::Raised, PGUIFrameStyle::Flat})
+        {
+            for (PGUIFrameMode mode : {PGUIFrameMode::Filled, PGUIFrameMode::Transparent})
+            {
+                EXPECT_EQ(target->GetFrameInsets(frameStyle, mode), PRect((frameStyle == PGUIFrameStyle::Flat) ? 1.0f : 2.0f));
+                for (const PBrush& fill : {PBrush::zero, drawingBrush, disabledBrush})
+                {
+                    target->SetBrush(fill);
+                    for (const PRect& frame : frames) {
+                        EXPECT_NO_THROW(target->DrawFrame(frame, frameStyle, mode));
+                    }
+                    EXPECT_EQ(target->GetBrush(), fill);
+                    EXPECT_EQ(target->GetBackgroundBrush(), background);
+                    EXPECT_EQ(target->GetDrawingBrushOrigin(), PPoint(7.0f, 9.0f));
+                    EXPECT_EQ(target->GetBackgroundBrushOrigin(), PPoint(11.0f, 13.0f));
+                    EXPECT_EQ(target->GetColorTransform(), foregroundTransform);
+                    EXPECT_EQ(target->GetDrawingBrushColorTransform(), surfaceTransform);
+                    EXPECT_EQ(target->GetBackgroundColorTransform(), surfaceTransform);
+                    EXPECT_EQ(target->GetFgColor(), foreground);
+                    EXPECT_EQ(target->GetPenWidth(), 3.0f);
+                    EXPECT_EQ(target->GetPenPosition(), PPoint(5.0f, 17.0f));
+                    EXPECT_EQ(target->GetDrawingMode(), PDrawingMode::Overlay);
+                }
+            }
+        }
+        EXPECT_THROW(target->GetFrameInsets(PGUIFrameStyle::Count, PGUIFrameMode::Filled), std::system_error);
+        EXPECT_THROW(target->GetFrameInsets(PGUIFrameStyle::Flat, PGUIFrameMode::Count), std::system_error);
+        EXPECT_THROW(target->DrawFrame(target->GetBounds(), PGUIFrameStyle::Count, PGUIFrameMode::Filled), std::system_error);
+        application.Sync();
+    });
+}
 
+TEST(GUIStyle, ListsKeepTheirChosenBackgroundColorWhenChangingStyle)
+{
+    RunGUITest([](PApplication& application)
+    {
+        Ptr<PMVCListView> list = ptr_new<PMVCListView>("layered_list");
+        list->Hide();
+        ASSERT_TRUE(application.AddView(list, PViewDockType::TopLevelView));
+        PScopeExit removeList([&application, &list] { application.RemoveView(list); });
         EXPECT_EQ(list->GetContentBackground(), PGUIColorID::Background);
-        list->SetContentBackground(PGUIColorID::BackgroundL1);
+        list->SetContentBackground(PGUIColorID::TextBoxBackgroundNormal);
         application.SetGUIStyle(nullptr);
-        EXPECT_EQ(list->GetContentBackground(), PGUIColorID::BackgroundL1);
+        EXPECT_EQ(list->GetContentBackground(), PGUIColorID::TextBoxBackgroundNormal);
         const Ptr<PScrollView> scroller = list->GetChildAt<PScrollView>(size_t(0));
         ASSERT_NE(scroller, nullptr);
-        EXPECT_EQ(scroller->GetScrolledView()->GetBackgroundBrush(), application.GetGUIStyle()->GetBrush(PGUIColorID::BackgroundL1));
+        EXPECT_EQ(scroller->GetScrolledView()->GetBackgroundBrush(), application.GetGUIStyle()->GetBrush(PGUIColorID::TextBoxBackgroundNormal));
+        application.Sync();
+    });
+}
+
+TEST(GUIStyle, ListsKeepExplicitContentBrushesWhenChangingStyleAndCanRestoreColorBindings)
+{
+    RunGUITest([](PApplication& application)
+    {
+        Ptr<PMVCListView> list = ptr_new<PMVCListView>("custom_background_list");
+        list->Hide();
+        ASSERT_TRUE(application.AddView(list, PViewDockType::TopLevelView));
+        PScopeExit removeList([&application, &list] { application.RemoveView(list); });
+        const PBrush solid(PColor(13, 27, 41), &application);
+        for (const PBrush& brush : {solid, PBrush::zero})
+        {
+            list->SetContentBackground(brush);
+            EXPECT_FALSE(list->GetContentBackground().has_value());
+            EXPECT_EQ(list->GetContentBackgroundBrush(), brush);
+            application.SetGUIStyle(nullptr);
+            EXPECT_FALSE(list->GetContentBackground().has_value());
+            EXPECT_EQ(list->GetContentBackgroundBrush(), brush);
+            list->SetContentBackground(PGUIColorID::Background);
+            EXPECT_EQ(list->GetContentBackground(), PGUIColorID::Background);
+            application.SetGUIStyle(nullptr);
+            EXPECT_EQ(list->GetContentBackgroundBrush(), application.GetGUIStyle()->GetBrush(PGUIColorID::Background));
+        }
         application.Sync();
     });
 }

@@ -173,6 +173,10 @@ TEST(SkinnableGUIStyle, StyleColorsRemainAvailableWithAndWithoutBackgroundTextur
             {
                 root.attribute("color_foreground").set_value("#E1D2C3");
                 root.attribute("color_background").set_value("#123456");
+                root.attribute("color_bevel_highlight").set_value("#F1D2B3");
+                root.attribute("color_bevel_light").set_value("#C4A586");
+                root.attribute("color_bevel_dark").set_value("#756453");
+                root.attribute("color_bevel_shadow").set_value("#28190A");
                 if (!textured) {
                     root.remove_attribute("background_texture");
                 }
@@ -180,6 +184,10 @@ TEST(SkinnableGUIStyle, StyleColorsRemainAvailableWithAndWithoutBackgroundTextur
             const PSkinnableGUIStyle style(directory.GetPath(), &application);
             EXPECT_EQ(style.GetColor(PGUIColorID::Foreground), PColor::FromRGB32(0xe1d2c3));
             EXPECT_EQ(style.GetColor(PGUIColorID::Background), PColor::FromRGB32(0x123456));
+            EXPECT_EQ(style.GetColor(PGUIColorID::BevelHighlight), PColor::FromRGB32(0xf1d2b3));
+            EXPECT_EQ(style.GetColor(PGUIColorID::BevelLight), PColor::FromRGB32(0xc4a586));
+            EXPECT_EQ(style.GetColor(PGUIColorID::BevelDark), PColor::FromRGB32(0x756453));
+            EXPECT_EQ(style.GetColor(PGUIColorID::BevelShadow), PColor::FromRGB32(0x28190a));
             const PBrush background = style.GetBrush(PGUIColorID::Background);
             ASSERT_TRUE(background.IsValid());
             EXPECT_EQ(background.GetType(), textured ? PBrushType::Bitmap : PBrushType::Solid);
@@ -195,11 +203,14 @@ TEST(SkinnableGUIStyle, XMLColorTransformsLoadEachNamedEffectAndDefaultToIdentit
 {
     RunGUITest([](PApplication& application)
     {
-        constexpr std::array<std::pair<const char*, PGUIColorTransformID>, 8> TRANSFORM_ATTRIBUTES = {{
+        constexpr std::array<std::pair<const char*, PGUIColorTransformID>, 11> TRANSFORM_ATTRIBUTES = {{
             {"transform_foreground_hovered", PGUIColorTransformID::ForegroundHovered},
             {"transform_foreground_pressed", PGUIColorTransformID::ForegroundPressed},
             {"transform_foreground_selected", PGUIColorTransformID::ForegroundSelected},
             {"transform_foreground_disabled", PGUIColorTransformID::ForegroundDisabled},
+            {"transform_background_l1", PGUIColorTransformID::BackgroundL1},
+            {"transform_background_l2", PGUIColorTransformID::BackgroundL2},
+            {"transform_background_l3", PGUIColorTransformID::BackgroundL3},
             {"transform_background_hovered", PGUIColorTransformID::BackgroundHovered},
             {"transform_background_pressed", PGUIColorTransformID::BackgroundPressed},
             {"transform_background_selected", PGUIColorTransformID::BackgroundSelected},
@@ -1002,10 +1013,11 @@ TEST(SkinnableGUIStyle, MissingXMLAndInvalidTextColorsAreRejected)
         const PPath directory(PStandardPaths::GetPath(PStandardPath::GUI, "Styles/Skinned/Normal/Button/ButtonNormal.png"));
         EXPECT_THROW(PSkinnableGUIStyle(directory, &application), std::system_error);
         PSkinnableGUIStyleTestDirectory paletteDirectory("InvalidPaletteTest");
-        for (const char* attribute : {"color_foreground_disabled", "color_group_label", "color_button_label_checked_disabled",
+        for (const char* attribute : {"color_foreground", "color_group_label", "color_button_label_checked_disabled",
                                      "color_check_box_label_normal", "color_radio_button_label_pressed", "color_tab_label_selected_hovered",
                                      "color_dropdown_text_normal", "color_dropdown_background_editable_disabled"})
         {
+            SCOPED_TRACE(attribute);
             paletteDirectory.WriteFile("Style.xml", [attribute](pugi::xml_node root) { root.remove_attribute(attribute); });
             EXPECT_THROW(PSkinnableGUIStyle(paletteDirectory.GetPath(), &application), std::system_error);
             paletteDirectory.WriteFile("Style.xml", [attribute](pugi::xml_node root) { root.attribute(attribute).set_value("#GGGGGG"); });
@@ -1780,91 +1792,131 @@ TEST(SkinnableGUIStyle, TabViewMetricsAreDataDrivenAndSharedImagesRemainUnchange
     });
 }
 
-TEST(SkinnableGUIStyle, RoundedElementSurfacesRemainSharedAcrossStatesAndViewSizes)
+TEST(SkinnableGUIStyle, FramesKeepCallerBrushesAndImageMappingsAcrossModesAndSizes)
 {
     RunGUITest([](PApplication& application)
     {
-        const std::array<std::pair<PGUIElementStates, PGUIColorID>, 6> APPEARANCES = {{
-            {PGUIElementStates::zero, PGUIColorID::BackgroundL2},
-            {PGUIElementState::Hovered, PGUIColorID::BackgroundHovered},
-            {PGUIElementState::Pressed, PGUIColorID::BackgroundPressed},
-            {PGUIElementState::Selected, PGUIColorID::BackgroundSelected},
-            {PGUIElementState::Selected | PGUIElementState::Hovered, PGUIColorID::BackgroundSelectedHovered},
-            {PGUIElementState::Selected | PGUIElementState::Pressed, PGUIColorID::BackgroundSelectedPressed}
-        }};
-        Ptr<PView> first = ptr_new<PView>("first_element", PViewFlag::WillDraw);
-        Ptr<PView> second = ptr_new<PView>("second_element", PViewFlag::WillDraw);
-        first->Hide();
-        second->Hide();
-        ASSERT_TRUE(application.AddView(first, PViewDockType::TopLevelView));
-        PScopeExit removeFirst([&application, &first] { application.RemoveView(first); });
-        ASSERT_TRUE(application.AddView(second, PViewDockType::TopLevelView));
-        PScopeExit removeSecond([&application, &second] { application.RemoveView(second); });
+        Ptr<PView> target = ptr_new<PView>("skinned_frame", PViewFlag::WillDraw);
+        target->SetFrame(PRect::FromSize(240.0f, 112.0f));
+        target->Hide();
+        ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
+        PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
+        const std::array<PRect, 4> frames = {
+            PRect(11.0f, 17.0f, 187.0f, 97.0f),
+            PRect(23.5f, 29.5f, 119.5f, 77.5f),
+            PRect(4.0f, 6.0f, 5.0f, 7.0f),
+            PRect(4.0f, 6.0f, 5.0f, 30.0f)
+        };
         for (const char* theme : {"Normal", "Dark"})
         {
             const PPath directory(PStandardPaths::GetPath(PStandardPath::GUI, PString::format_string("Styles/Skinned/{}", theme)));
             const Ptr<const PSkinnableGUIStyle> style = ptr_new<PSkinnableGUIStyle>(directory, &application);
             application.SetGUIStyle(style);
-            for (PGUIElementID element : {PGUIElementID::Panel, PGUIElementID::Item})
+            const PBrush background(style->GetColor(PGUIColorID::Background), &application);
+            const PBrush texture = style->GetBrush(PGUIColorID::Background);
+            const PImage image = texture.GetImage();
+            ASSERT_TRUE(image.IsValid());
+            const PImageDescription description = image.GetDescription();
+            const PBrush solid(PColor(13, 27, 41), &application);
+            const PBrush disabled(PBrushStyle::None, &application);
+            const PColorTransform transform = style->GetColorTransform(PGUIColorTransformID::BackgroundSelected);
+            target->SetBackgroundBrush(background);
+            target->SetBackgroundBrushOrigin(PPoint(5.0f, 7.0f));
+            target->SetBrushOrigin(PPoint(11.0f, 13.0f));
+            target->SetDrawingBrushColorTransform(transform);
+            target->SetDrawingMode(PDrawingMode::Overlay);
+            for (PGUIFrameStyle frameStyle : {PGUIFrameStyle::Recessed, PGUIFrameStyle::Raised, PGUIFrameStyle::Flat})
             {
-                for (const auto& [state, backgroundRole] : APPEARANCES)
+                for (PGUIFrameMode mode : {PGUIFrameMode::Filled, PGUIFrameMode::Transparent})
                 {
-                    const PGUIElementAppearance appearance = first->GetElementAppearance(element, state);
-                    const PImage image = appearance.Background.GetImage();
-                    ASSERT_TRUE(image.IsValid());
-                    const PImageDescription description = image.GetDescription();
-                    EXPECT_EQ(image.GetLayoutMode(), PImageLayoutMode::ViewRelative);
-                    EXPECT_EQ(image.GetLayoutSize(), PPoint(1.0f, 1.0f));
-                    EXPECT_EQ(appearance.ContentInsets, PRect(8.0f, 8.0f, 8.0f, 8.0f));
-                    const Ptr<const PBitmap> bitmap = image.GetBitmap();
-                    ASSERT_NE(bitmap, nullptr);
-                    ASSERT_EQ(bitmap->GetColorSpace(), PEColorSpace::RGBA32);
-                    const PBitmapRasterRO raster = bitmap->LockRaster();
-                    const uint32_t* pixels = reinterpret_cast<const uint32_t*>(raster.Get());
-                    const size_t centerX = size_t(bitmap->GetBounds().Width() / 2);
-                    const size_t centerY = size_t(bitmap->GetBounds().Height() / 2);
-                    const size_t stride = size_t(bitmap->GetBytesPerRow()) / sizeof(uint32_t);
-                    EXPECT_EQ(PColor::FromRGB32A(pixels[0]).GetAlpha(), 0);
-                    const PGUIColorID centerRole = (element == PGUIElementID::Panel && state == PGUIElementStates::zero)
-                        ? PGUIColorID::BackgroundL1 : backgroundRole;
-                    EXPECT_EQ(PColor::FromRGB32A(pixels[centerY * stride + centerX]), style->GetColor(centerRole));
-                    first->SetFrame(PRect::FromSize(120.0f, 48.0f));
-                    second->SetFrame(PRect::FromSize(240.0f, 112.0f));
-                    first->SetBackgroundBrushOrigin(PPoint(5.0f, 7.0f));
-                    first->DrawElement(element, first->GetBounds(), state);
-                    second->DrawElement(element, second->GetBounds(), state);
-                    first->SetFrame(PRect::FromSize(176.0f, 80.0f));
-                    first->DrawElement(element, first->GetBounds(), state);
-                    EXPECT_EQ(first->GetBackgroundBrush(), appearance.Background);
-                    EXPECT_EQ(second->GetBackgroundBrush(), appearance.Background);
-                    EXPECT_EQ(first->GetBackgroundBrushOrigin(), first->GetBounds().TopLeft());
-                    EXPECT_EQ(first->GetBackgroundBrush().GetImage(), image);
-                    EXPECT_EQ(second->GetBackgroundBrush().GetImage(), image);
-                    EXPECT_EQ(image.GetDescription(), description);
-                    EXPECT_EQ(second->GetElementAppearance(element, state).ContentInsets, appearance.ContentInsets);
+                    EXPECT_EQ(target->GetFrameInsets(frameStyle, mode), PRect(3.0f));
+                    for (const PBrush& fill : {PBrush::zero, solid, texture, disabled})
+                    {
+                        target->SetBrush(fill);
+                        for (const PRect& frame : frames) {
+                            EXPECT_NO_THROW(target->DrawFrame(frame, frameStyle, mode));
+                        }
+                        EXPECT_EQ(target->GetBrush(), fill);
+                        EXPECT_EQ(target->GetBackgroundBrush(), background);
+                        EXPECT_EQ(target->GetDrawingBrushOrigin(), PPoint(11.0f, 13.0f));
+                        EXPECT_EQ(target->GetBackgroundBrushOrigin(), PPoint(5.0f, 7.0f));
+                        EXPECT_EQ(target->GetDrawingBrushColorTransform(), transform);
+                        EXPECT_EQ(target->GetDrawingMode(), PDrawingMode::Overlay);
+                        EXPECT_EQ(image.GetDescription(), description);
+                    }
                 }
             }
-            const PGUIElementStates selectedPressed(PGUIElementState::Selected, PGUIElementState::Hovered, PGUIElementState::Pressed);
-            const PGUIElementAppearance appearance = first->GetElementAppearance(PGUIElementID::Item, selectedPressed);
-            EXPECT_EQ(appearance.Foreground, style->GetColor(PGUIColorID::ForegroundSelectedPressed));
+            EXPECT_THROW(target->GetFrameInsets(PGUIFrameStyle::Count, PGUIFrameMode::Filled), std::system_error);
+            EXPECT_THROW(target->GetFrameInsets(PGUIFrameStyle::Flat, PGUIFrameMode::Count), std::system_error);
+            EXPECT_THROW(target->DrawFrame(target->GetBounds(), PGUIFrameStyle::Flat, PGUIFrameMode::Count), std::system_error);
         }
         application.Sync();
     });
 }
 
-TEST(SkinnableGUIStyle, ElementSkinsRejectInvalidInsetsAndMissingInteractionStates)
+TEST(SkinnableGUIStyle, FrameArtworkHasTransparentCornersAndNeutralOpaqueCenters)
 {
     RunGUITest([](PApplication& application)
     {
-        PSkinnableGUIStyleTestDirectory directory("InvalidElementsTest");
-        for (const char* insets : {"Rect(-1, 8, 8, 8)", "Rect(8, nan, 8, 8)", "Rect(8, 8, inf, 8)"})
+        for (const char* theme : {"Normal", "Dark"})
         {
-            directory.WriteFile("Elements.xml", [insets](pugi::xml_node root) { root.child("Item").attribute("content_insets").set_value(insets); });
+            const PPath directory(PStandardPaths::GetPath(PStandardPath::GUI, PString::format_string("Styles/Skinned/{}", theme)));
+            const PSkinnableGUIStyle style(directory, &application);
+            for (const char* frameName : {"Recessed", "Raised", "Flat"})
+            {
+                PPath path(directory);
+                path.Append(PString::format_string("Frames/{}.png", frameName));
+                const Ptr<const PBitmap> bitmap = application.LoadBitmap(path);
+                ASSERT_NE(bitmap, nullptr);
+                ASSERT_EQ(bitmap->GetColorSpace(), PEColorSpace::RGBA32);
+                const PBitmapRasterRO raster = bitmap->LockRaster();
+                const uint32_t* pixels = reinterpret_cast<const uint32_t*>(raster.Get());
+                const size_t centerX = size_t(bitmap->GetBounds().Width() / 2);
+                const size_t centerY = size_t(bitmap->GetBounds().Height() / 2);
+                const size_t stride = size_t(bitmap->GetBytesPerRow()) / sizeof(uint32_t);
+                EXPECT_EQ(PColor::FromRGB32A(pixels[0]).GetAlpha(), 0);
+                EXPECT_EQ(PColor::FromRGB32A(pixels[centerY * stride + centerX]), style.GetColor(PGUIColorID::Background));
+            }
+        }
+    });
+}
+
+TEST(SkinnableGUIStyle, FrameInsetsAreIndependentForEachStyleAndMode)
+{
+    RunGUITest([](PApplication& application)
+    {
+        PSkinnableGUIStyleTestDirectory directory("FrameInsetsTest");
+        directory.WriteFile("Frames.xml", [](pugi::xml_node root)
+        {
+            root.child("Raised").attribute("filled_insets").set_value("Rect(8, 9, 10, 11)");
+            root.child("Raised").attribute("transparent_insets").set_value("Rect(12, 13, 14, 15)");
+        });
+        const PSkinnableGUIStyle style(directory.GetPath(), &application);
+        EXPECT_EQ(style.GetFrameInsets(PGUIFrameStyle::Raised, PGUIFrameMode::Filled), PRect(8.0f, 9.0f, 10.0f, 11.0f));
+        EXPECT_EQ(style.GetFrameInsets(PGUIFrameStyle::Raised, PGUIFrameMode::Transparent), PRect(12.0f, 13.0f, 14.0f, 15.0f));
+        EXPECT_EQ(style.GetFrameInsets(PGUIFrameStyle::Recessed, PGUIFrameMode::Filled), PRect(3.0f));
+        EXPECT_EQ(style.GetFrameInsets(PGUIFrameStyle::Flat, PGUIFrameMode::Transparent), PRect(3.0f));
+    });
+}
+
+TEST(SkinnableGUIStyle, FrameSkinsRejectInvalidInsetsAndMissingDefinitions)
+{
+    RunGUITest([](PApplication& application)
+    {
+        PSkinnableGUIStyleTestDirectory directory("InvalidFramesTest");
+        for (const char* attribute : {"filled_insets", "transparent_insets"})
+        {
+            for (const char* insets : {"Rect(-1, 8, 8, 8)", "Rect(8, nan, 8, 8)", "Rect(8, 8, inf, 8)"})
+            {
+                directory.WriteFile("Frames.xml", [attribute, insets](pugi::xml_node root) { root.child("Raised").attribute(attribute).set_value(insets); });
+                EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+            }
+            directory.WriteFile("Frames.xml", [attribute](pugi::xml_node root) { root.child("Raised").remove_attribute(attribute); });
             EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
         }
-        directory.WriteFile("Elements.xml", [](pugi::xml_node root) { root.child("Item").remove_child("SelectedPressed"); });
+        directory.WriteFile("Frames.xml", [](pugi::xml_node root) { root.remove_child("Flat"); });
         EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
-        directory.WriteFile("Elements.xml");
+        directory.WriteFile("Frames.xml");
         EXPECT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
     });
 }

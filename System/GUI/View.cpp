@@ -147,15 +147,7 @@ uint32_t PView::GetInstanceCount()
 ///////////////////////////////////////////////////////////////////////////////
 
 PView::PView(const PString& name, PViewFlags flags)
-    : PViewBase(
-        name,
-        PRect(),
-        PPoint(),
-        flags,
-        PViewHitMode::HitTest,
-        0,
-        1.0f,
-        PColor(0, 0, 0))
+    : PViewBase(name, PRect(), PPoint(), flags, PViewHitMode::HitTest, 0, 1.0f)
 {
     ++s_InstanceCount;
 }
@@ -178,14 +170,14 @@ static PSizeOverride GetSizeOverride(pugi::xml_attribute absoluteAttr, pugi::xml
 ///////////////////////////////////////////////////////////////////////////////
 
 PView::PView(PViewFactoryContext& context, const pugi::xml_node& xmlData)
-    : PViewBase(xmlData.attribute("name").value(),
-               PRect(),
-               PPoint(),
-               context.GetFlagsAttribute<PViewFlags>(xmlData, PVIEW_FLAG_MAP, "flags", PViewFlags::zero),
-               context.GetAttribute(xmlData, "hit_mode", PViewHitMode::HitTest),
-               0,
-               1.0f,
-                             PColor(0, 0, 0))
+    : PViewBase(
+        xmlData.attribute("name").value(),
+        PRect(),
+        PPoint(),
+        context.GetFlagsAttribute<PViewFlags>(xmlData, PVIEW_FLAG_MAP, "flags", PViewFlags::zero),
+        context.GetAttribute(xmlData, "hit_mode", PViewHitMode::HitTest),
+        0,
+        1.0f)
 {
     SetHAlignment(context.GetAttribute(xmlData, "h_alignment", PAlignment::Center));
     SetVAlignment(context.GetAttribute(xmlData, "v_alignment", PAlignment::Center));
@@ -295,15 +287,7 @@ PView::PView(PViewFactoryContext& context, const pugi::xml_node& xmlData)
 ///////////////////////////////////////////////////////////////////////////////
 
 PView::PView(handler_id serverHandle, const PString& name, const PRect& frame)
-    : PViewBase(
-        name,
-        frame,
-        PPoint(),
-        PViewFlag::Eavesdropper | PViewFlag::WillDraw,
-        PViewHitMode::HitTest,
-        0,
-        1.0f,
-        PColor(0))
+    : PViewBase(name, frame, PPoint(), PViewFlag::Eavesdropper | PViewFlag::WillDraw, PViewHitMode::HitTest, 0, 1.0f)
 {
     m_ServerHandle = serverHandle;
     ++s_InstanceCount;
@@ -358,19 +342,6 @@ const PGUIStyle* PView::GetStyle() const
 {
     PApplication* application = GetApplication();
     return (application != nullptr) ? application->GetGUIStyle() : nullptr;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-PGUIElementAppearance PView::GetElementAppearance(PGUIElementID element, PGUIElementStates state) const
-{
-    const PGUIStyle* style = GetStyle();
-    if (style == nullptr) {
-        PERROR_THROW_CODE(PErrorCode::NOENT);
-    }
-    return style->GetElementAppearance(element, state);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1640,6 +1611,17 @@ void PView::FillRect(const PRect& rect, const PBrush& brush)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void PView::FillRect(const PRect& rect, const PBrush& brush, const PRect& brushFrame)
+{
+    if (brush.IsValid()) {
+        Post<ASViewFillRectBrushFrame>(rect, GetServerBrushData(brush), brushFrame);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PView::EraseRect(const PRect& rect)
 {
     Post<ASViewEraseRect>(rect);
@@ -1921,13 +1903,26 @@ void PView::DrawFrame( const PRect& rect, uint32_t syleFlags)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PView::DrawElement(PGUIElementID element, const PRect& updateRect, PGUIElementStates state)
+void PView::DrawFrame(const PRect& frame, PGUIFrameStyle frameStyle, PGUIFrameMode mode)
 {
     const PGUIStyle* style = GetStyle();
     if (style == nullptr) {
         PERROR_THROW_CODE(PErrorCode::NOENT);
     }
-    style->DrawElement(*this, element, updateRect, state);
+    style->DrawFrame(*this, frame, frameStyle, mode);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+PRect PView::GetFrameInsets(PGUIFrameStyle frameStyle, PGUIFrameMode mode) const
+{
+    const PGUIStyle* style = GetStyle();
+    if (style == nullptr) {
+        PERROR_THROW_CODE(PErrorCode::NOENT);
+    }
+    return style->GetFrameInsets(frameStyle, mode);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

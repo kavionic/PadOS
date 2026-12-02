@@ -11,7 +11,7 @@
 #include <utility>
 
 #include <GUI/ColorTransform.h>
-#include <GUI/Style/GUIElementAppearance.h>
+#include <GUI/GUIDefines.h>
 #include <GUI/Style/ViewRenderer.h>
 
 enum class PGUIColorID : uint8_t
@@ -20,21 +20,11 @@ enum class PGUIColorID : uint8_t
     Foreground,
     // Flat background color; the corresponding brush may be textured.
     Background,
-    BackgroundL1,
-    BackgroundL2,
-    BackgroundL3,
-    ElementBorder,
-    BackgroundHovered,
-    BackgroundPressed,
-    BackgroundSelected,
-    BackgroundSelectedHovered,
-    BackgroundSelectedPressed,
-    ForegroundHovered,
-    ForegroundPressed,
-    ForegroundSelected,
-    ForegroundSelectedHovered,
-    ForegroundSelectedPressed,
-    ForegroundDisabled,
+    FrameBorder,
+    BevelHighlight,
+    BevelLight,
+    BevelDark,
+    BevelShadow,
     GroupLabel,
 
     ButtonLabelNormal,
@@ -104,6 +94,10 @@ enum class PGUIColorTransformID : uint8_t
     ForegroundPressed,
     ForegroundSelected,
     ForegroundDisabled,
+    // Each level transforms Background directly; levels are not cumulative.
+    BackgroundL1,
+    BackgroundL2,
+    BackgroundL3,
     BackgroundHovered,
     BackgroundPressed,
     BackgroundSelected,
@@ -125,11 +119,12 @@ public:
     // Unconfigured effects are identity. Renderers choose where to apply and compose them.
     const PColorTransform& GetColorTransform(PGUIColorTransformID transformID) const { return m_ColorTransforms[std::to_underlying(transformID)]; }
 
-    virtual PGUIElementAppearance GetElementAppearance(PGUIElementID element, PGUIElementStates state = PGUIElementStates::zero) const;
+    // Insets reserve the border band. Transparent frames leave the inner rectangle untouched.
+    virtual PRect GetFrameInsets(PGUIFrameStyle frameStyle, PGUIFrameMode mode) const;
 
-    // Elements occupy the target bounds; updateRect only limits repainting.
-    // Bind the appearance background when state changes, before child repaints.
-    virtual void DrawElement(PView& target, PGUIElementID element, const PRect& updateRect, PGUIElementStates state = PGUIElementStates::zero) const;
+    // Filled frames use the current drawing brush inside the border, or the style's default fill when no brush is selected.
+    // The frame does not change persistent background bindings or drawing properties.
+    virtual void DrawFrame(PView& target, const PRect& frame, PGUIFrameStyle frameStyle, PGUIFrameMode mode) const;
 
     static Ptr<const PViewRenderer> CreateDefaultRenderer(PGUIComponentID componentID);
 
@@ -147,18 +142,6 @@ public:
     }
 
 protected:
-    static constexpr std::array<PGUIElementStates, 6> ELEMENT_STATES = {
-        PGUIElementStates::zero,
-        PGUIElementState::Hovered,
-        PGUIElementState::Pressed,
-        PGUIElementState::Selected,
-        PGUIElementState::Selected | PGUIElementState::Hovered,
-        PGUIElementState::Selected | PGUIElementState::Pressed
-    };
-
-    // Pressed takes precedence over hovered; selection remains independent.
-    static size_t GetElementStateIndex(PGUIElementStates state);
-
     // Configure colors, optional brushes and transforms during construction, before the style is installed.
     void SetColor(PGUIColorID colorID, PColor color) { m_Colors[std::to_underlying(colorID)] = color; }
     void SetBrush(PGUIColorID colorID, PBrush brush) { m_Brushes[std::to_underlying(colorID)] = std::move(brush); }

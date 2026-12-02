@@ -951,6 +951,54 @@ TEST_F(DisplayResourceTest, RelativeImagesRetainTheSelectedViewsSize)
     }
 }
 
+TEST_F(DisplayResourceTest, ReferenceFrameChangesReuseTheImageAndRestoreEarlierSampling)
+{
+    m_Pixels = {PColor(0, 0, 0).GetColor32(), PColor(200, 100, 40).GetColor32(), PColor(0, 0, 0).GetColor32(), PColor(200, 100, 40).GetColor32()};
+    const PDriverResourceID bitmap = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(m_Source, false);
+    m_Image.LayoutMode = PImageLayoutMode::ViewRelative;
+    m_Image.LayoutSize = PPoint(1, 1);
+    const PDriverResourceID image = m_Driver->Request<decltype(PDisplayDeviceControl::CreateImage)>(bitmap, m_Image);
+    const PDisplayBrushBinding original = MakeImageBinding(image);
+    m_Driver->SelectBrush(std::span(&original, 1));
+    QueueBrushFill(PIRect(0, 0, 4, 1));
+    const PDisplayBrushBinding smaller = MakeImageBinding(image, PIPoint(1, 0), PIPoint(2, 2));
+    m_Driver->SelectBrush(std::span(&smaller, 1));
+    QueueBrushFill(PIRect(0, 1, 4, 2));
+    const PDisplayBrushBinding larger = MakeImageBinding(image, PIPoint(0, 0), PIPoint(8, 4));
+    m_Driver->SelectBrush(std::span(&larger, 1));
+    QueueBrushFill(PIRect(0, 2, 2, 3));
+    QueueBrushFill(PIRect(2, 2, 4, 3));
+    m_Driver->SelectBrush(std::span(&original, 1));
+    QueueBrushFill(PIRect(0, 3, 4, 4));
+    m_Driver->Submit();
+    const std::array<PColor, 4> stretched = {PColor(0, 0, 0), PColor(50, 25, 10), PColor(150, 75, 30), PColor(200, 100, 40)};
+    const std::array<PColor, 4> wide = {PColor(0, 0, 0), PColor(0, 0, 0), PColor(25, 13, 5), PColor(75, 38, 15)};
+    for (size_t column = 0; column < 4; ++column)
+    {
+        EXPECT_EQ(m_Driver->GetPixels()[column], stretched[column].GetColor32());
+        EXPECT_EQ(m_Driver->GetPixels()[4 + column], m_Pixels[(column + 1) % 2]);
+        EXPECT_EQ(m_Driver->GetPixels()[8 + column], wide[column].GetColor32());
+        EXPECT_EQ(m_Driver->GetPixels()[12 + column], stretched[column].GetColor32());
+    }
+}
+
+TEST_F(DisplayResourceTest, AbsoluteImageFrameSizesDoNotChangeTextureScale)
+{
+    m_Pixels = {PColor(10, 20, 30).GetColor32(), PColor(80, 100, 120).GetColor32(), PColor(10, 20, 30).GetColor32(), PColor(80, 100, 120).GetColor32()};
+    const PDriverResourceID bitmap = m_Driver->Request<decltype(PDisplayDeviceControl::CreateBitmap)>(m_Source, false);
+    const PDriverResourceID image = m_Driver->Request<decltype(PDisplayDeviceControl::CreateImage)>(bitmap, m_Image);
+    for (int32_t row = 0; row < 4; ++row)
+    {
+        const PDisplayBrushBinding binding = MakeImageBinding(image, PIPoint(1, 0), PIPoint(2 + row * 3, 3 + row * 2));
+        m_Driver->SelectBrush(std::span(&binding, 1));
+        QueueBrushFill(PIRect(0, row, 4, row + 1));
+    }
+    m_Driver->Submit();
+    for (size_t index = 0; index < m_Driver->GetPixels().size(); ++index) {
+        EXPECT_EQ(m_Driver->GetPixels()[index], m_Pixels[(index + 1) % 2]);
+    }
+}
+
 TEST_F(DisplayResourceTest, SharedRelativeImagesKeepEachSelectedOwnersReferenceSize)
 {
     m_Source.ColorSpace = PEColorSpace::RGBA32;

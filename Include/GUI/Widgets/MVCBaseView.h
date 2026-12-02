@@ -10,6 +10,7 @@
 
 
 #include <functional>
+#include <optional>
 #include <tuple>
 
 #include <GUI/Style/GUIStyle.h>
@@ -63,7 +64,11 @@ public:
     virtual void OnLayoutChanged() override;
 
     void SetContentBackground(PGUIColorID colorID);
-    PGUIColorID GetContentBackground() const noexcept { return m_ContentBackground; }
+    void SetContentBackground(const PBrush& brush);
+
+    // Returns std::nullopt when an explicit content brush is assigned.
+    std::optional<PGUIColorID> GetContentBackground() const noexcept { return m_ContentBackground; }
+    PBrush GetContentBackgroundBrush() const { return m_ContentView->GetBackgroundBrush(); }
 
     virtual void Clear() = 0;
 
@@ -153,7 +158,7 @@ private:
     void SlotContentViewPointerCancel(PView* view, PPointerID pointerID, const PPoint& position, const PPointerEvent& motionEvent, PEventPhase phase);
 
     Ptr<PScrollView>         m_ScrollView;
-    PGUIColorID             m_ContentBackground = PGUIColorID::Background;
+    std::optional<PGUIColorID> m_ContentBackground = PGUIColorID::Background;
 
     std::set<size_t>        m_SelectedItems;
     size_t                  m_HighlightedItem = INVALID_INDEX;

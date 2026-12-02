@@ -246,8 +246,8 @@ public:
     // Load Style.xml, widget XML files and their assets for this instance.
     explicit PSkinnableGUIStyle(const PPath& directory, PApplication* application = nullptr);
 
-    virtual PGUIElementAppearance GetElementAppearance(PGUIElementID element, PGUIElementStates state = PGUIElementStates::zero) const override;
-    virtual void DrawElement(PView& target, PGUIElementID element, const PRect& updateRect, PGUIElementStates state = PGUIElementStates::zero) const override;
+    virtual PRect GetFrameInsets(PGUIFrameStyle frameStyle, PGUIFrameMode mode) const override;
+    virtual void DrawFrame(PView& target, const PRect& frame, PGUIFrameStyle frameStyle, PGUIFrameMode mode) const override;
 
     static PString GetName();
     static std::vector<PGUIStyleVariantInfo> GetVariants();
@@ -274,7 +274,7 @@ private:
     void LoadStyle(const PPath& directory, PApplication* application);
     void LoadPalette(const pugi::xml_node& root);
     void LoadColorTransforms(const pugi::xml_node& root);
-    void LoadElements(const PPath& directory, PApplication* application);
+    void LoadFrames(const PPath& directory, PApplication* application);
     static PButtonSkin LoadButtonSkin(const PPath& directory, PApplication* application);
     static PCheckBoxSkin LoadCheckBoxSkin(const PPath& directory, PApplication* application);
     static PRadioButtonSkin LoadRadioButtonSkin(const PPath& directory, PApplication* application);
@@ -305,5 +305,6 @@ private:
         const PPoint& imageSize = PPoint(1.0f),
         PImageLayoutMode imageLayout = PImageLayoutMode::ViewRelative);
 
-    std::array<std::array<PGUIElementAppearance, ELEMENT_STATES.size()>, std::to_underlying(PGUIElementID::Count)> m_Elements;
+    std::array<PBrush, std::to_underlying(PGUIFrameStyle::Count)> m_FrameBrushes;
+    std::array<std::array<PRect, std::to_underlying(PGUIFrameMode::Count)>, std::to_underlying(PGUIFrameStyle::Count)> m_FrameInsets;
 };

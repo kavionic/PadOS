@@ -102,7 +102,7 @@ PSkinnableGUIStyle::PSkinnableGUIStyle(const PPath& directory, PApplication* app
         PERROR_THROW_CODE(PErrorCode::NOENT);
     }
     LoadStyle(directory, application);
-    LoadElements(directory, application);
+    LoadFrames(directory, application);
     const PBrush background = GetBrush(PGUIColorID::Background);
     const PButtonSkin buttonSkin = LoadButtonSkin(directory, application);
     const PCheckBoxSkin checkBoxSkin = LoadCheckBoxSkin(directory, application);
@@ -173,28 +173,49 @@ PSkinnableGUIStyle::PSkinnableGUIStyle(const PPath& directory, PApplication* app
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PGUIElementAppearance PSkinnableGUIStyle::GetElementAppearance(PGUIElementID element, PGUIElementStates state) const
+PRect PSkinnableGUIStyle::GetFrameInsets(PGUIFrameStyle frameStyle, PGUIFrameMode mode) const
 {
-    const size_t elementIndex = std::to_underlying(element);
-    if (elementIndex >= m_Elements.size()) {
+    if (std::to_underlying(frameStyle) >= m_FrameInsets.size() || std::to_underlying(mode) >= std::to_underlying(PGUIFrameMode::Count)) {
         PERROR_THROW_CODE(PErrorCode::INVAL);
     }
-    return m_Elements[elementIndex][GetElementStateIndex(state)];
+    return m_FrameInsets[std::to_underlying(frameStyle)][std::to_underlying(mode)];
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PSkinnableGUIStyle::DrawElement(PView& target, PGUIElementID element, const PRect& updateRect, PGUIElementStates state) const
+void PSkinnableGUIStyle::DrawFrame(PView& target, const PRect& frame, PGUIFrameStyle frameStyle, PGUIFrameMode mode) const
 {
-    const PRect damage = target.GetBounds() & updateRect;
-    if (damage.IsValid())
+    const PRect insets = GetFrameInsets(frameStyle, mode);
+    const PRect bounds = frame;
+    if (!bounds.IsValid()) {
+        return;
+    }
+    const PBrush& brush = m_FrameBrushes[std::to_underlying(frameStyle)];
+    const PBrush fill = target.GetBrush();
+    const bool useDefaultFill = !fill.IsValid() || fill.GetStyle() == PBrushStyle::None;
+    const PRect content = bounds.GetResized(insets.left, insets.top, -insets.right, -insets.bottom);
+    if ((mode == PGUIFrameMode::Filled && useDefaultFill) || !content.IsValid())
     {
-        target.SetBackgroundBrush(GetElementAppearance(element, state).Background);
-        target.SetBackgroundBrushOrigin(target.GetBounds().TopLeft());
-        // Erasing includes the frame and composes transparent corners with ancestors.
-        target.EraseRect(damage);
+        target.FillRect(bounds, brush, bounds);
+        return;
+    }
+    // Every band uses the full frame mapping, independent of damage and the other bands.
+    const std::array<PRect, 4> bands = {
+        PRect(bounds.left, bounds.top, bounds.right, content.top),
+        PRect(bounds.left, content.bottom, bounds.right, bounds.bottom),
+        PRect(bounds.left, content.top, content.left, content.bottom),
+        PRect(content.right, content.top, bounds.right, content.bottom)
+    };
+    for (const PRect& band : bands)
+    {
+        if (band.IsValid()) {
+            target.FillRect(band, brush, bounds);
+        }
+    }
+    if (mode == PGUIFrameMode::Filled) {
+        target.FillRect(content, fill);
     }
 }
 
@@ -578,21 +599,11 @@ void PSkinnableGUIStyle::LoadPalette(const pugi::xml_node& root)
 {
     SetColor(PGUIColorID::Foreground, ParseSkinAttribute<PColor>(root, "color_foreground"));
     SetColor(PGUIColorID::Background, ParseSkinAttribute<PColor>(root, "color_background"));
-    SetColor(PGUIColorID::BackgroundL1, ParseSkinAttribute<PColor>(root, "color_background_l1"));
-    SetColor(PGUIColorID::BackgroundL2, ParseSkinAttribute<PColor>(root, "color_background_l2"));
-    SetColor(PGUIColorID::BackgroundL3, ParseSkinAttribute<PColor>(root, "color_background_l3"));
-    SetColor(PGUIColorID::ElementBorder, ParseSkinAttribute<PColor>(root, "color_element_border"));
-    SetColor(PGUIColorID::BackgroundHovered, ParseSkinAttribute<PColor>(root, "color_background_hovered"));
-    SetColor(PGUIColorID::BackgroundPressed, ParseSkinAttribute<PColor>(root, "color_background_pressed"));
-    SetColor(PGUIColorID::BackgroundSelected, ParseSkinAttribute<PColor>(root, "color_background_selected"));
-    SetColor(PGUIColorID::BackgroundSelectedHovered, ParseSkinAttribute<PColor>(root, "color_background_selected_hovered"));
-    SetColor(PGUIColorID::BackgroundSelectedPressed, ParseSkinAttribute<PColor>(root, "color_background_selected_pressed"));
-    SetColor(PGUIColorID::ForegroundHovered, ParseSkinAttribute<PColor>(root, "color_foreground_hovered"));
-    SetColor(PGUIColorID::ForegroundPressed, ParseSkinAttribute<PColor>(root, "color_foreground_pressed"));
-    SetColor(PGUIColorID::ForegroundSelected, ParseSkinAttribute<PColor>(root, "color_foreground_selected"));
-    SetColor(PGUIColorID::ForegroundSelectedHovered, ParseSkinAttribute<PColor>(root, "color_foreground_selected_hovered"));
-    SetColor(PGUIColorID::ForegroundSelectedPressed, ParseSkinAttribute<PColor>(root, "color_foreground_selected_pressed"));
-    SetColor(PGUIColorID::ForegroundDisabled, ParseSkinAttribute<PColor>(root, "color_foreground_disabled"));
+    SetColor(PGUIColorID::FrameBorder, ParseSkinAttribute<PColor>(root, "color_frame_border"));
+    SetColor(PGUIColorID::BevelHighlight, ParseSkinAttribute<PColor>(root, "color_bevel_highlight"));
+    SetColor(PGUIColorID::BevelLight, ParseSkinAttribute<PColor>(root, "color_bevel_light"));
+    SetColor(PGUIColorID::BevelDark, ParseSkinAttribute<PColor>(root, "color_bevel_dark"));
+    SetColor(PGUIColorID::BevelShadow, ParseSkinAttribute<PColor>(root, "color_bevel_shadow"));
     SetColor(PGUIColorID::GroupLabel, ParseSkinAttribute<PColor>(root, "color_group_label"));
     SetColor(PGUIColorID::ButtonLabelNormal, ParseSkinAttribute<PColor>(root, "color_button_label_normal"));
     SetColor(PGUIColorID::ButtonLabelHovered, ParseSkinAttribute<PColor>(root, "color_button_label_hovered"));
@@ -659,6 +670,9 @@ void PSkinnableGUIStyle::LoadColorTransforms(const pugi::xml_node& root)
         "transform_foreground_pressed",
         "transform_foreground_selected",
         "transform_foreground_disabled",
+        "transform_background_l1",
+        "transform_background_l2",
+        "transform_background_l3",
         "transform_background_hovered",
         "transform_background_pressed",
         "transform_background_selected",
@@ -676,36 +690,32 @@ void PSkinnableGUIStyle::LoadColorTransforms(const pugi::xml_node& root)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PSkinnableGUIStyle::LoadElements(const PPath& directory, PApplication* application)
+void PSkinnableGUIStyle::LoadFrames(const PPath& directory, PApplication* application)
 {
     PPath path(directory);
-    path.Append("Elements.xml");
+    path.Append("Frames.xml");
     PXMLDocument document;
     if (!document.Load(path.GetPath())) {
-        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, PString::format_string("Unable to load elements '{}'", path.GetPath()));
+        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, PString::format_string("Unable to load frames '{}'", path.GetPath()));
     }
     const pugi::xml_node root = document.GetDocumentElement();
-    if (std::string_view(root.name()) != "Elements") {
-        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Elements.xml must have an Elements root element");
+    if (std::string_view(root.name()) != "Frames") {
+        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Frames.xml must have a Frames root element");
     }
-    static constexpr std::array<const char*, std::to_underlying(PGUIElementID::Count)> ELEMENT_NAMES = {"Panel", "Item"};
-    static constexpr std::array<const char*, ELEMENT_STATES.size()> APPEARANCE_NAMES = {
-        "Normal", "Hovered", "Pressed", "Selected", "SelectedHovered", "SelectedPressed"
-    };
-    for (size_t elementIndex = 0; elementIndex < ELEMENT_NAMES.size(); ++elementIndex)
+    static constexpr std::array<const char*, std::to_underlying(PGUIFrameStyle::Count)> FRAME_NAMES = {"Recessed", "Raised", "Flat"};
+    static constexpr std::array<const char*, std::to_underlying(PGUIFrameMode::Count)> INSET_NAMES = {"filled_insets", "transparent_insets"};
+    for (size_t frameIndex = 0; frameIndex < FRAME_NAMES.size(); ++frameIndex)
     {
-        const pugi::xml_node node = root.child(ELEMENT_NAMES[elementIndex]);
-        const PRect insets = ParseSkinAttribute<PRect>(node, "content_insets");
-        if (!PMath::is_finite(insets.left) || !PMath::is_finite(insets.top) || !PMath::is_finite(insets.right) || !PMath::is_finite(insets.bottom)
-            || insets.left < 0.0f || insets.top < 0.0f || insets.right < 0.0f || insets.bottom < 0.0f) {
-            PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Element content insets must be finite and nonnegative");
-        }
-        for (size_t stateIndex = 0; stateIndex < ELEMENT_STATES.size(); ++stateIndex)
+        const pugi::xml_node node = root.child(FRAME_NAMES[frameIndex]);
+        m_FrameBrushes[frameIndex] = LoadAppearance(node, directory, application).Background;
+        for (size_t modeIndex = 0; modeIndex < INSET_NAMES.size(); ++modeIndex)
         {
-            PGUIElementAppearance& appearance = m_Elements[elementIndex][stateIndex];
-            appearance = PGUIStyle::GetElementAppearance(PGUIElementID(elementIndex), ELEMENT_STATES[stateIndex]);
-            appearance.Background = LoadAppearance(node.child(APPEARANCE_NAMES[stateIndex]), directory, application).Background;
-            appearance.ContentInsets = insets;
+            const PRect insets = ParseSkinAttribute<PRect>(node, INSET_NAMES[modeIndex]);
+            if (!PMath::is_finite(insets.left) || !PMath::is_finite(insets.top) || !PMath::is_finite(insets.right) || !PMath::is_finite(insets.bottom)
+                || insets.left < 0.0f || insets.top < 0.0f || insets.right < 0.0f || insets.bottom < 0.0f) {
+                PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Frame content insets must be finite and nonnegative");
+            }
+            m_FrameInsets[frameIndex][modeIndex] = insets;
         }
     }
 }

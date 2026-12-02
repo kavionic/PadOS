@@ -85,6 +85,7 @@ ServerApplication::ServerApplication(ApplicationServer* server, const PString& n
     RegisterRemoteSignal(&RSViewDrawRect,               &ServerApplication::SlotViewDrawRect);
     RegisterRemoteSignal(&RSViewFillRect,               &ServerApplication::SlotViewFillRect);
     RegisterRemoteSignal(&RSViewFillRectBrush,          &ServerApplication::SlotViewFillRectBrush);
+    RegisterRemoteSignal(&RSViewFillRectBrushFrame,     &ServerApplication::SlotViewFillRectBrushFrame);
     RegisterRemoteSignal(&RSViewFillCircle,             &ServerApplication::SlotViewFillCircle);
     RegisterRemoteSignal(&RSViewDrawEllipse,            &ServerApplication::SlotViewDrawEllipse);
     RegisterRemoteSignal(&RSViewDrawPie,                &ServerApplication::SlotViewDrawPie);

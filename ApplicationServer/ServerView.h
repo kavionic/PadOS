@@ -141,6 +141,7 @@ public:
     
     void        FillRect(const PRect& rect, PColor color);
     void        FillRect(const PRect& rect, const PServerBrush& brush);
+    void        FillRect(const PRect& rect, const PServerBrush& brush, const PRect& brushFrame);
     void        EraseRect(const PRect& rect);
     void        FillCircle(const PPoint& position, float radius);
     void        FillTriangle(const PPoint& pos1, const PPoint& pos2, const PPoint& pos3);
@@ -211,7 +212,8 @@ private:
         PServerBrushState& state,
         const PServerBrushBinding& binding,
         const PServerBrushState* base,
-        const PColorTransform& colorTransform) const;
+        const PColorTransform& colorTransform,
+        const PIRect* brushFrame = nullptr) const;
     void                        BackgroundBrushChanged();
     void                        MarkBackgroundBrushes();
     void                        InvalidateResizedBackground(const PIPoint& previousSize, const PIPoint& newSize);

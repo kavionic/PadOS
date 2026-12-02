@@ -363,7 +363,7 @@ PServerView::PServerView(
     const PPoint& backgroundBrushOrigin,
     const PPoint& drawingBrushOrigin
 )
-    : PViewBase(name, frame, scrollOffset, flags, hitMode, hideCount, penWidth, fgColor, capStyle, jointStyle, miterLimit, dashPattern, dashOffset)
+    : PViewBase(name, frame, scrollOffset, flags, hitMode, hideCount, penWidth, capStyle, jointStyle, miterLimit, dashPattern, dashOffset)
     , m_Bitmap(bitmap)
     , m_DockType(dockType)
     , m_Font(std::move(font))
@@ -1928,6 +1928,34 @@ void PServerView::FillRect(const PRect& rect, const PServerBrush& brush)
     if (brush.GetData().Style != PBrushStyle::None) {
         FillResolvedRect(rect, GetDrawingBrushState(brush));
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::FillRect(const PRect& rect, const PServerBrush& brush, const PRect& brushFrame)
+{
+    if (brush.GetData().Style != PBrushStyle::TexturePattern)
+    {
+        FillRect(rect, brush);
+        return;
+    }
+
+    // Rasterize the layout before clipping so every fill uses the same mapping.
+    const PIRect rasterFrame(brushFrame + m_ScrollOffset);
+    if (!rasterFrame.IsValid()) {
+        return;
+    }
+    const PIRect screenFrame = rasterFrame + PIPoint(m_ScreenPos);
+
+    // Reuse layer storage without allowing this call's mapping to satisfy the
+    // persistent drawing-brush cache on a subsequent ordinary draw.
+    m_DrawingCacheGeneration = 0;
+    const PServerBrushBinding binding{brush, {}};
+    const PServerBrushState* base = brush.IsOpaque() ? nullptr : &GetBackgroundBrushState();
+    ResolveBrushState(m_DrawingBrushState, binding, base, m_DrawingBrushColorTransform, &screenFrame);
+    FillResolvedRect(rect, m_DrawingBrushState);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -4225,8 +4253,8 @@ bool PServerView::BrushCoversView(const PServerBrushBinding& binding) const
 ///////////////////////////////////////////////////////////////////////////////
 /// Collapse constant layers once. Patterned compositions retain immutable
 /// brush values alongside their original screen-space sampling rectangles.
-/// The selecting view supplies the reference size; inherited layers keep
-/// their owner's prepared mapping through scrolling and clipping.
+/// The view or an explicit drawing frame supplies the reference size;
+/// inherited layers keep their owner's mapping through scrolling and clipping.
 /// 
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
@@ -4235,7 +4263,8 @@ void PServerView::ResolveBrushState(
     PServerBrushState& state,
     const PServerBrushBinding& binding,
     const PServerBrushState* base,
-    const PColorTransform& colorTransform) const
+    const PColorTransform& colorTransform,
+    const PIRect* brushFrame) const
 {
     state.Layers.clear();
     state.Color = (base != nullptr) ? base->Color : PColor(255, 255, 255);
@@ -4265,9 +4294,9 @@ void PServerView::ResolveBrushState(
     {
         state.Layers.push_back({PServerBrush(state.Color), {}, {}});
     }
-    const PIPoint origin(binding.Origin + m_ScrollOffset + m_ScreenPos);
-    const PIPoint viewSize = GetIFrame().Size();
-    const PIPoint referenceSize(std::max<int32_t>(0, viewSize.x), std::max<int32_t>(0, viewSize.y));
+    const PIPoint origin = (brushFrame != nullptr) ? brushFrame->TopLeft() : PIPoint(binding.Origin + m_ScrollOffset + m_ScreenPos);
+    const PIPoint layoutSize = (brushFrame != nullptr) ? brushFrame->Size() : GetIFrame().Size();
+    const PIPoint referenceSize(std::max<int32_t>(0, layoutSize.x), std::max<int32_t>(0, layoutSize.y));
     const PIPoint size = (data.Style == PBrushStyle::TexturePattern)
         ? PBrushUtils::TileSize(data, binding.Brush.GetImage()->GetDescription(), referenceSize) : PIPoint(0, 0);
     state.Layers.push_back({binding.Brush, PBrushUtils::TileBounds(origin, size), referenceSize, colorTransform});

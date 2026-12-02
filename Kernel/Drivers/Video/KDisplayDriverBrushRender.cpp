@@ -433,7 +433,7 @@ void KDisplayDriver::ScaleRectTransformed(
 ///////////////////////////////////////////////////////////////////////////////
 /// Sample the resolved background in destination coordinates, preserving the
 /// brush mapping when clipped. Render into fixed-capacity blocks and pass each
-/// completed block to the destination-specific writer.
+/// completed block to the RAM writer.
 /// 
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
@@ -458,68 +458,6 @@ void KDisplayDriver::FillBrushRect(PDisplayBitmap* bitmap, const PIRect& bounds)
             WriteBrushBlock(bitmap, block, std::span(m_BrushPixels).first(rowWidth * size_t(height)));
         }
         top += height;
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// Write an already-composited block to RAM using a compile-time pixel format.
-/// Convert visible colors without reading destination pixels; zero-alpha
-/// entries are skip markers and leave the destination unchanged.
-/// 
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-template<PEColorSpace COLOR_SPACE>
-static void WriteBrushPixels(PDisplayBitmap& bitmap, const PIRect& bounds, std::span<const PColor> pixels)
-{
-    size_t index = 0;
-    for (int32_t y = bounds.top; y < bounds.bottom; ++y)
-    {
-        uint8_t* row = bitmap.Raster + size_t(y) * bitmap.BytesPerLine;
-        for (int32_t x = bounds.left; x < bounds.right; ++x)
-        {
-            const PColor color = pixels[index++];
-            if (color.GetAlpha() != 0)
-            {
-                if constexpr (COLOR_SPACE == PEColorSpace::RGB15) {
-                    reinterpret_cast<uint16_t*>(row)[x] = color.GetColor15();
-                } else if constexpr (COLOR_SPACE == PEColorSpace::RGB16) {
-                    reinterpret_cast<uint16_t*>(row)[x] = color.GetColor16();
-                } else {
-                    reinterpret_cast<uint32_t*>(row)[x] = color.GetColor32();
-                }
-            }
-        }
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// Dispatch a prepared block to the RAM writer for the bitmap's color space.
-/// Format selection occurs once per block, outside the pixel loops. Display
-/// drivers override this method to transfer blocks to video memory.
-/// 
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void KDisplayDriver::WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels)
-{
-    if (bitmap->VideoMemory) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    switch (bitmap->ColorSpace)
-    {
-        case PEColorSpace::RGB15:
-            WriteBrushPixels<PEColorSpace::RGB15>(*bitmap, bounds, pixels);
-            break;
-        case PEColorSpace::RGB16:
-            WriteBrushPixels<PEColorSpace::RGB16>(*bitmap, bounds, pixels);
-            break;
-        case PEColorSpace::RGB32:
-        case PEColorSpace::RGBA32:
-            WriteBrushPixels<PEColorSpace::RGB32>(*bitmap, bounds, pixels);
-            break;
-        default:
-            PERROR_THROW_CODE(PErrorCode::INVAL);
     }
 }
 
@@ -692,6 +630,67 @@ void KDisplayDriver::DrawTransformedBrushBitmap(
             WriteBrushBlock(destination, block, pixels);
             x += width;
         }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// Write an already-composited block to RAM using a compile-time pixel format.
+/// Convert visible colors without reading destination pixels; zero-alpha
+/// entries are skip markers and leave the destination unchanged.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+template<PEColorSpace COLOR_SPACE>
+static void WriteBrushPixels(PDisplayBitmap& bitmap, const PIRect& bounds, std::span<const PColor> pixels)
+{
+    size_t index = 0;
+    for (int32_t y = bounds.top; y < bounds.bottom; ++y)
+    {
+        uint8_t* row = bitmap.Raster + size_t(y) * bitmap.BytesPerLine;
+        for (int32_t x = bounds.left; x < bounds.right; ++x)
+        {
+            const PColor color = pixels[index++];
+            if (color.GetAlpha() != 0)
+            {
+                if constexpr (COLOR_SPACE == PEColorSpace::RGB15) {
+                    reinterpret_cast<uint16_t*>(row)[x] = color.GetColor15();
+                } else if constexpr (COLOR_SPACE == PEColorSpace::RGB16) {
+                    reinterpret_cast<uint16_t*>(row)[x] = color.GetColor16();
+                } else {
+                    reinterpret_cast<uint32_t*>(row)[x] = color.GetColor32();
+                }
+            }
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// Dispatch a prepared block to the RAM writer for the bitmap's color space.
+/// Format selection occurs once per block, outside the pixel loops.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void KDisplayDriver::WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels)
+{
+    if (bitmap->VideoMemory) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    switch (bitmap->ColorSpace)
+    {
+        case PEColorSpace::RGB15:
+            WriteBrushPixels<PEColorSpace::RGB15>(*bitmap, bounds, pixels);
+            break;
+        case PEColorSpace::RGB16:
+            WriteBrushPixels<PEColorSpace::RGB16>(*bitmap, bounds, pixels);
+            break;
+        case PEColorSpace::RGB32:
+        case PEColorSpace::RGBA32:
+            WriteBrushPixels<PEColorSpace::RGB32>(*bitmap, bounds, pixels);
+            break;
+        default:
+            PERROR_THROW_CODE(PErrorCode::INVAL);
     }
 }
 

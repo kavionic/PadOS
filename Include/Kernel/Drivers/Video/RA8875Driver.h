@@ -176,7 +176,6 @@ public:
         float width = std::numeric_limits<float>::infinity()) override;
 
     virtual void FillBrushRect(PDisplayBitmap* bitmap, const PIRect& bounds) override;
-    virtual void WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels) override;
 
     virtual void WaitIdle() override;
 
@@ -191,7 +190,6 @@ protected:
         const PColorTransform& colorTransform) override;
 
 private:
-    bool HasTransparentTextPixels(const PIRect& bounds, uint8_t foregroundAlpha);
     template<bool TColorKeyed, typename TPixelWriter>
     void WriteBrushTextSpanPixels(const PIRect& bounds, PColor foreground, TPixelWriter writePixel16);
     void StreamBrushBitmap(const PDisplayBrushLayer& source, const PIRect& bounds, PDrawingMode mode, const PColorTransform* colorTransform);

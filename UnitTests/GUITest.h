@@ -41,6 +41,6 @@ private:
 inline void RunGUITest(std::function<void(PApplication&)> test)
 {
     Ptr<PGUITestApplication> application = ptr_new<PGUITestApplication>(std::move(test));
-    ASSERT_EQ(application->Start(PThreadDetachState_Joinable, 0, 16384), PErrorCode::Success);
+    ASSERT_EQ(application->Start(PThreadDetachState_Joinable), PErrorCode::Success);
     ASSERT_EQ(application->Join(nullptr), PErrorCode::Success);
 }

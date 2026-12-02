@@ -59,51 +59,63 @@ PBrush PGUIStyle::GetBrush(PGUIColorID colorID) const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PGUIElementAppearance PGUIStyle::GetElementAppearance(PGUIElementID element, PGUIElementStates state) const
+PRect PGUIStyle::GetFrameInsets(PGUIFrameStyle frameStyle, PGUIFrameMode mode) const
 {
-    if (std::to_underlying(element) >= std::to_underlying(PGUIElementID::Count)) {
+    if (std::to_underlying(frameStyle) >= std::to_underlying(PGUIFrameStyle::Count)
+        || std::to_underlying(mode) >= std::to_underlying(PGUIFrameMode::Count)) {
         PERROR_THROW_CODE(PErrorCode::INVAL);
     }
-    static constexpr std::array<PGUIColorID, ELEMENT_STATES.size()> BACKGROUNDS = {
-        PGUIColorID::BackgroundL1, PGUIColorID::BackgroundHovered, PGUIColorID::BackgroundPressed,
-        PGUIColorID::BackgroundSelected, PGUIColorID::BackgroundSelectedHovered, PGUIColorID::BackgroundSelectedPressed
-    };
-    static constexpr std::array<PGUIColorID, ELEMENT_STATES.size()> FOREGROUNDS = {
-        PGUIColorID::Foreground, PGUIColorID::ForegroundHovered, PGUIColorID::ForegroundPressed,
-        PGUIColorID::ForegroundSelected, PGUIColorID::ForegroundSelectedHovered, PGUIColorID::ForegroundSelectedPressed
-    };
-    const size_t stateIndex = GetElementStateIndex(state);
-    const PGUIColorID background = (element == PGUIElementID::Item && stateIndex == 0) ? PGUIColorID::BackgroundL2 : BACKGROUNDS[stateIndex];
-    return {GetBrush(background), GetColor(FOREGROUNDS[stateIndex]), PRect(8.0f, 8.0f, 8.0f, 8.0f)};
+    return PRect((frameStyle == PGUIFrameStyle::Flat) ? 1.0f : 2.0f);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PGUIStyle::DrawElement(PView& target, PGUIElementID element, const PRect& updateRect, PGUIElementStates state) const
+void PGUIStyle::DrawFrame(PView& target, const PRect& frame, PGUIFrameStyle frameStyle, PGUIFrameMode mode) const
 {
-    const PRect bounds = target.GetBounds();
-    const PRect damage = bounds & updateRect;
-    if (!damage.IsValid()) {
+    const PRect insets = PGUIStyle::GetFrameInsets(frameStyle, mode);
+    PRect border = frame.GetFloored();
+    if (!border.IsValid()) {
         return;
     }
-    target.SetBackgroundBrush(GetElementAppearance(element, state).Background);
-    target.SetBackgroundBrushOrigin(bounds.TopLeft());
-    target.EraseRect(damage);
-    const PColor border = GetColor(PGUIColorID::ElementBorder);
-    const std::array<PRect, 4> edges = {
-        PRect(bounds.left, bounds.top, bounds.right, bounds.top + 1.0f),
-        PRect(bounds.left, bounds.bottom - 1.0f, bounds.right, bounds.bottom),
-        PRect(bounds.left, bounds.top + 1.0f, bounds.left + 1.0f, bounds.bottom - 1.0f),
-        PRect(bounds.right - 1.0f, bounds.top + 1.0f, bounds.right, bounds.bottom - 1.0f)
-    };
-    for (const PRect& edge : edges)
+    const PColor highlight = GetColor(PGUIColorID::BevelHighlight);
+    const PColor light = GetColor(PGUIColorID::BevelLight);
+    const PColor dark = GetColor(PGUIColorID::BevelDark);
+    const PColor shadow = GetColor(PGUIColorID::BevelShadow);
+    std::array<PColor, 2> upperColors = {light, highlight};
+    std::array<PColor, 2> lowerColors = {dark, shadow};
+    if (frameStyle == PGUIFrameStyle::Recessed)
     {
-        const PRect clipped = edge & damage;
-        if (clipped.IsValid()) {
-            target.FillRect(clipped, border);
+        upperColors = {shadow, dark};
+        lowerColors = {highlight, light};
+    }
+    else if (frameStyle == PGUIFrameStyle::Flat)
+    {
+        upperColors[0] = GetColor(PGUIColorID::FrameBorder);
+        lowerColors[0] = upperColors[0];
+    }
+    for (size_t depth = 0; depth < size_t(insets.left) && border.IsValid(); ++depth)
+    {
+        target.FillRect(PRect(border.left, border.top, border.right, border.top + 1.0f), upperColors[depth]);
+        if (border.Height() > 1.0f) {
+            target.FillRect(PRect(border.left, border.top + 1.0f, border.left + 1.0f, border.bottom), upperColors[depth]);
         }
+        if (border.Width() > 1.0f && border.Height() > 1.0f) {
+            target.FillRect(PRect(border.left + 1.0f, border.bottom - 1.0f, border.right, border.bottom), lowerColors[depth]);
+        }
+        if (border.Width() > 1.0f && border.Height() > 2.0f) {
+            target.FillRect(PRect(border.right - 1.0f, border.top + 1.0f, border.right, border.bottom - 1.0f), lowerColors[depth]);
+        }
+        border.Resize(1.0f, 1.0f, -1.0f, -1.0f);
+    }
+    if (mode == PGUIFrameMode::Filled && border.IsValid())
+    {
+        PBrush fill = target.GetBrush();
+        if (!fill.IsValid() || fill.GetStyle() == PBrushStyle::None) {
+            fill = GetBrush(PGUIColorID::Background);
+        }
+        target.FillRect(border, fill);
     }
 }
 
@@ -172,20 +184,4 @@ Ptr<const PViewRenderer> PGUIStyle::GetRenderer(PGUIComponentID componentID) con
         renderer = CreateDefaultRenderer(componentID);
     }
     return renderer;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-size_t PGUIStyle::GetElementStateIndex(PGUIElementStates state)
-{
-    const size_t selectionOffset = state.HasAny(PGUIElementState::Selected) ? 3 : 0;
-    if (state.HasAny(PGUIElementState::Pressed)) {
-        return selectionOffset + 2;
-    } else if (state.HasAny(PGUIElementState::Hovered)) {
-        return selectionOffset + 1;
-    } else {
-        return selectionOffset;
-    }
 }

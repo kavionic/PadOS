@@ -97,7 +97,8 @@ inline bool IsValidScale(const PBrushData& data, const PImageDescription& image)
         && std::max(size.y, float(source.Height())) * scale.y < RASTER_SIZE_LIMIT;
 }
 
-// Resolve against the selecting view, never the clip or an inheriting child.
+// Resolve against the selected view or drawing frame, never the clip or an
+// inheriting child.
 // Rounding here is shared by rendering, opacity regions and copy dependencies.
 inline PIPoint TileSize(const PBrushData& data, const PImageDescription& image, const PIPoint& referenceSize)
 {

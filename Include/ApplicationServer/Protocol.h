@@ -107,6 +107,7 @@ namespace PAppserverProtocol
         VIEW_DRAW_RECT,
         VIEW_FILL_RECT,
         VIEW_FILL_RECT_BRUSH,
+        VIEW_FILL_RECT_BRUSH_FRAME,
         VIEW_ERASE_RECT,
         VIEW_FILL_CIRCLE,
         VIEW_DRAW_ELLIPSE,
@@ -325,6 +326,12 @@ using ASViewFillRectBrush = PRemoteSignal<PAppserverProtocol::VIEW_FILL_RECT_BRU
         handler_id viewHandle,
         const PRect& rect,
         const PBrushData& brush)>;
+using ASViewFillRectBrushFrame = PRemoteSignal<PAppserverProtocol::VIEW_FILL_RECT_BRUSH_FRAME,
+    void(
+        handler_id viewHandle,
+        const PRect& rect,
+        const PBrushData& brush,
+        const PRect& brushFrame)>;
 using ASViewFillCircle      = PRemoteSignal<PAppserverProtocol::VIEW_FILL_CIRCLE,         void(handler_id viewHandle, const PPoint& position, float radius)>;
 using ASViewDrawEllipse     = PRemoteSignal<PAppserverProtocol::VIEW_DRAW_ELLIPSE,        void(handler_id viewHandle, const PRect& rect)>;
 using ASViewDrawPie         = PRemoteSignal<PAppserverProtocol::VIEW_DRAW_PIE,            void(handler_id viewHandle, const PRect& rect, float startAngle, float spanAngle)>;

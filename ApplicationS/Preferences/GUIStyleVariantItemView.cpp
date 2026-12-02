@@ -21,7 +21,10 @@ namespace guistylepreferences
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-GUIStyleVariantItemView::GUIStyleVariantItemView() : PView(PString::zero, PViewFlag::WillDraw | PViewFlag::FullUpdateOnResize)
+GUIStyleVariantItemView::GUIStyleVariantItemView()
+    : PView(
+        PString::zero,
+        PViewFlag::WillDraw | PViewFlag::FullUpdateOnResize | PViewFlag::IgnoreParentColorTransform | PViewFlag::IgnoreParentDrawingBrushColorTransform)
 {
     PViewFactory::Get().LoadView(ptr_tmp_cast(this), "Preferences/GUIStyleVariantItemView.xml");
     FindChild("content", m_ContentView);
@@ -40,6 +43,11 @@ GUIStyleVariantItemView::GUIStyleVariantItemView() : PView(PString::zero, PViewF
 void GUIStyleVariantItemView::OnStyleChanged()
 {
     PView::OnStyleChanged();
+    const PGUIStyle& style = *GetStyle();
+    SetBackgroundBrush(PBrush::zero);
+    m_ContentView->SetBackgroundBrush(PBrush(style.GetColor(PGUIColorID::Background), GetApplication()));
+    m_ContentView->SetBorders(GetFrameInsets(PGUIFrameStyle::Raised, PGUIFrameMode::Transparent));
+    m_NameView->SetTextColor(style.GetColor(PGUIColorID::Foreground));
     UpdateAppearance();
 }
 
@@ -47,9 +55,9 @@ void GUIStyleVariantItemView::OnStyleChanged()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void GUIStyleVariantItemView::OnPaint(const PRect& updateRect)
+void GUIStyleVariantItemView::OnPaint(const PRect&)
 {
-    DrawElement(PGUIElementID::Item, updateRect, m_ElementStates);
+    DrawFrame(GetBounds(), PGUIFrameStyle::Raised, PGUIFrameMode::Transparent);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -91,13 +99,8 @@ void GUIStyleVariantItemView::SetData(Ptr<const GUIStyleVariantItemData> item, b
 
 void GUIStyleVariantItemView::UpdateSelection(bool isSelected, bool isHighlighted)
 {
-    m_ElementStates = PGUIElementStates::zero;
-    if (isSelected) {
-        m_ElementStates |= PGUIElementState::Selected;
-    }
-    if (isHighlighted) {
-        m_ElementStates |= PGUIElementState::Pressed;
-    }
+    m_IsSelected = isSelected;
+    m_IsHighlighted = isHighlighted;
     UpdateAppearance();
 }
 
@@ -107,13 +110,23 @@ void GUIStyleVariantItemView::UpdateSelection(bool isSelected, bool isHighlighte
 
 void GUIStyleVariantItemView::UpdateAppearance()
 {
-    const PGUIElementAppearance appearance = GetElementAppearance(PGUIElementID::Item, m_ElementStates);
-    SetBackgroundBrush(appearance.Background);
-    SetBackgroundBrushOrigin(GetBounds().TopLeft());
-    if (m_ContentView->GetBorders() != appearance.ContentInsets) {
-        m_ContentView->SetBorders(appearance.ContentInsets);
+    const PGUIStyle& style = *GetStyle();
+    PColorTransform foreground = PColorTransform::identity;
+    PColorTransform background = style.GetColorTransform(PGUIColorTransformID::BackgroundL2);
+    if (m_IsSelected)
+    {
+        foreground = style.GetColorTransform(PGUIColorTransformID::ForegroundSelected);
+        background = style.GetColorTransform(PGUIColorTransformID::BackgroundSelected) * background;
     }
-    m_NameView->SetTextColor(appearance.Foreground);
+    if (m_IsHighlighted)
+    {
+        foreground = style.GetColorTransform(PGUIColorTransformID::ForegroundPressed) * foreground;
+        background = style.GetColorTransform(PGUIColorTransformID::BackgroundPressed) * background;
+    }
+    SetColorTransform(background);
+    SetDrawingBrushColorTransform(background);
+    m_ContentView->SetColorTransform(foreground);
+    m_ContentView->SetBackgroundColorTransform(background);
     Invalidate(true);
 }
 

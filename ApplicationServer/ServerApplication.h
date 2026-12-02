@@ -134,6 +134,11 @@ private:
         const auto callback = static_cast<void (PServerView::*)(const PRect&, const PServerBrush&)>(&PServerView::FillRect);
         ForwardToView(viewHandle, callback, rect, ResolveBrush(brush));
     }
+    void SlotViewFillRectBrushFrame(handler_id viewHandle, const PRect& rect, const PBrushData& brush, const PRect& brushFrame)
+    {
+        const auto callback = static_cast<void (PServerView::*)(const PRect&, const PServerBrush&, const PRect&)>(&PServerView::FillRect);
+        ForwardToView(viewHandle, callback, rect, ResolveBrush(brush), brushFrame);
+    }
     void SlotViewFillCircle(handler_id viewHandle, const PPoint& position, float radius)     { ForwardToView(viewHandle, &PServerView::FillCircle, position, radius); }
     void SlotViewDrawEllipse(handler_id viewHandle, const PRect& rect)                       { ForwardToView(viewHandle, &PServerView::DrawEllipse, rect); }
     void SlotViewDrawPie(handler_id viewHandle, const PRect& rect, float startAngle, float spanAngle) { ForwardToView(viewHandle, &PServerView::DrawPie, rect, startAngle, spanAngle); }
@@ -272,6 +277,7 @@ private:
     ASViewDrawRect              RSViewDrawRect;
     ASViewFillRect              RSViewFillRect;
     ASViewFillRectBrush         RSViewFillRectBrush;
+    ASViewFillRectBrushFrame    RSViewFillRectBrushFrame;
     ASViewFillCircle            RSViewFillCircle;
     ASViewDrawEllipse           RSViewDrawEllipse;
     ASViewDrawPie               RSViewDrawPie;

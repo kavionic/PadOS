@@ -16,7 +16,7 @@ class PImage
 {
 public:
     PImage() noexcept = default;
-    // Bitmap and source rectangle constructors fill the selecting view.
+    // Bitmap and source rectangle constructors fill the selecting view or drawing frame.
     explicit PImage(Ptr<const PBitmap> bitmap);
     PImage(Ptr<const PBitmap> bitmap, const PIRect& sourceRect);
     PImage(Ptr<const PBitmap> bitmap, const PImageDescription& description);

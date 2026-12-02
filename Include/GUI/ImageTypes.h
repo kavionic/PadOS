@@ -36,7 +36,7 @@ enum class PImageTilingFlag : uint8_t
 PDEFINE_ENUM_BITMASK(PImageTiling, PImageTilingFlag);
 
 // Absolute layout sizes use pixels before brush scaling. View-relative sizes
-// specify the final tile as a fraction of the view selecting the brush.
+// specify the final tile as a fraction of the selecting view or drawing frame.
 enum class PImageLayoutMode : uint8_t
 {
     Absolute,

@@ -726,37 +726,6 @@ void RA8875GfxDriver::FillBrushRect(PDisplayBitmap* bitmap, const PIRect& bounds
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void RA8875GfxDriver::WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels)
-{
-    if (!bitmap->VideoMemory)
-    {
-        KDisplayDriver::WriteBrushBlock(bitmap, bounds, pixels);
-        return;
-    }
-    const bool hasTransparency = std::any_of(pixels.begin(), pixels.end(), [](PColor color) { return color.GetAlpha() == 0; });
-    if (hasTransparency) {
-        SetHardwareFgColor(PTransparentColors::RGB16);
-    }
-    auto producePixels = [pixels, hasTransparency](auto writePixel)
-    {
-        if (hasTransparency)
-        {
-            for (PColor color : pixels)
-            {
-                const uint16_t pixel = (color.GetAlpha() == 0) ? PTransparentColors::RGB16 : PTransparentColors::EscapeRGB16(color.GetColor16());
-                writePixel(pixel);
-            }
-        }
-        else
-        {
-            for (PColor color : pixels) {
-                writePixel(color.GetColor16());
-            }
-        }
-    };
-    WritePixelBlock(bounds, hasTransparency, producePixels);
-}
-
 void RA8875GfxDriver::WaitIdle()
 {
     // All client raster access is synchronous CPU I/O. A faulted BTE cannot retain references to client memory.
@@ -786,37 +755,19 @@ void RA8875GfxDriver::WriteBrushTextSpan(PDisplayBitmap* bitmap, const PIRect& b
         }
         return;
     }
-    auto writeSpan = [this, foreground](const PIRect& spanBounds, bool colorKeyed)
+    const bool colorKeyed = mode == PDrawingMode::Overlay;
+    if (colorKeyed) {
+        SetHardwareFgColor(PTransparentColors::RGB16);
+    }
+    auto producePixels = [this, &bounds, foreground, colorKeyed](auto writePixel)
     {
         if (colorKeyed) {
-            SetHardwareFgColor(PTransparentColors::RGB16);
+            WriteBrushTextSpanPixels<true>(bounds, foreground, writePixel);
+        } else {
+            WriteBrushTextSpanPixels<false>(bounds, foreground, writePixel);
         }
-        auto producePixels = [this, &spanBounds, foreground, colorKeyed](auto writePixel)
-        {
-            if (colorKeyed) {
-                WriteBrushTextSpanPixels<true>(spanBounds, foreground, writePixel);
-            } else {
-                WriteBrushTextSpanPixels<false>(spanBounds, foreground, writePixel);
-            }
-        };
-        WritePixelBlock(spanBounds, colorKeyed, producePixels);
     };
-    if (mode == PDrawingMode::Copy)
-    {
-        writeSpan(bounds, false);
-        return;
-    }
-    const int32_t blockWidth = std::min<int32_t>(bounds.Width(), int32_t(DISPLAY_BRUSH_BLOCK_PIXELS));
-    for (int32_t top = bounds.top; top < bounds.bottom;)
-    {
-        const int32_t height = std::min<int32_t>(bounds.bottom - top, int32_t(DISPLAY_BRUSH_BLOCK_PIXELS / size_t(blockWidth)));
-        for (int32_t left = bounds.left; left < bounds.right; left += blockWidth)
-        {
-            const PIRect block(left, top, std::min<int32_t>(left + blockWidth, bounds.right), top + height);
-            writeSpan(block, HasTransparentTextPixels(block, foreground.GetAlpha()));
-        }
-        top += height;
-    }
+    WritePixelBlock(bounds, colorKeyed, producePixels);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -859,60 +810,6 @@ void RA8875GfxDriver::DrawTransformedBrushBitmap(
     if (clipped.IsValid()) {
         StreamBrushBitmap(source, clipped, mode, &colorTransform);
     }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-bool RA8875GfxDriver::HasTransparentTextPixels(const PIRect& bounds, uint8_t foregroundAlpha)
-{
-    // This threshold detects coverage whose alpha rounds to zero without scaling every sample.
-    const uint8_t minimumCoverage = uint8_t(127 / foregroundAlpha + 1);
-    auto rowHasTransparency = [width = bounds.Width(), minimumCoverage](auto readCoverage)
-    {
-        for (int32_t x = 0; x < width; ++x)
-        {
-            if (readCoverage() < minimumCoverage) {
-                return true;
-            }
-        }
-        return false;
-    };
-    const KDisplayTextGlyph* singleGlyph = m_FontText.GetSpan().SingleGlyph;
-    if (singleGlyph != nullptr)
-    {
-        const size_t stride = size_t(singleGlyph->Bounds.Width());
-        const size_t column = size_t(bounds.left - singleGlyph->Bounds.left);
-        const uint8_t* sourceRow = singleGlyph->Glyph->Raster + size_t(bounds.top - singleGlyph->Bounds.top) * stride;
-        for (int32_t y = bounds.top; y < bounds.bottom; ++y)
-        {
-            const uint8_t* source = sourceRow + column;
-            if (rowHasTransparency([source]() mutable { return *source++; })) {
-                return true;
-            }
-            sourceRow += stride;
-        }
-        return false;
-    }
-    for (int32_t y = bounds.top; y < bounds.bottom; ++y)
-    {
-        const std::span<const uint8_t*> sources = m_FontText.GetRowSources(bounds.left, y);
-        if (sources.size() == 1)
-        {
-            const uint8_t* source = sources[0];
-            if (rowHasTransparency([source]() mutable { return *source++; })) {
-                return true;
-            }
-        }
-        else
-        {
-            if (rowHasTransparency([sources] { return KDisplayText::ReadCoverage(sources); })) {
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

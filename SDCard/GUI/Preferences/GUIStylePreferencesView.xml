@@ -5,7 +5,8 @@
     <Template name="PreferenceRow" layout_borders="Rect(12, 6, 12, 6)" h_alignment="stretch"/>
     <TextView name="title" text="GUI style" template="PreferenceRow"/>
     <View name="styles_frame" layout="stacked" flags="WillDraw | FullUpdateOnResize" template="PreferenceRow">
-        <MVCListView name="styles" min_height="120" h_alignment="stretch" v_alignment="stretch"/>
+        <MVCListView name="styles" min_height="120" h_alignment="stretch" v_alignment="stretch"
+                     flags="IgnoreParentColorTransform | IgnoreParentDrawingBrushColorTransform"/>
     </View>
     <TextView name="status" text="Loading GUI styles..." flags="MultiLine" template="PreferenceRow"/>
     <View name="buttons" layout="horizontal" template="PreferenceRow">

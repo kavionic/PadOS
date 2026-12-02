@@ -80,7 +80,10 @@ GUIStylePreferencesView::GUIStylePreferencesView() : PView("gui_style_preference
     if (m_ListFrame == nullptr || m_StyleList == nullptr || m_ApplyButton == nullptr || m_StatusView == nullptr || closeButton == nullptr) {
         PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Failed to load GUI style preferences layout");
     }
-    m_ListFrame->VFPaint.Connect(this, [](PView* view, const PRect& updateRect) { view->DrawElement(PGUIElementID::Panel, updateRect); });
+    m_ListFrame->VFPaint.Connect(this, [](PView* view, const PRect&)
+    {
+        view->DrawFrame(view->GetBounds(), PGUIFrameStyle::Recessed, PGUIFrameMode::Transparent);
+    });
     m_StyleList->VFCreateItemWidget.Connect(this, []() { return ptr_new<GUIStyleVariantItemView>(); });
     m_StyleList->VFUpdateItemWidget.Connect(this, [](Ptr<PView> widget, Ptr<const PtrTarget> item, bool isSelected, bool isHighlighted)
     {
@@ -105,12 +108,15 @@ GUIStylePreferencesView::GUIStylePreferencesView() : PView("gui_style_preference
 void GUIStylePreferencesView::OnStyleChanged()
 {
     PView::OnStyleChanged();
+    const PGUIStyle& style = *GetStyle();
+    const PColorTransform& background = style.GetColorTransform(PGUIColorTransformID::BackgroundL1);
     SetBackgroundBrush(PGUIColorID::Background);
-    const PGUIElementAppearance appearance = m_ListFrame->GetElementAppearance(PGUIElementID::Panel);
-    m_ListFrame->SetBackgroundBrush(appearance.Background);
-    m_ListFrame->SetBackgroundBrushOrigin(m_ListFrame->GetBounds().TopLeft());
-    m_StyleList->SetBorders(appearance.ContentInsets);
-    m_StyleList->SetContentBackground(PGUIColorID::BackgroundL1);
+    m_ListFrame->SetBackgroundBrush(PBrush::zero);
+    m_ListFrame->SetColorTransform(background);
+    m_ListFrame->SetDrawingBrushColorTransform(background);
+    m_StyleList->SetBorders(m_ListFrame->GetFrameInsets(PGUIFrameStyle::Recessed, PGUIFrameMode::Transparent));
+    m_StyleList->SetContentBackground(PBrush(style.GetColor(PGUIColorID::Background), GetApplication()));
+    m_StyleList->SetBackgroundColorTransform(background);
     Invalidate(true);
 }
 

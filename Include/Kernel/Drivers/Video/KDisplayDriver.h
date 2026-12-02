@@ -175,7 +175,6 @@ public:
         float width = std::numeric_limits<float>::infinity());
 
     virtual void FillBrushRect(PDisplayBitmap* bitmap, const PIRect& bounds);
-    virtual void WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels);
     static PColor   GetPaletteEntry(uint8_t index);
 
 protected:
@@ -214,6 +213,8 @@ protected:
     bool            m_IsFaulted = false;
 
 private:
+    void WriteBrushBlock(PDisplayBitmap* bitmap, const PIRect& bounds, std::span<const PColor> pixels);
+
     // Device-control and batch-command callbacks run with m_Mutex held.
     PDisplayInfo HandleInitialize();
     void HandleSubmit(const void* buffer, size_t length);

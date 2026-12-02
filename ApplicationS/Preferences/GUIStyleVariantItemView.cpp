@@ -7,6 +7,7 @@
 
 #include <utility>
 
+#include <App/Application.h>
 #include <GUI/Style/GUIStyle.h>
 #include <GUI/ViewFactory.h>
 #include <Storage/Path.h>
@@ -27,12 +28,15 @@ GUIStyleVariantItemView::GUIStyleVariantItemView()
         PViewFlag::WillDraw | PViewFlag::FullUpdateOnResize | PViewFlag::IgnoreParentColorTransform | PViewFlag::IgnoreParentDrawingBrushColorTransform)
 {
     PViewFactory::Get().LoadView(ptr_tmp_cast(this), "Preferences/GUIStyleVariantItemView.xml");
-    FindChild("content", m_ContentView);
-    FindChild("preview", m_PreviewView);
-    FindChild("name", m_NameView);
-    if (m_ContentView == nullptr || m_PreviewView == nullptr || m_NameView == nullptr) {
+    FindChild("ContentView", m_ContentView);
+    FindChild("PreviewView", m_PreviewView);
+    FindChild("NameView", m_NameView);
+    FindChild("ActiveMarkerView", m_ActiveMarkerView);
+    if (m_ContentView == nullptr || m_PreviewView == nullptr || m_NameView == nullptr || m_ActiveMarkerView == nullptr) {
         PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Failed to load GUI style list item layout");
     }
+    // Loaded style names are finalized after OnStyleChanged() callbacks.
+    GetApplication()->SignalGUIStyleChanged.Connect(this, &GUIStyleVariantItemView::UpdateActiveMarker);
     OnStyleChanged();
 }
 
@@ -48,6 +52,7 @@ void GUIStyleVariantItemView::OnStyleChanged()
     m_ContentView->SetBackgroundBrush(PBrush(style.GetColor(PGUIColorID::Background), GetApplication()));
     m_ContentView->SetBorders(GetFrameInsets(PGUIFrameStyle::Raised, PGUIFrameMode::Transparent));
     m_NameView->SetTextColor(style.GetColor(PGUIColorID::Foreground));
+    UpdateActiveMarker();
     UpdateAppearance();
 }
 
@@ -90,6 +95,7 @@ void GUIStyleVariantItemView::SetData(Ptr<const GUIStyleVariantItemData> item, b
     m_PreviewView->ClearBitmap();
     m_NameView->SetText((m_Item != nullptr) ? m_Item->Variant.DisplayName : PString::zero);
     UpdatePreview();
+    UpdateActiveMarker();
     UpdateSelection(isSelected, isHighlighted);
 }
 
@@ -102,6 +108,21 @@ void GUIStyleVariantItemView::UpdateSelection(bool isSelected, bool isHighlighte
     m_IsSelected = isSelected;
     m_IsHighlighted = isHighlighted;
     UpdateAppearance();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void GUIStyleVariantItemView::UpdateActiveMarker()
+{
+    const PApplication* application = GetApplication();
+    const bool isActive = m_Item != nullptr && m_Item->StyleName == application->GetGUIStyleName()
+        && m_Item->Variant.Name == application->GetGUIStyleVariant();
+    const PString marker = isActive ? "✓" : PString::zero;
+    if (m_ActiveMarkerView->GetText() != marker) {
+        m_ActiveMarkerView->SetText(marker);
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////

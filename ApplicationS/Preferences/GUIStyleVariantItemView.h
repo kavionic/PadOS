@@ -34,6 +34,7 @@ public:
     void UpdateSelection(bool isSelected, bool isHighlighted);
 
 private:
+    void UpdateActiveMarker();
     void UpdateAppearance();
     void UpdatePreview();
 
@@ -41,6 +42,7 @@ private:
     Ptr<PView> m_ContentView;
     Ptr<PBitmapView> m_PreviewView;
     Ptr<PTextView> m_NameView;
+    Ptr<PTextView> m_ActiveMarkerView;
     bool m_IsSelected = false;
     bool m_IsHighlighted = false;
 };

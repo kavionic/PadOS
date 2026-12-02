@@ -45,6 +45,7 @@ private:
     Ptr<PMVCListView> m_StyleList;
     Ptr<PButton> m_ApplyButton;
     Ptr<PTextView> m_StatusView;
+    PRect m_ListBorders;
     std::vector<PGUIStyleInfo> m_Styles;
     PString m_ConfiguredStyle;
     PString m_ConfiguredVariant;
@@ -72,17 +73,18 @@ private:
 GUIStylePreferencesView::GUIStylePreferencesView() : PView("gui_style_preferences")
 {
     PViewFactory::Get().LoadView(ptr_tmp_cast(this), "Preferences/GUIStylePreferencesView.xml");
-    FindChild("styles_frame", m_ListFrame);
-    FindChild("styles", m_StyleList);
-    FindChild("apply", m_ApplyButton);
-    FindChild("status", m_StatusView);
-    Ptr<PButton> closeButton = FindChild<PButton>("close");
+    FindChild("ListFrame", m_ListFrame);
+    FindChild("StyleList", m_StyleList);
+    FindChild("ApplyButton", m_ApplyButton);
+    FindChild("StatusView", m_StatusView);
+    Ptr<PButton> closeButton = FindChild<PButton>("CloseButton");
     if (m_ListFrame == nullptr || m_StyleList == nullptr || m_ApplyButton == nullptr || m_StatusView == nullptr || closeButton == nullptr) {
         PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Failed to load GUI style preferences layout");
     }
+    m_ListBorders = m_StyleList->GetBorders();
     m_ListFrame->VFPaint.Connect(this, [](PView* view, const PRect&)
     {
-        view->DrawFrame(view->GetBounds(), PGUIFrameStyle::Recessed, PGUIFrameMode::Transparent);
+        view->DrawFrame(view->GetBounds(), PGUIFrameStyle::Recessed, PGUIFrameMode::Filled);
     });
     m_StyleList->VFCreateItemWidget.Connect(this, []() { return ptr_new<GUIStyleVariantItemView>(); });
     m_StyleList->VFUpdateItemWidget.Connect(this, [](Ptr<PView> widget, Ptr<const PtrTarget> item, bool isSelected, bool isHighlighted)
@@ -114,7 +116,9 @@ void GUIStylePreferencesView::OnStyleChanged()
     m_ListFrame->SetBackgroundBrush(PBrush::zero);
     m_ListFrame->SetColorTransform(background);
     m_ListFrame->SetDrawingBrushColorTransform(background);
-    m_StyleList->SetBorders(m_ListFrame->GetFrameInsets(PGUIFrameStyle::Recessed, PGUIFrameMode::Transparent));
+    PRect borders = m_ListFrame->GetFrameInsets(PGUIFrameStyle::Recessed, PGUIFrameMode::Filled);
+    borders.Resize(m_ListBorders.left, m_ListBorders.top, m_ListBorders.right, m_ListBorders.bottom);
+    m_StyleList->SetBorders(borders);
     m_StyleList->SetContentBackground(PBrush(style.GetColor(PGUIColorID::Background), GetApplication()));
     m_StyleList->SetBackgroundColorTransform(background);
     Invalidate(true);
@@ -278,7 +282,7 @@ void GUIStylePreferencesView::UpdateConfigurationStatus()
             if (displayName.empty()) {
                 m_StatusView->SetText("The saved GUI style is no longer available.");
             } else if (application->GetGUIStyleName() == m_ConfiguredStyle && application->GetGUIStyleVariant() == m_ConfiguredVariant) {
-                m_StatusView->SetText(PString::format_string("Current style: {}", displayName));
+                m_StatusView->SetText(PString::zero);
             } else {
                 m_StatusView->SetText(PString::format_string("Saved {}, but this application could not load it.", displayName));
             }

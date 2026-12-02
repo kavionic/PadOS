@@ -2,10 +2,11 @@
 <!-- This file is part of PadOS. Copyright (c) 2026 Kurt Skauen. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <View layout="stacked">
-    <View name="content" layout="stacked" flags="WillDraw | FullUpdateOnResize | IgnoreParentColorTransform | IgnoreParentBackgroundColorTransform">
+    <View name="ContentView" layout="stacked" flags="WillDraw | FullUpdateOnResize | IgnoreParentColorTransform | IgnoreParentBackgroundColorTransform">
         <View layout="horizontal" layout_borders="Rect(6, 6, 6, 6)">
-            <BitmapView name="preview" width="160" height="96" layout_borders="Rect(0, 0, 12, 0)" flags="IgnoreParentColorTransform"/>
-            <TextView name="name" h_alignment="stretch" v_alignment="center" max_width="10000"/>
+            <BitmapView name="PreviewView" width="160" height="96" layout_borders="Rect(0, 0, 12, 0)" flags="IgnoreParentColorTransform"/>
+            <TextView name="NameView" h_alignment="stretch" v_alignment="center" max_width="10000"/>
+            <TextView name="ActiveMarkerView" width="24" v_alignment="center" layout_borders="Rect(12, 0, 0, 0)"/>
         </View>
     </View>
 </View>

@@ -3,14 +3,15 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <View layout="vertical">
     <Template name="PreferenceRow" layout_borders="Rect(12, 6, 12, 6)" h_alignment="stretch"/>
-    <TextView name="title" text="GUI style" template="PreferenceRow"/>
-    <View name="styles_frame" layout="stacked" flags="WillDraw | FullUpdateOnResize" template="PreferenceRow">
-        <MVCListView name="styles" min_height="120" h_alignment="stretch" v_alignment="stretch"
+    <TextView name="Title" text="GUI style" template="PreferenceRow"/>
+    <View name="ListFrame" layout="stacked" flags="WillDraw | FullUpdateOnResize" template="PreferenceRow">
+        <MVCListView name="StyleList" min_height="120" layout_borders="Rect(6, 6, 6, 6)" h_alignment="stretch" v_alignment="stretch"
                      flags="IgnoreParentColorTransform | IgnoreParentDrawingBrushColorTransform"/>
     </View>
-    <TextView name="status" text="Loading GUI styles..." flags="MultiLine" template="PreferenceRow"/>
-    <View name="buttons" layout="horizontal" template="PreferenceRow">
-        <Button name="apply" label="Apply" flags="FullUpdateOnResize"/>
-        <Button name="close" label="Close" flags="FullUpdateOnResize"/>
+    <View name="Footer" layout="horizontal" template="PreferenceRow">
+        <TextView name="StatusView" text="Loading GUI styles..." flags="MultiLine" max_width="10000"/>
+        <View name="Spacer" min_width="12" height="0"/>
+        <Button name="ApplyButton" label="Apply" layout_borders="Rect(0, 0, 12, 0)" flags="FullUpdateOnResize"/>
+        <Button name="CloseButton" label="Close" flags="FullUpdateOnResize"/>
     </View>
 </View>

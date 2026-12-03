@@ -10,6 +10,7 @@
 #include <system_error>
 
 #include <gtest/gtest.h>
+#include <ApplicationServer/Protocol.h>
 #include <GUI/Style/GUIStyle.h>
 #include <GUI/View.h>
 #include <GUI/ViewFactoryContext.h>
@@ -457,5 +458,114 @@ TEST(ViewApplication, XMLColorTransformInheritanceFlagsAreIndependent)
         EXPECT_FALSE(background->HasFlags(PViewFlag::IgnoreParentColorTransform));
         EXPECT_FALSE(background->HasFlags(PViewFlag::IgnoreParentDrawingBrushColorTransform));
         EXPECT_TRUE(background->HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform));
+    });
+}
+
+TEST(ViewApplication, FullStatePreservesDetachedPenVisibilityAndDrawingRegion)
+{
+    RunGUITest([](PApplication&)
+    {
+        Ptr<PView> view = ptr_new<PView>("full_state", PViewFlag::WillDraw);
+        EXPECT_TRUE(view->GetFullState().IsVisible);
+        view->MovePenTo(PPoint(13.5f, 27.25f));
+        view->Hide();
+        view->Hide();
+        PRegion region(PIRect(4, 6, 40, 50));
+        view->SetDrawingRegion(region);
+        PViewFullState state = view->GetFullState();
+        EXPECT_EQ(state.PenPosition, PPoint(13.5f, 27.25f));
+        EXPECT_FALSE(state.IsVisible);
+        EXPECT_TRUE(state.HasDrawingRegion);
+        ASSERT_EQ(state.DrawingRegion.GetClipCount(), 1);
+        EXPECT_EQ(state.DrawingRegion.m_Rects[0], PIRect(4, 6, 40, 50));
+        state.DrawingRegion.Clear();
+        EXPECT_EQ(view->GetDrawingRegion()->m_Rects.size(), 1u);
+        const PViewFullState saved = view->GetFullState();
+        view->SetDrawingRegion(PRegion());
+        state = view->GetFullState();
+        EXPECT_TRUE(state.HasDrawingRegion);
+        EXPECT_TRUE(state.DrawingRegion.IsEmpty());
+        EXPECT_EQ(saved.DrawingRegion.GetClipCount(), 1);
+        view->ClearDrawingRegion();
+        state = view->GetFullState();
+        EXPECT_FALSE(state.HasDrawingRegion);
+        EXPECT_TRUE(state.DrawingRegion.IsEmpty());
+        view->Show();
+        EXPECT_FALSE(view->IsVisible());
+        EXPECT_FALSE(view->GetFullState().IsVisible);
+        view->Show();
+        EXPECT_TRUE(view->IsVisible());
+        EXPECT_TRUE(view->GetFullState().IsVisible);
+    });
+}
+
+TEST(ViewApplication, FullStateCreationFallsBackToASeparateDrawingRegion)
+{
+    RunGUITest([](PApplication& application)
+    {
+        constexpr size_t MAXIMUM_MESSAGE_SIZE = PAPPSERVER_MSG_BUFFER_SIZE - sizeof(AppserverMessage);
+        Ptr<PView> view = ptr_new<PView>("full_state_region_fallback", PViewFlag::WillDraw);
+        view->SetFrame(PRect::FromSize(64.0f, 64.0f));
+        view->Hide();
+        PRegion region;
+        const size_t regionOverhead = ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, region);
+        const size_t rectangleCount = (MAXIMUM_MESSAGE_SIZE - regionOverhead) / sizeof(PIRect);
+        region.m_Rects.reserve(rectangleCount);
+        for (size_t index = 0; index < rectangleCount; ++index)
+        {
+            const int32_t left = int32_t(index * 2);
+            region.m_Rects.emplace_back(left, 0, left + 1, 1);
+        }
+        view->SetDrawingRegion(region);
+        const Ptr<const PRegion> saved = view->GetDrawingRegion();
+        PViewFullState state = view->GetFullState();
+        const auto createSize = [&state]()
+        {
+            return ASCreateView::Sender::Serializer::GetSize(INVALID_HANDLE, INVALID_HANDLE, INVALID_HANDLE, PViewDockType::TopLevelView, INVALID_INDEX, state);
+        };
+        ASSERT_GT(createSize(), MAXIMUM_MESSAGE_SIZE);
+        ASSERT_LE(ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, state.DrawingRegion), MAXIMUM_MESSAGE_SIZE);
+        state.DrawingRegion.Clear();
+        state.HasDrawingRegion = false;
+        ASSERT_LE(createSize(), MAXIMUM_MESSAGE_SIZE);
+        PScopeExit removeView([&application, &view] { application.RemoveView(view); });
+        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_NE(view->GetServerHandle(), INVALID_HANDLE);
+        view->FillRect(view->GetBounds(), PNamedColors::red);
+        application.Sync();
+        EXPECT_EQ(view->GetDrawingRegion(), saved);
+        EXPECT_EQ(saved->m_Rects, region.m_Rects);
+    });
+}
+
+TEST(ViewApplication, OversizedFullStateOrDrawingRegionFailsBeforeServerCreation)
+{
+    RunGUITest([](PApplication& application)
+    {
+        for (const bool oversizedRegion : {false, true})
+        {
+            PString name = "oversized_full_state";
+            if (!oversizedRegion) {
+                name.resize(PAPPSERVER_MSG_BUFFER_SIZE, 'x');
+            }
+            Ptr<PView> view = ptr_new<PView>(name, PViewFlag::WillDraw);
+            view->SetFrame(PRect::FromSize(64.0f, 64.0f));
+            view->Hide();
+            if (oversizedRegion)
+            {
+                PRegion region;
+                region.m_Rects.resize(PAPPSERVER_MSG_BUFFER_SIZE / sizeof(PIRect));
+                view->SetDrawingRegion(region);
+            }
+            PScopeExit removeView([&application, &view] { application.RemoveView(view); });
+            PErrorCode error = PErrorCode::Success;
+            try
+            {
+                application.AddView(view, PViewDockType::TopLevelView);
+            }
+            PERROR_CATCH([&error](PErrorCode result) { error = result; });
+            EXPECT_EQ(error, PErrorCode::OVERFLOW);
+            EXPECT_EQ(view->GetServerHandle(), INVALID_HANDLE);
+        }
     });
 }

@@ -340,41 +340,43 @@ bool GetLineIntersectionPoint(const PPoint& firstLinePoint,
 ///////////////////////////////////////////////////////////////////////////////
 
 PServerView::PServerView(
-    PSrvBitmap*                 bitmap,
-    const PString&              name,
-    const PRect&                frame,
-    const PPoint&               scrollOffset,
-    PViewDockType               dockType,
-    PViewFlags                  flags,
-    PViewHitMode                hitMode,
-    int32_t                     hideCount,
-    PFocusKeyboardMode          focusKeyboardMode,
-    PDrawingMode                drawingMode,
-    float                       penWidth,
-    PCapStyle                   capStyle,
-    PJointStyle                 jointStyle,
-    float                       miterLimit,
-    const std::vector<float>&   dashPattern,
-    float                       dashOffset,
-    Ptr<PServerFontInstance>    font,
-    const PServerBrush&         backgroundBrush,
-    const PServerBrush&         drawingBrush,
-    PColor                      fgColor,
-    const PPoint& backgroundBrushOrigin,
-    const PPoint& drawingBrushOrigin
-)
-    : PViewBase(name, frame, scrollOffset, flags, hitMode, hideCount, penWidth, capStyle, jointStyle, miterLimit, dashPattern, dashOffset)
+    PSrvBitmap* bitmap,
+    PViewDockType dockType,
+    const PViewFullState& state,
+    Ptr<PServerFontInstance> font,
+    const PServerBrush& backgroundBrush,
+    const PServerBrush& drawingBrush)
+    : PViewBase(
+        state.Name,
+        state.Frame,
+        state.ScrollOffset,
+        state.Flags,
+        state.HitMode,
+        state.IsVisible ? 0 : 1,
+        state.PenWidth,
+        state.CapStyle,
+        state.JointStyle,
+        state.MiterLimit,
+        state.DashPattern,
+        state.DashOffset)
     , m_Bitmap(bitmap)
     , m_DockType(dockType)
     , m_Font(std::move(font))
-    , m_FocusKeyboardMode(focusKeyboardMode)
-    , m_DrawingMode(drawingMode)
+    , m_FocusKeyboardMode(state.FocusKeyboardMode)
+    , m_DrawingMode(state.DrawingMode)
 {
-    SetFgColor(fgColor);
-    SetBackgroundBrushOrigin(backgroundBrushOrigin);
+    m_PenPosition = state.PenPosition;
+    SetFgColor(state.FgColor);
+    SetBackgroundBrushOrigin(state.BackgroundBrushOrigin);
     SetBackgroundBrush(backgroundBrush);
-    SetBrushOrigin(drawingBrushOrigin);
+    SetBrushOrigin(state.DrawingBrushOrigin);
     SetBrush(drawingBrush);
+    SetColorTransform(state.ColorTransform);
+    SetDrawingBrushColorTransform(state.DrawingBrushColorTransform);
+    SetBackgroundColorTransform(state.BackgroundColorTransform);
+    if (state.HasDrawingRegion) {
+        SetDrawRegion(ptr_new<PRegion>(state.DrawingRegion));
+    }
     if (backgroundBrush.GetData().Style == PBrushStyle::None) {
         MarkBackgroundBrushes();
     }

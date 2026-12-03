@@ -479,28 +479,12 @@ ApplicationServer::ApplicationServer(Ptr<PDisplayDriver> displayDriver)
     }
     s_ScreenBitmap = s_DisplayDriver->GetScreenBitmap();
     const PServerBrush rootBackground{PBrushData()};
-    m_TopView = ptr_new<PServerView>(
-        ptr_raw_pointer_cast(s_ScreenBitmap),
-        "::topview::",
-        GetScreenFrame(),
-        PPoint(0.0f, 0.0f),
-        PViewDockType::TopLevelView,
-        PViewFlags::zero,
-        PViewHitMode::HitTest,
-        0,
-        PFocusKeyboardMode::None,
-        PDrawingMode::Copy,
-        1.0f,
-        PCapStyle::Square,
-        PJointStyle::Bevel,
-        4.0f,   // Miter limit
-        std::vector<float>{},     // Dash pattern
-        0.0f,   // Dash offset
-        nullptr,
-        rootBackground,
-        rootBackground,
-        PColor(0)
-    );
+    PViewFullState state;
+    state.Name = "::topview::";
+    state.Frame = GetScreenFrame();
+    state.CapStyle = PCapStyle::Square;
+    state.FgColor = PColor(0);
+    m_TopView = ptr_new<PServerView>(ptr_raw_pointer_cast(s_ScreenBitmap), PViewDockType::TopLevelView, state, nullptr, rootBackground, rootBackground);
 
     AddHandler(m_TopView);
 

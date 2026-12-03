@@ -24,6 +24,7 @@ target_sources(PadOS_UnitTests PRIVATE
 	TabViewStyle_unittest.cpp
 	TextBoxStyle_unittest.cpp
 	ViewApplication_unittest.cpp
+	ViewProtocol_unittest.cpp
 	Credentials_unittest.cpp
 	KernelUnitTests_unittest.cpp
 	KeyboardManager_unittest.cpp
@@ -38,6 +39,8 @@ target_sources(PadOS_UnitTests PRIVATE
 	ObjectWaitGroup_unittest.cpp
 	PEnumBitmask_unittest.cpp
 	PRect_unittest.cpp
+	Region_unittest.cpp
+	RegionProtocol_unittest.cpp
 	PSemaphore_unittest.cpp
 	PString_unittest.cpp
 	PThreadRWLock_unittest.cpp

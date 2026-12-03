@@ -21,6 +21,7 @@
 #include "Math/Point.h"
 #include "App/Application.h"
 #include "GUI/ViewBase.h"
+#include <GUI/ViewFullState.h>
 #include "GUI/Region.h"
 #include "GUI/GUIEvent.h"
 #include "GUI/Font.h"
@@ -51,13 +52,6 @@ PColor pget_standard_color(PStandardColorID colorID);
 void   pset_standard_color(PStandardColorID colorID, PColor color);
 
 
-enum class PFocusKeyboardMode : uint8_t
-{
-    None,
-    Alphanumeric,
-    Numeric
-};
-
 class PView : public PViewBase<PView>
 {
 public:
@@ -75,6 +69,9 @@ public:
     const PGUIStyle* GetStyle() const;
     handler_id   GetServerHandle() const { return m_ServerHandle; }
     handler_id   GetParentServerHandle() const;
+    // Hold the application mutex while capturing state. Referenced images may
+    // be published to the server before their IDs are included in the snapshot.
+    PViewFullState GetFullState() const;
 
     virtual void OnAttachedToParent(Ptr<PView> parent) {}
     virtual void OnDetachedFromParent(Ptr<PView> parent) {}

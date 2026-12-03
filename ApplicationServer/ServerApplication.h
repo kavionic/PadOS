@@ -47,34 +47,7 @@ private:
     Ptr<PServerView> GetCommonInvalidView(Ptr<PServerView> currentInvalidRoot, Ptr<PServerView> newInvalidView) const;
     void UpdateLowestInvalidView(Ptr<PServerView> view);
 
-    void SlotCreateView(port_id replyPort,
-                        handler_id replyTarget,
-                        handler_id parentHandle,
-                        PViewDockType dockType,
-                        size_t index,
-                        const PString& name,
-                        const PRect& frame,
-                        const PPoint& scrollOffset,
-                        PViewFlags flags,
-                        PViewHitMode hitMode,
-                        int32_t hideCount,
-                        PFocusKeyboardMode focusKeyboardMode,
-                        PDrawingMode drawingMode,
-                        float       penWidth,
-                        PCapStyle    capStyle,
-                        PJointStyle  jointStyle,
-                        float        miterLimit,
-                        const std::vector<float>& dashPattern,
-                        float        dashOffset,
-                        handle_id    fontHandle,
-                        const PBrushData& backgroundBrush,
-                        const PBrushData& drawingBrush,
-                        PColor fgColor,
-                        const PPoint& backgroundBrushOrigin,
-                        const PPoint& drawingBrushOrigin,
-                        const PColorTransform& colorTransform,
-                        const PColorTransform& drawingBrushColorTransform,
-                        const PColorTransform& backgroundColorTransform);
+    void SlotCreateView(port_id replyPort, handler_id replyTarget, handler_id parentHandle, PViewDockType dockType, size_t index, const PViewFullState& state);
     void SlotDeleteView(handler_id clientHandle);
     void SlotSetPointerCapture(handler_id rootViewHandle, PPointerID pointerID, PPointerCaptureID captureID, PPointerCaptureRequestID requestID, PPointerCaptureMode mode);
     void SlotReleasePointerCapture(PPointerID pointerID, PPointerCaptureID captureID);
@@ -100,7 +73,7 @@ private:
     void SlotViewInvalidate(handler_id clientHandle, const PIRect& frame);
     void SlotViewInvalidateFull(handler_id viewHandle, bool recursive);
     void SlotViewAddChild(size_t index, handler_id viewHandle, handler_id childHandle, handler_id managerHandle);
-    void SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const std::vector<PIRect>& rectangles);
+    void SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const PRegion& region);
     void SlotSync(port_id replyPort);
     void SlotViewToggleDepth(handler_id viewHandle)                                         { ForwardToView(viewHandle, &PServerView::ToggleDepth); }
     void SlotViewBeginUpdate(handler_id viewHandle)                                         { ForwardToView(viewHandle, &PServerView::BeginUpdate); }

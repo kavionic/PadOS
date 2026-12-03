@@ -22,13 +22,20 @@
 class PRegion : public PtrTarget
 {
 public:
-    PRegion();
+    PRegion() = default;
     PRegion(const PIRect& rect);
     PRegion(const PRegion& region);
+    PRegion(PRegion&& region) noexcept;
     PRegion(const PRegion& region, const PIRect& rect, bool normalize);
 
-    ~PRegion();
+    virtual ~PRegion() override = default;
 
+    PRegion& operator=(const PRegion& region);
+    PRegion& operator=(PRegion&& region) noexcept;
+    // Equality compares the stored rectangles, including their order.
+    bool operator==(const PRegion& rhs) const noexcept;
+
+    void        Swap(PRegion& region) noexcept;
     void        Set(const PIRect& rect);
     void        Set(const PRegion& region);
     void        Clear();

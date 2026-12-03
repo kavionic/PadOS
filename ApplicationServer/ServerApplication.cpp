@@ -422,43 +422,22 @@ void ServerApplication::UpdateLowestInvalidView(Ptr<PServerView> view)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotCreateView(port_id              replyPort,
-                                       handler_id           replyTarget,
-                                       handler_id           parentHandle,
-                                       PViewDockType         dockType,
-                                       size_t               index,
-                                       const PString&       name,
-                                       const PRect&          frame,
-                                       const PPoint&         scrollOffset,
-                                       PViewFlags           flags,
-                                       PViewHitMode         hitMode,
-                                       int32_t              hideCount,
-                                       PFocusKeyboardMode    focusKeyboardMode,
-                                       PDrawingMode          drawingMode,
-                                       float                penWidth,
-                                       PCapStyle             capStyle,
-                                       PJointStyle           jointStyle,
-                                       float                 miterLimit,
-                                       const std::vector<float>& dashPattern,
-                                       float                 dashOffset,
-                                       handle_id             fontHandle,
-                                       const PBrushData& backgroundBrush,
-                                       const PBrushData& drawingBrush,
-                                       PColor                fgColor,
-                                       const PPoint& backgroundBrushOrigin,
-                                       const PPoint& drawingBrushOrigin,
-                                       const PColorTransform& colorTransform,
-                                       const PColorTransform& drawingBrushColorTransform,
-                                       const PColorTransform& backgroundColorTransform)
+void ServerApplication::SlotCreateView(
+    port_id replyPort,
+    handler_id replyTarget,
+    handler_id parentHandle,
+    PViewDockType dockType,
+    size_t index,
+    const PViewFullState& state)
 {
-    Ptr<PServerFontInstance> font = GetFont(fontHandle);
+    Ptr<PServerFontInstance> font = GetFont(state.FontHandle);
     PServerBrush background;
     PServerBrush drawing;
     PErrorCode brushError = PErrorCode::Success;
     try
     {
-        background = ResolveBrush(backgroundBrush);
-        drawing = ResolveBrush(drawingBrush);
+        background = ResolveBrush(state.BackgroundBrush);
+        drawing = ResolveBrush(state.DrawingBrush);
     }
     PERROR_CATCH([&brushError](PErrorCode error) { brushError = error; });
     Ptr<PServerView> parent;
@@ -469,7 +448,7 @@ void ServerApplication::SlotCreateView(port_id              replyPort,
         parent = m_Server->FindView(parentHandle);
     }
     if (font == nullptr || (dockType == PViewDockType::ChildView && parent == nullptr) || brushError != PErrorCode::Success
-        || !colorTransform.IsFinite() || !drawingBrushColorTransform.IsFinite() || !backgroundColorTransform.IsFinite())
+        || !state.ColorTransform.IsFinite() || !state.DrawingBrushColorTransform.IsFinite() || !state.BackgroundColorTransform.IsFinite())
     {
         MsgCreateViewReply reply{};
         reply.m_ViewHandle = INVALID_HANDLE;
@@ -491,38 +470,13 @@ void ServerApplication::SlotCreateView(port_id              replyPort,
         return;
     }
 
-    Ptr<PServerView> view = ptr_new<PServerView>(
-        ApplicationServer::GetScreenBitmap(),
-        name,
-        frame,
-        scrollOffset,
-        dockType,
-        flags,
-        hitMode,
-        hideCount,
-        focusKeyboardMode,
-        drawingMode,
-        penWidth,
-        capStyle,
-        jointStyle,
-        miterLimit,
-        dashPattern,
-        dashOffset,
-        std::move(font),
-        std::move(background),
-        std::move(drawing),
-        fgColor,
-        backgroundBrushOrigin,
-        drawingBrushOrigin);
-    view->SetColorTransform(colorTransform);
-    view->SetDrawingBrushColorTransform(drawingBrushColorTransform);
-    view->SetBackgroundColorTransform(backgroundColorTransform);
+    Ptr<PServerView> view = ptr_new<PServerView>(ApplicationServer::GetScreenBitmap(), dockType, state, std::move(font), background, drawing);
     m_Server->RegisterView(view);
     if (parent != nullptr) {
         parent->AddChild(view, index);
     } else {
         view->SetIsWindowManagerControlled(true);
-        p_post_to_window_manager<ASWindowManagerRegisterView>(INVALID_HANDLE, view->GetHandle(), dockType, view->GetName(), frame);
+        p_post_to_window_manager<ASWindowManagerRegisterView>(INVALID_HANDLE, view->GetHandle(), dockType, view->GetName(), state.Frame);
     }
     view->SetClientHandle(replyTarget, this);
         
@@ -952,15 +906,9 @@ void ServerApplication::SlotViewAddChild(size_t index, handler_id viewHandle, ha
 ///////////////////////////////////////////////////////////////////////////////
 
 
-void ServerApplication::SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const std::vector<PIRect>& rectangles)
+void ServerApplication::SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const PRegion& region)
 {
-    Ptr<PRegion> region;
-    if (enabled)
-    {
-        region = ptr_new<PRegion>();
-        region->m_Rects = rectangles;
-    }
-    ForwardToView(viewHandle, &PServerView::SetDrawRegion, std::move(region));
+    ForwardToView(viewHandle, &PServerView::SetDrawRegion, enabled ? ptr_new<PRegion>(region) : nullptr);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -25,29 +25,12 @@ class PServerView : public PViewBase<PServerView>
 {
 public:
     PServerView(
-        PSrvBitmap*          bitmap,
-        const PString&      name,
-        const PRect&         frame,
-        const PPoint&        scrollOffset,
-        PViewDockType        dockType,
-        PViewFlags          flags,
-        PViewHitMode        hitMode,
-        int32_t             hideCount,
-        PFocusKeyboardMode   focusKeyboardMode,
-        PDrawingMode         drawingMode,
-        float               penWidth,
-        PCapStyle            capStyle,
-        PJointStyle          jointStyle,
-        float                miterLimit,
-        const std::vector<float>& dashPattern,
-        float                dashOffset,
+        PSrvBitmap* bitmap,
+        PViewDockType dockType,
+        const PViewFullState& state,
         Ptr<PServerFontInstance> font,
-        const PServerBrush&  backgroundBrush,
-        const PServerBrush&  drawingBrush,
-        PColor               fgColor,
-        const PPoint& backgroundBrushOrigin = PPoint(0.0f, 0.0f),
-        const PPoint& drawingBrushOrigin = PPoint(0.0f, 0.0f)
-    );
+        const PServerBrush& backgroundBrush,
+        const PServerBrush& drawingBrush);
 
     virtual ~PServerView();
     void        SetClientHandle(handler_id handle, ServerApplication* ownerApplication);

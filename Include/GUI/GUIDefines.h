@@ -59,6 +59,13 @@ enum class PViewHitMode : uint8_t
     IgnoreRecursive
 };
 
+enum class PFocusKeyboardMode : uint8_t
+{
+    None,
+    Alphanumeric,
+    Numeric
+};
+
 namespace PViewDebugDrawFlags
 {
     enum Type

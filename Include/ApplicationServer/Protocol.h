@@ -21,6 +21,8 @@
 #include <ApplicationServer/KeyboardProtocol.h>
 #include <ApplicationServer/FontProtocol.h>
 #include <ApplicationServer/GUIStyleProtocol.h>
+#include <ApplicationServer/RegionProtocol.h>
+#include <ApplicationServer/ViewProtocol.h>
 #include <GUI/BrushTypes.h>
 
 class PString;
@@ -29,7 +31,6 @@ class PRect;
 
 enum class PViewDockType : int32_t;
 enum class PViewHitMode : uint8_t;
-enum class PFocusKeyboardMode : uint8_t;
 
 enum class PPointerRootViewUpdateType : uint8_t
 {
@@ -215,34 +216,12 @@ using ASSync                = PRemoteSignal<PAppserverProtocol::SYNC,           
 
 using ASCreateView = PRemoteSignal<PAppserverProtocol::CREATE_VIEW,
     void(
-        port_id           replyPort,
-        handler_id        replyTarget,
-        handler_id        parent,
-        PViewDockType      dockType,
-        size_t            index,
-        const PString&    name,
-        const PRect&       frame,
-        const PPoint&      scrollOffset,
-        PViewFlags        flags,
-        PViewHitMode      hitMode,
-        int32_t           hideCount,
-        PFocusKeyboardMode focusKeyboardMode,
-        PDrawingMode       drawingMode,
-        float             penWidth,
-        PCapStyle          capStyle,
-        PJointStyle        jointStyle,
-        float              miterLimit,
-        const std::vector<float>& dashPattern,
-        float              dashOffset,
-        handle_id          fontHandle,
-        const PBrushData& backgroundBrush,
-        const PBrushData& drawingBrush,
-        PColor             fgColor,
-        const PPoint&      backgroundBrushOrigin,
-        const PPoint&      drawingBrushOrigin,
-        const PColorTransform& colorTransform,
-        const PColorTransform& drawingBrushColorTransform,
-        const PColorTransform& backgroundColorTransform
+        port_id replyPort,
+        handler_id replyTarget,
+        handler_id parent,
+        PViewDockType dockType,
+        size_t index,
+        const PViewFullState& state
     )
 >;
 
@@ -304,7 +283,7 @@ using ASViewInvalidate      = PRemoteSignal<PAppserverProtocol::VIEW_INVALIDATE,
 using ASViewInvalidateFull  = PRemoteSignal<PAppserverProtocol::VIEW_INVALIDATE_FULL, void(handler_id viewHandle, bool recursive)>;
 using ASViewAddChild        = PRemoteSignal<PAppserverProtocol::VIEW_ADD_CHILD,       void(size_t index, handler_id viewHandle, handler_id childHandle, handler_id managerHandle)>;
 using ASViewSetDrawRegion = PRemoteSignal<PAppserverProtocol::VIEW_SET_DRAW_REGION,
-    void(handler_id viewHandle, bool enabled, const std::vector<PIRect>& rectangles)>;
+    void(handler_id viewHandle, bool enabled, const PRegion& region)>;
 using ASViewToggleDepth     = PRemoteSignal<PAppserverProtocol::VIEW_TOGGLE_DEPTH,    void(handler_id viewHandle)>;
 using ASViewBeginUpdate     = PRemoteSignal<PAppserverProtocol::VIEW_BEGIN_UPDATE,    void(handler_id viewHandle)>;
 using ASViewEndUpdate       = PRemoteSignal<PAppserverProtocol::VIEW_END_UPDATE,      void(handler_id viewHandle)>;

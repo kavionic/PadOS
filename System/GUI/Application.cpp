@@ -1004,42 +1004,28 @@ bool PApplication::CreateServerView(Ptr<PView> view, handler_id parentHandle, PV
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
-    if (view->m_Font->GetApplication() != this) {
-        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Font belongs to another application");
+    if (view->GetApplication() != this) {
+        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "View belongs to another application");
     }
-    if ((view->m_BackgroundBrush.IsValid() && view->m_BackgroundBrush.GetApplication() != this)
-        || (view->m_DrawingBrush.IsValid() && view->m_DrawingBrush.GetApplication() != this)) {
-        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Brush belongs to another application");
+    PViewFullState state = view->GetFullState();
+    PRegion separateDrawingRegion;
+    bool sendDrawingRegionSeparately = false;
+    const size_t maximumMessageSize = sizeof(m_SendBuffer) - sizeof(AppserverMessage);
+    size_t createMessageSize = ASCreateView::Sender::Serializer::GetSize(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
+    if (createMessageSize > maximumMessageSize && state.HasDrawingRegion)
+    {
+        separateDrawingRegion.Swap(state.DrawingRegion);
+        state.HasDrawingRegion = false;
+        sendDrawingRegionSeparately = true;
+        createMessageSize = ASCreateView::Sender::Serializer::GetSize(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
     }
-    Post<ASCreateView>(m_ReplyPort.GetHandle()
-        , view->GetHandle()
-        , parentHandle
-        , dockType
-        , index
-        , view->GetName()
-        , view->m_Frame + view->m_PositionOffset
-        , view->m_ScrollOffset
-        , view->m_Flags
-        , view->m_HitMode
-        , view->m_HideCount
-        , view->m_FocusKeyboardMode
-        , view->m_DrawingMode
-        , view->m_PenWidth
-        , view->m_CapStyle
-        , view->m_JointStyle
-        , view->m_MiterLimit
-        , view->m_DashPattern
-        , view->m_DashOffset
-        , view->m_Font->GetHandle()
-        , view->m_BackgroundBrush.GetServerData()
-        , view->m_DrawingBrush.GetServerData()
-        , view->m_FgColor
-        , view->m_BackgroundBrushOrigin
-        , view->m_DrawingBrushOrigin
-        , view->m_EffectiveColorTransform
-        , view->m_EffectiveDrawingBrushColorTransform
-        , view->m_EffectiveBackgroundColorTransform
-        );
+    // Check both messages before creating a view that cannot receive its state.
+    if (createMessageSize > maximumMessageSize
+        || (sendDrawingRegionSeparately
+            && ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, separateDrawingRegion) > maximumMessageSize)) {
+        PERROR_THROW_CODE(PErrorCode::OVERFLOW);
+    }
+    Post<ASCreateView>(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
     Flush();
 
     for (;;)
@@ -1051,8 +1037,8 @@ bool PApplication::CreateServerView(Ptr<PView> view, handler_id parentHandle, PV
             if (code == PAppserverProtocol::CREATE_VIEW_REPLY)
             {
                 view->SetServerHandle(reply.m_ViewHandle);
-                if (view->m_ServerHandle != INVALID_HANDLE && view->m_DrawingRegion != nullptr) {
-                    Post<ASViewSetDrawRegion>(view->m_ServerHandle, true, view->m_DrawingRegion->m_Rects);
+                if (view->m_ServerHandle != INVALID_HANDLE && sendDrawingRegionSeparately) {
+                    Post<ASViewSetDrawRegion>(view->m_ServerHandle, true, separateDrawingRegion);
                 }
                 view->HandleScreenPositionChanged(reply.m_ScreenPosition);
                 InvalidatePointerPaths();

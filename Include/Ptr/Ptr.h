@@ -8,6 +8,7 @@
 #pragma once
 
 #include <type_traits>
+#include <utility>
 #include "Ptr/PtrTarget.h"
 template <class T> class WeakPtr;
 template <class T> class SigWeakPtr;
@@ -330,7 +331,7 @@ Ptr<TargetType> ptr_dynamic_cast(Ptr<SourceType>&& source) noexcept
 template<typename T, typename ...ARGS>
 Ptr<T> ptr_new(ARGS&&... args)
 {
-    return ptr_new_cast(new T( args... ));
+    return ptr_new_cast(new T(std::forward<ARGS>(args)...));
 }
 
 #include "Ptr.inl.h"

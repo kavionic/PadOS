@@ -364,6 +364,53 @@ handler_id PView::GetParentServerHandle() const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+PViewFullState PView::GetFullState() const
+{
+    PApplication* application = GetApplication();
+    assert(application != nullptr);
+    assert(!application->IsRunning() || application->GetMutex().IsLocked());
+
+    if (m_Font->GetApplication() != application) {
+        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Font belongs to another application");
+    }
+    if ((m_BackgroundBrush.IsValid() && m_BackgroundBrush.GetApplication() != application)
+        || (m_DrawingBrush.IsValid() && m_DrawingBrush.GetApplication() != application)) {
+        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Brush belongs to another application");
+    }
+    return PViewFullState{
+        .Name                       = GetName(),
+        .DashPattern                = m_DashPattern,
+        .DrawingRegion              = (m_DrawingRegion != nullptr) ? *m_DrawingRegion : PRegion(),
+        .Frame                      = m_Frame + m_PositionOffset,
+        .ScrollOffset               = m_ScrollOffset,
+        .PenPosition                = m_PenPosition,
+        .BackgroundBrushOrigin      = m_BackgroundBrushOrigin,
+        .DrawingBrushOrigin         = m_DrawingBrushOrigin,
+        .ColorTransform             = m_EffectiveColorTransform,
+        .DrawingBrushColorTransform = m_EffectiveDrawingBrushColorTransform,
+        .BackgroundColorTransform   = m_EffectiveBackgroundColorTransform,
+        .BackgroundBrush            = m_BackgroundBrush.GetServerData(),
+        .DrawingBrush               = m_DrawingBrush.GetServerData(),
+        .Flags                      = m_Flags,
+        .FgColor                    = m_FgColor,
+        .FontHandle                 = m_Font->GetHandle(),
+        .PenWidth                   = m_PenWidth,
+        .MiterLimit                 = m_MiterLimit,
+        .DashOffset                 = m_DashOffset,
+        .HitMode                    = m_HitMode,
+        .FocusKeyboardMode          = m_FocusKeyboardMode,
+        .DrawingMode                = m_DrawingMode,
+        .CapStyle                   = m_CapStyle,
+        .JointStyle                 = m_JointStyle,
+        .IsVisible                  = IsVisible(),
+        .HasDrawingRegion           = m_DrawingRegion != nullptr
+    };
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 Ptr<PLayoutNode> PView::GetLayoutNode() const
 {
     return m_LayoutNode;
@@ -1281,9 +1328,9 @@ void PView::SetDrawingRegion(Ptr<const PRegion> region)
     {
         m_DrawingRegion = std::move(region);
         if (m_DrawingRegion != nullptr) {
-            Post<ASViewSetDrawRegion>(true, m_DrawingRegion->m_Rects);
+            Post<ASViewSetDrawRegion>(true, *m_DrawingRegion);
         } else {
-            Post<ASViewSetDrawRegion>(false, std::vector<PIRect>());
+            Post<ASViewSetDrawRegion>(false, PRegion());
         }
     }
 }

@@ -377,6 +377,9 @@ PServerView::PServerView(
     if (state.HasDrawingRegion) {
         SetDrawRegion(ptr_new<PRegion>(state.DrawingRegion));
     }
+    if (state.HasShapeRegion) {
+        SetShapeRegion(ptr_new<PRegion>(state.ShapeRegion));
+    }
     if (backgroundBrush.GetData().Style == PBrushStyle::None) {
         MarkBackgroundBrushes();
     }
@@ -477,6 +480,16 @@ Ptr<PServerView> PServerView::FindPointerEventRootView(const PPoint& position)
 {
     if (!IsVisible() || m_HitMode == PViewHitMode::IgnoreRecursive || !GetBounds().DoIntersect(position)) {
         return nullptr;
+    }
+    if (m_ShapeConstrainReg != nullptr)
+    {
+        const PPoint normalizedPosition = position + m_ScrollOffset;
+        if (!std::any_of(
+            m_ShapeConstrainReg->m_Rects.begin(),
+            m_ShapeConstrainReg->m_Rects.end(),
+            [normalizedPosition](const PIRect& rect) { return PRect(rect).DoIntersect(normalizedPosition); })) {
+            return nullptr;
+        }
     }
 
     if (m_ClientHandle != INVALID_HANDLE && m_HitMode == PViewHitMode::HitTest) {
@@ -691,35 +704,23 @@ void PServerView::SetDrawRegion(Ptr<PRegion> region)
 
 void PServerView::SetShapeRegion(Ptr<PRegion> region)
 {
-    m_ShapeConstrainReg = region;
+    m_ShapeConstrainReg = std::move(region);
+    SetDirtyRegFlags();
 
-    if (m_HideCount == 0)
+    if (IsVisible())
     {
-        const Ptr<PServerView> parent = m_Parent.Lock();
-        if (parent != nullptr)
+        PIRect modifiedFrame = GetIFrame();
+        for (Ptr<PServerView> parent = GetParent(); parent != nullptr; parent = parent->GetParent())
         {
-            for (Ptr<PServerView> i = parent; i != nullptr; i = i->GetParent())
+            modifiedFrame += PIPoint(parent->GetScrollOffset());
+            if (!parent->HasFlags(PViewFlag::Transparent))
             {
-                if (!i->m_Flags.Has(PViewFlag::Transparent))
-                {
-                    i->SetDirtyRegFlags();
-                    break;
-                }                    
+                parent->MarkModified(modifiedFrame);
+                // Coverage changes can repaint beneath unchanged transparent layers.
+                parent->InvalidateSubtree(modifiedFrame);
+                break;
             }
-            
-            auto i = parent->GetChildRIterator(ptr_tmp_cast(this));
-            if (i != parent->m_ChildrenList.rend())
-            {
-                const PIRect intFrame = GetIFrame();
-                for (++i; i != parent->m_ChildrenList.rend(); ++i)
-                {
-                    const Ptr<PServerView> sibling = *i;
-                    const PIRect siblingIFrame = sibling->GetIFrame();
-                    if ( siblingIFrame.DoIntersect(intFrame) ) {
-                        sibling->MarkModified(intFrame - siblingIFrame.TopLeft());
-                    }
-                }
-            }
+            modifiedFrame += parent->GetITopLeft();
         }
     }
     ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
@@ -997,7 +998,7 @@ void PServerView::RebuildRegion()
                     if (sibling->m_HideCount == 0)
                     {
                         if (sibling->GetIFrame().DoIntersect(intFrame)) {
-                            sibling->ExcludeFromRegion(m_FullReg, -topLeft);
+                            sibling->ExcludeFromRegion(*m_FullReg, -topLeft);
                         }
                     }
                 }
@@ -1012,7 +1013,7 @@ void PServerView::RebuildRegion()
             for (Ptr<PServerView> child : m_ChildrenList)
             {
                 // Remove children from child region
-                if (child->ExcludeFromRegion(m_VisibleReg, scrollOffset)) {
+                if (child->ExcludeFromRegion(*m_VisibleReg, scrollOffset)) {
                     regModified = true;
                 }
             }
@@ -1030,16 +1031,16 @@ void PServerView::RebuildRegion()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool PServerView::ExcludeFromRegion(Ptr<PRegion> region, const PIPoint& offset)
+bool PServerView::ExcludeFromRegion(PRegion& region, const PIPoint& offset)
 {
     if (m_HideCount == 0)
     {
         if (!m_Flags.Has(PViewFlag::Transparent))
         {
-            if ( m_ShapeConstrainReg == nullptr ) {
-                region->Exclude(GetIFrame() + offset);
+            if (m_ShapeConstrainReg == nullptr) {
+                region.Exclude(GetIFrame() + offset);
             } else {
-                region->Exclude(*m_ShapeConstrainReg, GetITopLeft() + offset);
+                region.Exclude(*m_ShapeConstrainReg, GetITopLeft() + offset);
             }
             return true;
         }
@@ -1048,12 +1049,33 @@ bool PServerView::ExcludeFromRegion(Ptr<PRegion> region, const PIPoint& offset)
             bool wasModified = false;
             const PIPoint framePos = GetITopLeft();
             const PIPoint scrollOffset(m_ScrollOffset);
-            for (Ptr<PServerView> child : m_ChildrenList)
+            if (m_ShapeConstrainReg != nullptr)
             {
-                if (child->ExcludeFromRegion(region, offset + framePos + scrollOffset)) {
-                    wasModified = true;
-                }                    
-            }                
+                PRegion shapedCoverage(region);
+                shapedCoverage.Intersect(*m_ShapeConstrainReg, framePos + offset);
+                PRegion remaining(shapedCoverage);
+                for (Ptr<PServerView> child : m_ChildrenList)
+                {
+                    if (child->ExcludeFromRegion(remaining, offset + framePos + scrollOffset)) {
+                        wasModified = true;
+                    }
+                }
+                if (wasModified)
+                {
+                    // Only opaque descendant coverage inside this shape occludes underlying views.
+                    shapedCoverage.Exclude(remaining);
+                    region.Exclude(shapedCoverage);
+                }
+            }
+            else
+            {
+                for (Ptr<PServerView> child : m_ChildrenList)
+                {
+                    if (child->ExcludeFromRegion(region, offset + framePos + scrollOffset)) {
+                        wasModified = true;
+                    }
+                }
+            }
             return wasModified;
         }
     }
@@ -4053,6 +4075,23 @@ void PServerView::AdvanceBackgroundGeneration()
     {
         InvalidateAllBrushCaches();
         s_BackgroundGeneration = 1;
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::InvalidateSubtree(const PIRect& rect)
+{
+    const PIRect clippedRect = rect & GetNormalizedIBounds();
+    if (IsVisible() && clippedRect.IsValid())
+    {
+        Invalidate(clippedRect);
+        const PIPoint scrollOffset(m_ScrollOffset);
+        for (Ptr<PServerView> child : m_ChildrenList) {
+            child->InvalidateSubtree(clippedRect - scrollOffset - child->GetITopLeft());
+        }
     }
 }
 

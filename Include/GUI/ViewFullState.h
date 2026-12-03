@@ -27,6 +27,7 @@ struct PViewFullState
     PString             Name;
     std::vector<float>  DashPattern;
     PRegion             DrawingRegion;
+    PRegion             ShapeRegion;
     PRect               Frame;
     PPoint              ScrollOffset;
     PPoint              PenPosition;
@@ -49,6 +50,7 @@ struct PViewFullState
     PCapStyle           CapStyle = PCapStyle::Flat;
     PJointStyle         JointStyle = PJointStyle::Bevel;
     bool                IsVisible = true;
-    // An enabled empty region clips all drawing; an absent region is unconstrained.
+    // An enabled empty region excludes everything; an absent region is unconstrained.
     bool                HasDrawingRegion = false;
+    bool                HasShapeRegion = false;
 };

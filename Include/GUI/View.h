@@ -203,8 +203,16 @@ public:
     void                SetDrawingRegion(Ptr<const PRegion> region);
     void                ClearDrawingRegion();
     Ptr<const PRegion>  GetDrawingRegion() const noexcept { return m_DrawingRegion; }
+
+    // Shape regions use normalized view coordinates and constrain pointer hits and the whole subtree.
+    // Callers must keep shape rectangles within normalized view bounds, including after resizing.
+    // Rendering constraints require a server view (WillDraw for child views).
+    // A null region adds no constraint; an empty region excludes everything.
     void                SetShapeRegion(const PRegion& region);
+    // A shared region must remain unchanged while bound to a view.
+    void                SetShapeRegion(Ptr<const PRegion> region);
     void                ClearShapeRegion();
+    Ptr<const PRegion>  GetShapeRegion() const noexcept { return m_ShapeRegion; }
     
     virtual void        ToggleDepth() { Post<ASViewToggleDepth>(); }
 
@@ -529,6 +537,7 @@ private:
     PBrush              m_BackgroundBrush;
     PBrush              m_DrawingBrush;
     Ptr<const PRegion>  m_DrawingRegion;
+    Ptr<const PRegion>  m_ShapeRegion;
     PPoint              m_BackgroundBrushOrigin;
     PPoint              m_DrawingBrushOrigin;
 

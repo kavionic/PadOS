@@ -74,6 +74,7 @@ private:
     void SlotViewInvalidateFull(handler_id viewHandle, bool recursive);
     void SlotViewAddChild(size_t index, handler_id viewHandle, handler_id childHandle, handler_id managerHandle);
     void SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const PRegion& region);
+    void SlotViewSetShapeRegion(handler_id viewHandle, bool enabled, const PRegion& region);
     void SlotSync(port_id replyPort);
     void SlotViewToggleDepth(handler_id viewHandle)                                         { ForwardToView(viewHandle, &PServerView::ToggleDepth); }
     void SlotViewBeginUpdate(handler_id viewHandle)                                         { ForwardToView(viewHandle, &PServerView::BeginUpdate); }
@@ -218,6 +219,7 @@ private:
     ASViewInvalidateFull        RSViewInvalidateFull;
     ASViewAddChild              RSViewAddChild;
     ASViewSetDrawRegion         RSViewSetDrawRegion;
+    ASViewSetShapeRegion        RSViewSetShapeRegion;
     ASViewToggleDepth           RSViewToggleDepth;
     ASViewBeginUpdate           RSViewBeginUpdate;
     ASViewEndUpdate             RSViewEndUpdate;

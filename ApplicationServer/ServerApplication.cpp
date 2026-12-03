@@ -52,6 +52,7 @@ ServerApplication::ServerApplication(ApplicationServer* server, const PString& n
     RegisterRemoteSignal(&RSViewInvalidateFull,     &ServerApplication::SlotViewInvalidateFull);
     RegisterRemoteSignal(&RSViewAddChild,           &ServerApplication::SlotViewAddChild);
     RegisterRemoteSignal(&RSViewSetDrawRegion,      &ServerApplication::SlotViewSetDrawRegion);
+    RegisterRemoteSignal(&RSViewSetShapeRegion,     &ServerApplication::SlotViewSetShapeRegion);
     RegisterRemoteSignal(&RSViewToggleDepth,        &ServerApplication::SlotViewToggleDepth);
     RegisterRemoteSignal(&RSViewBeginUpdate,        &ServerApplication::SlotViewBeginUpdate);
     RegisterRemoteSignal(&RSViewEndUpdate,          &ServerApplication::SlotViewEndUpdate);
@@ -909,6 +910,25 @@ void ServerApplication::SlotViewAddChild(size_t index, handler_id viewHandle, ha
 void ServerApplication::SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const PRegion& region)
 {
     ForwardToView(viewHandle, &PServerView::SetDrawRegion, enabled ? ptr_new<PRegion>(region) : nullptr);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotViewSetShapeRegion(handler_id viewHandle, bool enabled, const PRegion& region)
+{
+    const Ptr<PServerView> view = m_Server->FindView(viewHandle);
+    if (view != nullptr)
+    {
+        view->SetShapeRegion(enabled ? ptr_new<PRegion>(region) : nullptr);
+        const Ptr<PServerView> opaqueParent = PServerView::GetOpacParent(view->GetParent());
+        UpdateLowestInvalidView(opaqueParent);
+    }
+    else
+    {
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, viewHandle);
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -19,6 +19,7 @@ struct PArgumentPacker<PViewFullState>
         const PString&,
         const std::vector<float>&,
         const PRegion&,
+        const PRegion&,
         const PRect&,
         const PPoint&,
         const PPoint&,
@@ -41,6 +42,7 @@ struct PArgumentPacker<PViewFullState>
         PCapStyle,
         PJointStyle,
         bool,
+        bool,
         bool>;
 
     static size_t GetSize(const PViewFullState& state) noexcept
@@ -49,6 +51,7 @@ struct PArgumentPacker<PViewFullState>
             state.Name,
             state.DashPattern,
             state.DrawingRegion,
+            state.ShapeRegion,
             state.Frame,
             state.ScrollOffset,
             state.PenPosition,
@@ -71,7 +74,8 @@ struct PArgumentPacker<PViewFullState>
             state.CapStyle,
             state.JointStyle,
             state.IsVisible,
-            state.HasDrawingRegion);
+            state.HasDrawingRegion,
+            state.HasShapeRegion);
     }
 
     static ssize_t Write(const PViewFullState& state, void* buffer, size_t length)
@@ -82,6 +86,7 @@ struct PArgumentPacker<PViewFullState>
             state.Name,
             state.DashPattern,
             state.DrawingRegion,
+            state.ShapeRegion,
             state.Frame,
             state.ScrollOffset,
             state.PenPosition,
@@ -104,7 +109,8 @@ struct PArgumentPacker<PViewFullState>
             state.CapStyle,
             state.JointStyle,
             state.IsVisible,
-            state.HasDrawingRegion);
+            state.HasDrawingRegion,
+            state.HasShapeRegion);
     }
 
     static ssize_t Read(const void* buffer, size_t length, PViewFullState* state)
@@ -120,14 +126,14 @@ struct PArgumentPacker<PViewFullState>
             offset += align_argument_size(size_t(size));
             return true;
         };
-        if (!readField(state->Name) || !readField(state->DashPattern) || !readField(state->DrawingRegion) || !readField(state->Frame)
-            || !readField(state->ScrollOffset) || !readField(state->PenPosition) || !readField(state->BackgroundBrushOrigin)
+        if (!readField(state->Name) || !readField(state->DashPattern) || !readField(state->DrawingRegion) || !readField(state->ShapeRegion)
+            || !readField(state->Frame) || !readField(state->ScrollOffset) || !readField(state->PenPosition) || !readField(state->BackgroundBrushOrigin)
             || !readField(state->DrawingBrushOrigin) || !readField(state->ColorTransform) || !readField(state->DrawingBrushColorTransform)
             || !readField(state->BackgroundColorTransform) || !readField(state->BackgroundBrush) || !readField(state->DrawingBrush)
             || !readField(state->Flags) || !readField(state->FgColor) || !readField(state->FontHandle) || !readField(state->PenWidth)
             || !readField(state->MiterLimit) || !readField(state->DashOffset) || !readField(state->HitMode) || !readField(state->FocusKeyboardMode)
             || !readField(state->DrawingMode) || !readField(state->CapStyle) || !readField(state->JointStyle) || !readField(state->IsVisible)
-            || !readField(state->HasDrawingRegion)) {
+            || !readField(state->HasDrawingRegion) || !readField(state->HasShapeRegion)) {
             return -1;
         }
         return ssize_t(offset);

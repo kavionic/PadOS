@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <system_error>
@@ -352,6 +353,137 @@ TEST(ViewApplication, DrawingRegionsPreserveSnapshotsAcrossAttachmentAndScrollin
     });
 }
 
+TEST(ViewApplication, ShapeRegionsPreserveSnapshotsAcrossAttachmentAndScrolling)
+{
+    RunGUITest([](PApplication& application)
+    {
+        Ptr<PView> view = ptr_new<PView>("shape_regions", PViewFlag::WillDraw);
+        view->SetFrame(PRect::FromSize(64.0f, 64.0f));
+        EXPECT_EQ(view->GetShapeRegion(), nullptr);
+        PRegion source(PIRect(4, 6, 40, 50));
+        view->SetShapeRegion(source);
+        const Ptr<const PRegion> saved = view->GetShapeRegion();
+        ASSERT_NE(saved, nullptr);
+        source.Clear();
+        ASSERT_EQ(saved->m_Rects.size(), 1u);
+        EXPECT_EQ(saved->m_Rects[0], PIRect(4, 6, 40, 50));
+        PViewFullState state = view->GetFullState();
+        EXPECT_TRUE(state.HasShapeRegion);
+        EXPECT_EQ(state.ShapeRegion, *saved);
+        state.ShapeRegion.Clear();
+        EXPECT_EQ(saved->GetClipCount(), 1);
+        view->Hide();
+        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        PScopeExit removeView([&application, &view] { application.RemoveView(view); });
+        view->ScrollBy(PPoint(-7, -9));
+        EXPECT_EQ(view->GetShapeRegion(), saved);
+        EXPECT_EQ(view->GetFullState().ShapeRegion, *saved);
+        application.RemoveView(view);
+        EXPECT_EQ(view->GetServerHandle(), INVALID_HANDLE);
+        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        EXPECT_EQ(view->GetShapeRegion(), saved);
+        EXPECT_EQ(saved->m_Rects[0], PIRect(4, 6, 40, 50));
+        view->SetShapeRegion(PRegion());
+        ASSERT_NE(view->GetShapeRegion(), nullptr);
+        state = view->GetFullState();
+        EXPECT_TRUE(state.HasShapeRegion);
+        EXPECT_TRUE(state.ShapeRegion.IsEmpty());
+        view->ClearShapeRegion();
+        EXPECT_EQ(view->GetShapeRegion(), nullptr);
+        state = view->GetFullState();
+        EXPECT_FALSE(state.HasShapeRegion);
+        EXPECT_TRUE(state.ShapeRegion.IsEmpty());
+        view->SetShapeRegion(saved);
+        EXPECT_EQ(view->GetShapeRegion(), saved);
+        application.Sync();
+    });
+}
+
+TEST(ViewApplication, ShapeHolesExcludeDescendantsAndRefreshHoverAfterScrolling)
+{
+    RunGUITest([](PApplication& application)
+    {
+        PView* movedTarget = nullptr;
+        PView* enteredTarget = nullptr;
+        PView* exitedTarget = nullptr;
+        Ptr<PView> root = ptr_new<PView>("shape_pointer_root", PViewFlag::WillDraw);
+        Ptr<PView> back = ptr_new<PView>("shape_pointer_back", PViewFlag::WillDraw);
+        Ptr<PView> front = ptr_new<PView>("shape_pointer_front", PViewFlag::WillDraw);
+        Ptr<PView> child = ptr_new<PView>("shape_pointer_child", PViewFlag::WillDraw);
+        root->SetFrame(PRect::FromSize(64.0f, 64.0f));
+        root->MoveTo(PApplication::GetScreenFrame().BottomRight());
+        back->SetFrame(PRect(8, 8, 56, 56));
+        front->SetFrame(back->GetFrame());
+        child->SetFrame(PRect(0, 0, 128, 48));
+        front->SetShapeRegion(PRegion(PIRect(0, 0, 24, 48)));
+        front->AddChild(child);
+        root->AddChild(back);
+        root->AddChild(front);
+        for (const Ptr<PView>& view : {back, child})
+        {
+            view->VFPointerMove.Connect([&movedTarget](PView* target, PPointerID, const PPoint&, const PPointerEvent&, PEventPhase phase)
+            {
+                if (phase == PEventPhase::Target) {
+                    movedTarget = target;
+                }
+            });
+            view->VFPointerOver.Connect([&enteredTarget](PView* target, PPointerID, const PPoint&, const PPointerEvent&, PEventPhase phase)
+            {
+                if (phase == PEventPhase::Target) {
+                    enteredTarget = target;
+                }
+            });
+            view->VFPointerOut.Connect([&exitedTarget](PView* target, PPointerID, const PPoint&, const PPointerEvent&, PEventPhase phase)
+            {
+                if (phase == PEventPhase::Target) {
+                    exitedTarget = target;
+                }
+            });
+        }
+        ASSERT_TRUE(application.AddView(root, PViewDockType::TopLevelView));
+        PScopeExit removeView([&application, &root] { application.RemoveView(root); });
+        application.Idle();
+        PPointerEvent mouse;
+        mouse.EventType = PPointerEventType::Move;
+        mouse.PointerID = PMousePointerID;
+        mouse.ToolType = PMotionToolType::Mouse;
+        mouse.SupportsHover = true;
+        for (const bool scrolled : {false, true})
+        {
+            if (scrolled) {
+                front->ScrollBy(PPoint(-32, 0));
+            }
+            movedTarget = nullptr;
+            mouse.ScreenPosition = root->ConvertToScreen(PPoint(16, 24));
+            root->HandlePointerEvent(mouse);
+            EXPECT_EQ(child, movedTarget);
+            movedTarget = nullptr;
+            mouse.ScreenPosition = root->ConvertToScreen(PPoint(48, 24));
+            root->HandlePointerEvent(mouse);
+            EXPECT_EQ(back, movedTarget);
+        }
+        mouse.ScreenPosition = root->ConvertToScreen(PPoint(16, 24));
+        root->HandlePointerEvent(mouse);
+        enteredTarget = nullptr;
+        exitedTarget = nullptr;
+        front->SetShapeRegion(PRegion());
+        application.Idle();
+        EXPECT_EQ(child, exitedTarget);
+        EXPECT_EQ(back, enteredTarget);
+        enteredTarget = nullptr;
+        exitedTarget = nullptr;
+        front->ClearShapeRegion();
+        application.Idle();
+        EXPECT_EQ(back, exitedTarget);
+        EXPECT_EQ(child, enteredTarget);
+        movedTarget = nullptr;
+        mouse.ScreenPosition = root->ConvertToScreen(PPoint(48, 24));
+        root->HandlePointerEvent(mouse);
+        EXPECT_EQ(child, movedTarget);
+        application.Sync();
+    });
+}
+
 TEST(ViewApplication, ColorTransformsRemainLocalAcrossAttachmentAndReparenting)
 {
     RunGUITest([](PApplication& application)
@@ -499,63 +631,98 @@ TEST(ViewApplication, FullStatePreservesDetachedPenVisibilityAndDrawingRegion)
     });
 }
 
-TEST(ViewApplication, FullStateCreationFallsBackToASeparateDrawingRegion)
+TEST(ViewApplication, FullStateCreationFallsBackToSeparateRegions)
 {
     RunGUITest([](PApplication& application)
     {
         constexpr size_t MAXIMUM_MESSAGE_SIZE = PAPPSERVER_MSG_BUFFER_SIZE - sizeof(AppserverMessage);
-        Ptr<PView> view = ptr_new<PView>("full_state_region_fallback", PViewFlag::WillDraw);
-        view->SetFrame(PRect::FromSize(64.0f, 64.0f));
-        view->Hide();
         PRegion region;
-        const size_t regionOverhead = ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, region);
-        const size_t rectangleCount = (MAXIMUM_MESSAGE_SIZE - regionOverhead) / sizeof(PIRect);
+        const size_t drawingOverhead = ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, region);
+        const size_t shapeOverhead = ASViewSetShapeRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, region);
+        const size_t rectangleCount = (MAXIMUM_MESSAGE_SIZE - std::max(drawingOverhead, shapeOverhead)) / sizeof(PIRect);
         region.m_Rects.reserve(rectangleCount);
         for (size_t index = 0; index < rectangleCount; ++index)
         {
             const int32_t left = int32_t(index * 2);
             region.m_Rects.emplace_back(left, 0, left + 1, 1);
         }
-        view->SetDrawingRegion(region);
-        const Ptr<const PRegion> saved = view->GetDrawingRegion();
-        PViewFullState state = view->GetFullState();
-        const auto createSize = [&state]()
+        const Ptr<const PRegion> saved = ptr_new<PRegion>(region);
+        for (const bool hasDrawingRegion : {false, true})
         {
-            return ASCreateView::Sender::Serializer::GetSize(INVALID_HANDLE, INVALID_HANDLE, INVALID_HANDLE, PViewDockType::TopLevelView, INVALID_INDEX, state);
-        };
-        ASSERT_GT(createSize(), MAXIMUM_MESSAGE_SIZE);
-        ASSERT_LE(ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, state.DrawingRegion), MAXIMUM_MESSAGE_SIZE);
-        state.DrawingRegion.Clear();
-        state.HasDrawingRegion = false;
-        ASSERT_LE(createSize(), MAXIMUM_MESSAGE_SIZE);
-        PScopeExit removeView([&application, &view] { application.RemoveView(view); });
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
-        ASSERT_NE(view->GetServerHandle(), INVALID_HANDLE);
-        view->FillRect(view->GetBounds(), PNamedColors::red);
-        application.Sync();
-        EXPECT_EQ(view->GetDrawingRegion(), saved);
-        EXPECT_EQ(saved->m_Rects, region.m_Rects);
+            for (const bool hasShapeRegion : {false, true})
+            {
+                if (!hasDrawingRegion && !hasShapeRegion) {
+                    continue;
+                }
+                Ptr<PView> view = ptr_new<PView>("full_state_region_fallback", PViewFlag::WillDraw);
+                view->SetFrame(PRect::FromSize(float(rectangleCount * 2), 64.0f));
+                view->Hide();
+                if (hasDrawingRegion) {
+                    view->SetDrawingRegion(saved);
+                }
+                if (hasShapeRegion) {
+                    view->SetShapeRegion(saved);
+                }
+                PViewFullState state = view->GetFullState();
+                const auto createSize = [&state]()
+                {
+                    return ASCreateView::Sender::Serializer::GetSize(
+                        INVALID_HANDLE,
+                        INVALID_HANDLE,
+                        INVALID_HANDLE,
+                        PViewDockType::TopLevelView,
+                        INVALID_INDEX,
+                        state);
+                };
+                ASSERT_GT(createSize(), MAXIMUM_MESSAGE_SIZE);
+                ASSERT_LE(ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, state.DrawingRegion), MAXIMUM_MESSAGE_SIZE);
+                ASSERT_LE(ASViewSetShapeRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, state.ShapeRegion), MAXIMUM_MESSAGE_SIZE);
+                state.DrawingRegion.Clear();
+                state.HasDrawingRegion = false;
+                state.ShapeRegion.Clear();
+                state.HasShapeRegion = false;
+                ASSERT_LE(createSize(), MAXIMUM_MESSAGE_SIZE);
+                PScopeExit removeView([&application, &view] { application.RemoveView(view); });
+                ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+                ASSERT_NE(view->GetServerHandle(), INVALID_HANDLE);
+                view->FillRect(view->GetBounds(), PNamedColors::red);
+                application.Sync();
+                EXPECT_EQ(view->GetDrawingRegion(), hasDrawingRegion ? saved : nullptr);
+                EXPECT_EQ(view->GetShapeRegion(), hasShapeRegion ? saved : nullptr);
+                EXPECT_EQ(saved->m_Rects, region.m_Rects);
+            }
+        }
     });
 }
 
-TEST(ViewApplication, OversizedFullStateOrDrawingRegionFailsBeforeServerCreation)
+TEST(ViewApplication, OversizedFullStateOrRegionFailsBeforeServerCreation)
 {
     RunGUITest([](PApplication& application)
     {
-        for (const bool oversizedRegion : {false, true})
+        enum class OversizedField
+        {
+            Name,
+            DrawingRegion,
+            ShapeRegion
+        };
+        for (const OversizedField field : {OversizedField::Name, OversizedField::DrawingRegion, OversizedField::ShapeRegion})
         {
             PString name = "oversized_full_state";
-            if (!oversizedRegion) {
+            if (field == OversizedField::Name) {
                 name.resize(PAPPSERVER_MSG_BUFFER_SIZE, 'x');
             }
             Ptr<PView> view = ptr_new<PView>(name, PViewFlag::WillDraw);
             view->SetFrame(PRect::FromSize(64.0f, 64.0f));
             view->Hide();
-            if (oversizedRegion)
+            if (field != OversizedField::Name)
             {
                 PRegion region;
                 region.m_Rects.resize(PAPPSERVER_MSG_BUFFER_SIZE / sizeof(PIRect));
-                view->SetDrawingRegion(region);
+                if (field == OversizedField::DrawingRegion) {
+                    view->SetDrawingRegion(region);
+                } else {
+                    view->SetShapeRegion(region);
+                }
             }
             PScopeExit removeView([&application, &view] { application.RemoveView(view); });
             PErrorCode error = PErrorCode::Success;

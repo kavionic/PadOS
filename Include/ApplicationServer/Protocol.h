@@ -284,6 +284,8 @@ using ASViewInvalidateFull  = PRemoteSignal<PAppserverProtocol::VIEW_INVALIDATE_
 using ASViewAddChild        = PRemoteSignal<PAppserverProtocol::VIEW_ADD_CHILD,       void(size_t index, handler_id viewHandle, handler_id childHandle, handler_id managerHandle)>;
 using ASViewSetDrawRegion = PRemoteSignal<PAppserverProtocol::VIEW_SET_DRAW_REGION,
     void(handler_id viewHandle, bool enabled, const PRegion& region)>;
+using ASViewSetShapeRegion = PRemoteSignal<PAppserverProtocol::VIEW_SET_SHAPE_REGION,
+    void(handler_id viewHandle, bool enabled, const PRegion& region)>;
 using ASViewToggleDepth     = PRemoteSignal<PAppserverProtocol::VIEW_TOGGLE_DEPTH,    void(handler_id viewHandle)>;
 using ASViewBeginUpdate     = PRemoteSignal<PAppserverProtocol::VIEW_BEGIN_UPDATE,    void(handler_id viewHandle)>;
 using ASViewEndUpdate       = PRemoteSignal<PAppserverProtocol::VIEW_END_UPDATE,      void(handler_id viewHandle)>;

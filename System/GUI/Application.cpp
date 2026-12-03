@@ -1009,7 +1009,9 @@ bool PApplication::CreateServerView(Ptr<PView> view, handler_id parentHandle, PV
     }
     PViewFullState state = view->GetFullState();
     PRegion separateDrawingRegion;
+    PRegion separateShapeRegion;
     bool sendDrawingRegionSeparately = false;
+    bool sendShapeRegionSeparately = false;
     const size_t maximumMessageSize = sizeof(m_SendBuffer) - sizeof(AppserverMessage);
     size_t createMessageSize = ASCreateView::Sender::Serializer::GetSize(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
     if (createMessageSize > maximumMessageSize && state.HasDrawingRegion)
@@ -1019,10 +1021,19 @@ bool PApplication::CreateServerView(Ptr<PView> view, handler_id parentHandle, PV
         sendDrawingRegionSeparately = true;
         createMessageSize = ASCreateView::Sender::Serializer::GetSize(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
     }
-    // Check both messages before creating a view that cannot receive its state.
+    if (createMessageSize > maximumMessageSize && state.HasShapeRegion)
+    {
+        separateShapeRegion.Swap(state.ShapeRegion);
+        state.HasShapeRegion = false;
+        sendShapeRegionSeparately = true;
+        createMessageSize = ASCreateView::Sender::Serializer::GetSize(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
+    }
+    // Check all messages before creating a view that cannot receive its state.
     if (createMessageSize > maximumMessageSize
         || (sendDrawingRegionSeparately
-            && ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, separateDrawingRegion) > maximumMessageSize)) {
+            && ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, separateDrawingRegion) > maximumMessageSize)
+        || (sendShapeRegionSeparately
+            && ASViewSetShapeRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, separateShapeRegion) > maximumMessageSize)) {
         PERROR_THROW_CODE(PErrorCode::OVERFLOW);
     }
     Post<ASCreateView>(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
@@ -1037,8 +1048,14 @@ bool PApplication::CreateServerView(Ptr<PView> view, handler_id parentHandle, PV
             if (code == PAppserverProtocol::CREATE_VIEW_REPLY)
             {
                 view->SetServerHandle(reply.m_ViewHandle);
-                if (view->m_ServerHandle != INVALID_HANDLE && sendDrawingRegionSeparately) {
-                    Post<ASViewSetDrawRegion>(view->m_ServerHandle, true, separateDrawingRegion);
+                if (view->m_ServerHandle != INVALID_HANDLE)
+                {
+                    if (sendDrawingRegionSeparately) {
+                        Post<ASViewSetDrawRegion>(view->m_ServerHandle, true, separateDrawingRegion);
+                    }
+                    if (sendShapeRegionSeparately) {
+                        Post<ASViewSetShapeRegion>(view->m_ServerHandle, true, separateShapeRegion);
+                    }
                 }
                 view->HandleScreenPositionChanged(reply.m_ScreenPosition);
                 InvalidatePointerPaths();

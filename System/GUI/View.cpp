@@ -381,6 +381,7 @@ PViewFullState PView::GetFullState() const
         .Name                       = GetName(),
         .DashPattern                = m_DashPattern,
         .DrawingRegion              = (m_DrawingRegion != nullptr) ? *m_DrawingRegion : PRegion(),
+        .ShapeRegion                = (m_ShapeRegion != nullptr) ? *m_ShapeRegion : PRegion(),
         .Frame                      = m_Frame + m_PositionOffset,
         .ScrollOffset               = m_ScrollOffset,
         .PenPosition                = m_PenPosition,
@@ -403,7 +404,8 @@ PViewFullState PView::GetFullState() const
         .CapStyle                   = m_CapStyle,
         .JointStyle                 = m_JointStyle,
         .IsVisible                  = IsVisible(),
-        .HasDrawingRegion           = m_DrawingRegion != nullptr
+        .HasDrawingRegion           = m_DrawingRegion != nullptr,
+        .HasShapeRegion             = m_ShapeRegion != nullptr
     };
 }
 
@@ -1342,6 +1344,42 @@ void PView::SetDrawingRegion(Ptr<const PRegion> region)
 void PView::ClearDrawingRegion()
 {
     SetDrawingRegion(nullptr);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::SetShapeRegion(const PRegion& region)
+{
+    SetShapeRegion(ptr_new<PRegion>(region));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::SetShapeRegion(Ptr<const PRegion> region)
+{
+    if (region != m_ShapeRegion)
+    {
+        m_ShapeRegion = std::move(region);
+        if (m_ShapeRegion != nullptr) {
+            Post<ASViewSetShapeRegion>(true, *m_ShapeRegion);
+        } else {
+            Post<ASViewSetShapeRegion>(false, PRegion());
+        }
+        InvalidatePointerHitTest();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::ClearShapeRegion()
+{
+    SetShapeRegion(nullptr);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -2589,6 +2627,16 @@ Ptr<PView> PView::FindPointerTarget(const PPoint& position)
 {
     if (!IsVisible() || m_HitMode == PViewHitMode::IgnoreRecursive || !HitTest(position)) {
         return nullptr;
+    }
+    if (m_ShapeRegion != nullptr)
+    {
+        const PPoint normalizedPosition = position + m_ScrollOffset;
+        if (!std::any_of(
+            m_ShapeRegion->m_Rects.begin(),
+            m_ShapeRegion->m_Rects.end(),
+            [normalizedPosition](const PIRect& rect) { return PRect(rect).DoIntersect(normalizedPosition); })) {
+            return nullptr;
+        }
     }
 
     for (Ptr<PView> child : p_reverse_ranged(m_ChildrenList))

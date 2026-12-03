@@ -18,6 +18,7 @@ TEST(ViewProtocol, PreservesEveryStateFieldAndOwnsVariableData)
     original.Name = "View with UTF-8 \xc3\x85 and a name longer than inline storage";
     original.DashPattern = {1.5f, 2.25f, 3.75f, 4.5f};
     original.DrawingRegion.m_Rects = {PIRect(1, 2, 30, 40), PIRect(50, 60, 70, 80)};
+    original.ShapeRegion.m_Rects = {PIRect(3, 4, 31, 41), PIRect(51, 61, 71, 81)};
     original.Frame = PRect(11.5f, 12.5f, 150.5f, 180.5f);
     original.ScrollOffset = PPoint(-3.5f, 4.5f);
     original.PenPosition = PPoint(23.5f, 24.5f);
@@ -49,6 +50,7 @@ TEST(ViewProtocol, PreservesEveryStateFieldAndOwnsVariableData)
     original.JointStyle = PJointStyle::Miter;
     original.IsVisible = false;
     original.HasDrawingRegion = true;
+    original.HasShapeRegion = true;
     const PViewFullState expected = original;
     const size_t length = PArgumentPacker<PViewFullState>::GetSize(original);
     std::vector<uint8_t> buffer(length);
@@ -56,27 +58,36 @@ TEST(ViewProtocol, PreservesEveryStateFieldAndOwnsVariableData)
     original.Name.clear();
     original.DashPattern.clear();
     original.DrawingRegion.Clear();
+    original.ShapeRegion.Clear();
     PViewFullState restored;
     ASSERT_EQ(PArgumentPacker<PViewFullState>::Read(buffer.data(), buffer.size(), &restored), ssize_t(length));
     std::memset(buffer.data(), 0, buffer.size());
     EXPECT_EQ(restored, expected);
 }
 
-TEST(ViewProtocol, DistinguishesAbsentAndEnabledEmptyDrawingRegions)
+TEST(ViewProtocol, DistinguishesAbsentAndEnabledEmptyRegions)
 {
     for (const bool hasDrawingRegion : {false, true})
     {
-        PViewFullState original;
-        original.HasDrawingRegion = hasDrawingRegion;
-        const size_t length = PArgumentPacker<PViewFullState>::GetSize(original);
-        std::vector<uint8_t> buffer(length);
-        ASSERT_EQ(PArgumentPacker<PViewFullState>::Write(original, buffer.data(), buffer.size()), ssize_t(length));
-        PViewFullState restored;
-        restored.HasDrawingRegion = !hasDrawingRegion;
-        restored.DrawingRegion.Set(PIRect(1, 2, 3, 4));
-        ASSERT_EQ(PArgumentPacker<PViewFullState>::Read(buffer.data(), buffer.size(), &restored), ssize_t(length));
-        EXPECT_EQ(restored.HasDrawingRegion, hasDrawingRegion);
-        EXPECT_TRUE(restored.DrawingRegion.IsEmpty());
+        for (const bool hasShapeRegion : {false, true})
+        {
+            PViewFullState original;
+            original.HasDrawingRegion = hasDrawingRegion;
+            original.HasShapeRegion = hasShapeRegion;
+            const size_t length = PArgumentPacker<PViewFullState>::GetSize(original);
+            std::vector<uint8_t> buffer(length);
+            ASSERT_EQ(PArgumentPacker<PViewFullState>::Write(original, buffer.data(), buffer.size()), ssize_t(length));
+            PViewFullState restored;
+            restored.HasDrawingRegion = !hasDrawingRegion;
+            restored.HasShapeRegion = !hasShapeRegion;
+            restored.DrawingRegion.Set(PIRect(1, 2, 3, 4));
+            restored.ShapeRegion.Set(PIRect(5, 6, 7, 8));
+            ASSERT_EQ(PArgumentPacker<PViewFullState>::Read(buffer.data(), buffer.size(), &restored), ssize_t(length));
+            EXPECT_EQ(restored.HasDrawingRegion, hasDrawingRegion);
+            EXPECT_EQ(restored.HasShapeRegion, hasShapeRegion);
+            EXPECT_TRUE(restored.DrawingRegion.IsEmpty());
+            EXPECT_TRUE(restored.ShapeRegion.IsEmpty());
+        }
     }
 }
 

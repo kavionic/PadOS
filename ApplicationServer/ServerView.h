@@ -72,7 +72,7 @@ public:
     
     void        MoveChilds();
     void        RebuildRegion();
-    bool        ExcludeFromRegion(Ptr<PRegion> region, const PIPoint& offset);
+    bool        ExcludeFromRegion(PRegion& region, const PIPoint& offset);
     void        ClearDirtyRegFlags();
     void        HandleDisplayDriverReset();
     void        UpdateRegions(bool requestPaint = true);
@@ -181,6 +181,7 @@ private:
 
     static void AdvanceBackgroundGeneration();
 
+    void                        InvalidateSubtree(const PIRect& rect);
     void                        EraseDamage(const PRegion& damage);
     void                        FillResolvedRect(const PRect& rect, const PServerBrushState& state);
     void                        FillColorRect(const PRect& rect, PColor color);

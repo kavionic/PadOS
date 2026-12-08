@@ -6,12 +6,15 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Created: 29.08.2020 00:30
 
+#include <algorithm>
+#include <cmath>
+
 #include <GUI/Style/GUIStyle.h>
+#include <GUI/ViewFactory.h>
+#include <GUI/Widgets/ScrollBar.h>
 #include <GUI/Widgets/ScrollView.h>
 #include <GUI/Widgets/ScrollableView.h>
-#include <GUI/ViewFactory.h>
-
-#include <cmath>
+#include <System/ExceptionHandling.h>
 
 class PXMLScrollContentView : public PScrollableView
 {
@@ -48,6 +51,8 @@ PScrollView::PScrollView(const PString& name, PViewFlags flags) : PView(name, fl
 PScrollView::PScrollView(PViewFactoryContext& context, const pugi::xml_node& xmlData) : PView(context, xmlData)
 {
     MergeFlags(PViewFlag::WillDraw);
+    SetScrollBarMode(POrientation::Horizontal, context.GetAttribute(xmlData, "horizontal_scrollbar", PScrollBarMode::None));
+    SetScrollBarMode(POrientation::Vertical, context.GetAttribute(xmlData, "vertical_scrollbar", PScrollBarMode::None));
     EnableEventPhase(PEventPhase::Capture, true);
     EnableEventPhase(PEventPhase::Bubble, true);
 
@@ -85,14 +90,79 @@ PScrollView::PScrollView(PViewFactoryContext& context, const pugi::xml_node& xml
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void PScrollView::SetScrollBarMode(POrientation orientation, PScrollBarMode mode)
+{
+    ScrollBarState& state = m_ScrollBars[std::to_underlying(orientation)];
+    if (state.Mode != mode)
+    {
+        state.Mode = mode;
+        if (mode != PScrollBarMode::Auto) {
+            SetScrollBarPresent(orientation, mode != PScrollBarMode::None);
+        }
+        InvalidateLayout();
+        PreferredSizeChanged();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PScrollView::SetScrollBarSteps(const PPoint& steps)
+{
+    if (m_ScrollBarSteps != steps)
+    {
+        m_ScrollBarSteps = steps;
+        for (POrientation orientation : {POrientation::Horizontal, POrientation::Vertical})
+        {
+            const ScrollBarState& state = m_ScrollBars[std::to_underlying(orientation)];
+            if (state.ScrollBar != nullptr)
+            {
+                float   smallStep;
+                float   bigStep;
+                state.ScrollBar->GetSteps(&smallStep, &bigStep);
+                state.ScrollBar->SetSteps((orientation == POrientation::Horizontal) ? steps.x : steps.y, bigStep);
+            }
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PScrollView::SetScrollBarsEnabled(bool enabled)
+{
+    m_ScrollBarsEnabled = enabled;
+    for (const ScrollBarState& state : m_ScrollBars)
+    {
+        if (state.ScrollBar != nullptr) {
+            state.ScrollBar->SetEnable(enabled);
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PScrollView::OnLayoutChanged()
 {
-    Ptr<PView> clientView = GetScrolledView();
-    if (clientView != nullptr)
-    {
-        PRect       clientFrame = GetBounds();
-        const PRect clientBorders = clientView->GetBorders();
-        clientFrame.Resize(clientBorders.left, clientBorders.top, clientBorders.right, clientBorders.bottom);
+    // Child attachment can synchronously re-enter layout.
+    if (m_IsUpdatingLayout) {
+        return;
+    }
+    m_IsUpdatingLayout = true;
+    PScopeExit finish([this] { m_IsUpdatingLayout = false; });
+
+    Ptr<PView>      clientView  = GetScrolledView();
+    const PPoint    contentSize = (clientView != nullptr) ? clientView->GetContentSize() : PPoint();
+    const PRect     borders     = (clientView != nullptr) ? clientView->GetBorders() : PRect();
+    PRect           clientFrame = LayoutScrollBars(contentSize, borders);
+    clientFrame.Resize(borders.left, borders.top, -borders.right, -borders.bottom);
+    clientFrame.right = std::max(clientFrame.left, clientFrame.right);
+    clientFrame.bottom = std::max(clientFrame.top, clientFrame.bottom);
+    if (clientView != nullptr && clientView->GetFrame() != clientFrame) {
         clientView->SetFrame(clientFrame);
     }
 }
@@ -237,6 +307,21 @@ void PScrollView::CalculatePreferredSize(PPoint* minSize, PPoint* maxSize, bool 
     {
         PView::CalculatePreferredSize(minSize, maxSize, includeWidth, includeHeight);
     }
+    PPoint reservedSize;
+    for (POrientation orientation : {POrientation::Horizontal, POrientation::Vertical})
+    {
+        const ScrollBarState& state = m_ScrollBars[std::to_underlying(orientation)];
+        if (state.ScrollBar != nullptr && (state.Mode == PScrollBarMode::AutoReserve || state.Mode == PScrollBarMode::Always))
+        {
+            if (orientation == POrientation::Horizontal) {
+                reservedSize.y = GetScrollBarThickness(orientation);
+            } else {
+                reservedSize.x = GetScrollBarThickness(orientation);
+            }
+        }
+    }
+    *minSize += reservedSize;
+    *maxSize += reservedSize;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -245,18 +330,165 @@ void PScrollView::CalculatePreferredSize(PPoint* minSize, PPoint* maxSize, bool 
 
 Ptr<PView> PScrollView::SetScrolledView(Ptr<PView> view)
 {
-    Ptr<PView> prevClient = PViewScroller::SetScrolledView(view);
+    Ptr<PView> prevClient = GetScrolledView();
     if (prevClient == view) {
         return prevClient;
     }
     if (prevClient != nullptr) {
-        RemoveChild(prevClient);
+        prevClient->SignalContentSizeChanged.Disconnect(this, &PScrollView::SlotContentSizeChanged);
     }
-    if (view != nullptr) {
+    for (const ScrollBarState& state : m_ScrollBars)
+    {
+        if (state.ScrollBar != nullptr) {
+            state.ScrollBar->SetScrollTarget(nullptr);
+        }
+    }
+    PViewScroller::SetScrolledView(view);
+    if (view != nullptr)
+    {
+        view->SignalContentSizeChanged.Connect(this, &PScrollView::SlotContentSizeChanged);
+        for (const ScrollBarState& state : m_ScrollBars)
+        {
+            if (state.ScrollBar != nullptr) {
+                state.ScrollBar->SetScrollTarget(view);
+            }
+        }
         AddChild(view);
     }
     InvalidateLayout();
+    PreferredSizeChanged();
     return prevClient;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+PRect PScrollView::LayoutScrollBars(const PPoint& contentSize, const PRect& borders)
+{
+    const PRect             bounds              = GetBounds();
+    const PScrollBarMode    horizontalMode      = GetScrollBarMode(POrientation::Horizontal);
+    const PScrollBarMode    verticalMode        = GetScrollBarMode(POrientation::Vertical);
+    bool                    horizontal          = horizontalMode == PScrollBarMode::AutoReserve || horizontalMode == PScrollBarMode::Always;
+    bool                    vertical            = verticalMode == PScrollBarMode::AutoReserve || verticalMode == PScrollBarMode::Always;
+    float                   horizontalHeight    = 0.0f;
+    float                   verticalWidth       = 0.0f;
+    if (horizontal)
+    {
+        SetScrollBarPresent(POrientation::Horizontal, true);
+        horizontalHeight = GetScrollBarThickness(POrientation::Horizontal);
+    }
+    if (vertical)
+    {
+        SetScrollBarPresent(POrientation::Vertical, true);
+        verticalWidth = GetScrollBarThickness(POrientation::Vertical);
+    }
+    const PPoint availableSize(bounds.Width() - borders.left - borders.right, bounds.Height() - borders.top - borders.bottom);
+    // Adding either scrollbar can make the other axis overflow.
+    for (size_t pass = 0; pass < 2; ++pass)
+    {
+        if (!horizontal && horizontalMode == PScrollBarMode::Auto && contentSize.x > std::max(0.0f, availableSize.x - verticalWidth))
+        {
+            horizontal = true;
+            SetScrollBarPresent(POrientation::Horizontal, true);
+            horizontalHeight = GetScrollBarThickness(POrientation::Horizontal);
+        }
+        if (!vertical && verticalMode == PScrollBarMode::Auto && contentSize.y > std::max(0.0f, availableSize.y - horizontalHeight))
+        {
+            vertical = true;
+            SetScrollBarPresent(POrientation::Vertical, true);
+            verticalWidth = GetScrollBarThickness(POrientation::Vertical);
+        }
+    }
+    if (!horizontal) {
+        SetScrollBarPresent(POrientation::Horizontal, false);
+    }
+    if (!vertical) {
+        SetScrollBarPresent(POrientation::Vertical, false);
+    }
+    const PRect viewport(bounds.left, bounds.top, std::max(bounds.left, bounds.right - verticalWidth), std::max(bounds.top, bounds.bottom - horizontalHeight));
+    LayoutScrollBar(
+        POrientation::Horizontal,
+        PRect(bounds.left, viewport.bottom, viewport.right, bounds.bottom),
+        contentSize.x,
+        std::max(0.0f, viewport.Width() - borders.left - borders.right));
+    LayoutScrollBar(
+        POrientation::Vertical,
+        PRect(viewport.right, bounds.top, bounds.right, viewport.bottom),
+        contentSize.y,
+        std::max(0.0f, viewport.Height() - borders.top - borders.bottom));
+    return viewport;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PScrollView::SetScrollBarPresent(POrientation orientation, bool present)
+{
+    ScrollBarState& state = m_ScrollBars[std::to_underlying(orientation)];
+    if (present && state.ScrollBar == nullptr)
+    {
+        const PString name = (orientation == POrientation::Horizontal) ? "horizontal_scroll" : "vertical_scroll";
+        state.ScrollBar = ptr_new<PScrollBar>(name, 0.0f, 0.0f, orientation);
+        state.Visible = true;
+        state.ScrollBar->SetEnable(m_ScrollBarsEnabled);
+        state.ScrollBar->SetScrollTarget(GetScrolledView());
+        AddChild(state.ScrollBar);
+        PreferredSizeChanged();
+        InvalidateLayout();
+    }
+    else if (!present && state.ScrollBar != nullptr)
+    {
+        state.ScrollBar->SetScrollTarget(nullptr);
+        RemoveChild(state.ScrollBar);
+        state.ScrollBar = nullptr;
+        PreferredSizeChanged();
+        InvalidateLayout();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+float PScrollView::GetScrollBarThickness(POrientation orientation) const
+{
+    const PPoint size = m_ScrollBars[std::to_underlying(orientation)].ScrollBar->GetPreferredSize(PPrefSizeType::Smallest);
+    return (orientation == POrientation::Horizontal) ? size.y : size.x;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PScrollView::LayoutScrollBar(POrientation orientation, const PRect& frame, float contentSize, float viewportSize)
+{
+    ScrollBarState& state = m_ScrollBars[std::to_underlying(orientation)];
+    if (state.ScrollBar != nullptr)
+    {
+        const bool visible = state.Mode == PScrollBarMode::Always || contentSize > viewportSize;
+        if (state.Visible != visible)
+        {
+            state.Visible = visible;
+            state.ScrollBar->Show(visible);
+        }
+        if (state.ScrollBar->GetFrame() != frame) {
+            state.ScrollBar->SetFrame(frame);
+        }
+        state.ScrollBar->SetMinMax(0.0f, std::max(0.0f, contentSize - viewportSize));
+        state.ScrollBar->SetProportion((contentSize > 0.0f) ? std::min(1.0f, viewportSize / contentSize) : 1.0f);
+        state.ScrollBar->SetSteps((orientation == POrientation::Horizontal) ? m_ScrollBarSteps.x : m_ScrollBarSteps.y, viewportSize * 0.9f);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PScrollView::SlotContentSizeChanged()
+{
+    InvalidateLayout();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -314,6 +546,10 @@ bool PScrollView::ShouldCaptureScroll(const PPoint& position) const
 
 bool PScrollView::BeginPointerScrollTracking(PPointerID pointerID, const PPoint& position)
 {
+    Ptr<PView> clientView = GetScrolledView();
+    if (clientView == nullptr || !clientView->GetFrame().DoIntersect(position)) {
+        return false;
+    }
     if (m_HitPointerID != PInvalidPointerID) {
         return pointerID == m_HitPointerID;
     }

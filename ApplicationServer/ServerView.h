@@ -70,7 +70,7 @@ public:
     void        Invalidate(bool reqursive = false);
     void        InvalidateNewAreas();
     
-    void        MoveChilds();
+    void        MoveChilds(PServerView* movementRoot);
     void        RebuildRegion();
     bool        ExcludeFromRegion(PRegion& region, const PIPoint& offset);
     void        ClearDirtyRegFlags();
@@ -181,6 +181,8 @@ private:
 
     static void AdvanceBackgroundGeneration();
 
+    void                        ExcludeFromPreviousRegions(const PRegion& region, const PIPoint& offset);
+    void                        InvalidateVisibleSubtree(const PIRect& rect);
     void                        InvalidateSubtree(const PIRect& rect);
     void                        EraseDamage(const PRegion& damage);
     void                        FillResolvedRect(const PRect& rect, const PServerBrushState& state);
@@ -313,8 +315,8 @@ private:
 
     Ptr<PRegion> m_VisibleReg;        // Visible areas, not including non-transparent children
     Ptr<PRegion> m_FullReg;           // All visible areas, including children
-    Ptr<PRegion> m_PrevVisibleReg;    // Temporary storage for m_VisibleReg during region rebuild
-    Ptr<PRegion> m_PrevFullReg;       // Temporary storage for m_FullReg during region rebuild
+    Ptr<PRegion> m_PrevVisibleReg;    // Reusable previous visible pixels during region rebuild.
+    Ptr<PRegion> m_PrevFullReg;       // Reusable previous subtree pixels during region rebuild.
     Ptr<PRegion> m_DrawReg;           // Only valid between BeginPaint()/EndPaint()
     Ptr<PRegion> m_DamageReg;         // Contains areas made visible since the last M_PAINT message sent
     Ptr<PRegion> m_ActiveDamageReg;

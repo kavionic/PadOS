@@ -71,13 +71,13 @@ void PScrollBar::SetScrollTarget(Ptr<PView> target)
         {
             assert(m_Target->GetHScrollBar() == nullptr);
             m_Target->SetHScrollBar(this);
-            SetValue(m_Target->GetScrollOffset().x);
+            SetValue(-m_Target->GetScrollOffset().x);
         }
         else
         {
             assert(m_Target->GetVScrollBar() == nullptr);
             m_Target->SetVScrollBar(this);
-            SetValue(m_Target->GetScrollOffset().y);
+            SetValue(-m_Target->GetScrollOffset().y);
         }
     }
 }
@@ -178,7 +178,6 @@ void PScrollBar::OnPointerDown(PPointerID pointerID, const PPoint& position, con
 		StepValue(part);
 	}
 	NotifyStylePropertyChanged(PScrollBarProperty::Pressed);
-	Flush();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -211,7 +210,6 @@ void PScrollBar::OnPointerUp(PPointerID pointerID, const PPoint& position, const
     {
         SetHoveredPart(PScrollBarPart::None);
     }
-    Flush();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -254,7 +252,6 @@ void PScrollBar::OnPointerMove(PPointerID pointerID, const PPoint& position, con
 			}
 			m_ScrollBarStyleData.PressedPart = pressedPart;
 			NotifyStylePropertyChanged(PScrollBarProperty::Pressed);
-			Flush();
 		}
 	}
 	else if (m_HitPart == PScrollBarPart::Knob)
@@ -274,7 +271,6 @@ void PScrollBar::OnPointerCancel(PPointerID pointerID, const PPoint& position, c
     {
         EndInteraction();
         SetHoveredPart(PScrollBarPart::None);
-        Flush();
     }
 }
 
@@ -314,7 +310,6 @@ void PScrollBar::OnPointerCaptureLost(PPointerID pointerID, PPointerCaptureLostR
     {
         EndInteraction();
         SetHoveredPart(PScrollBarPart::None);
-        Flush();
     }
 }
 
@@ -394,22 +389,21 @@ void PScrollBar::SetValue(float value)
     if (value == m_Value) {
         return;
     }
+    m_Changed = true;
     m_Value = value;
     m_ScrollBarStyleData.Value = GetRelativeValue();
     if (m_Target != nullptr)
     {
-        PPoint pos = m_Target->GetScrollOffset();
-
-        if (m_ScrollBarStyleData.Orientation == POrientation::Horizontal) {
-            pos.x = -std::floor(value);
-        } else {
-            pos.y = -std::floor(value);
+        PPoint  position    = m_Target->GetScrollOffset();
+        float&  offset      = (m_ScrollBarStyleData.Orientation == POrientation::Horizontal) ? position.x : position.y;
+        if (offset != -value)
+        {
+            offset = -std::floor(value);
+            m_Target->ScrollTo(position);
         }
-        m_Target->ScrollTo(pos);
-        m_Target->Flush();
     }
     NotifyStylePropertyChanged(PScrollBarProperty::Value);
-    Flush();
+    SignalValueChanged(m_Value, m_HitPart != PScrollBarPart::Knob, ptr_tmp_cast(this));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -438,11 +432,14 @@ void PScrollBar::GetSteps(float* small, float* big) const
 
 void PScrollBar::SetMinMax(float min, float max)
 {
-    m_Min = min;
-    m_Max = max;
-    m_ScrollBarStyleData.HasRange = m_Max > m_Min;
-    m_ScrollBarStyleData.Value = GetRelativeValue();
-    NotifyStylePropertyChanged(PScrollBarProperties(PScrollBarProperty::Range, PScrollBarProperty::Value));
+    if (min != m_Min || max != m_Max)
+    {
+        m_Min = min;
+        m_Max = max;
+        m_ScrollBarStyleData.HasRange = m_Max > m_Min;
+        m_ScrollBarStyleData.Value = GetRelativeValue();
+        NotifyStylePropertyChanged(PScrollBarProperties(PScrollBarProperty::Range, PScrollBarProperty::Value));
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -451,9 +448,12 @@ void PScrollBar::SetMinMax(float min, float max)
 
 void PScrollBar::SetProportion(float proportion)
 {
-    m_ScrollBarStyleData.Proportion = proportion;
-    NotifyStylePropertyChanged(PScrollBarProperty::Proportion);
-    Flush();
+    if (proportion != m_ScrollBarStyleData.Proportion)
+    {
+        m_ScrollBarStyleData.Proportion = proportion;
+        NotifyStylePropertyChanged(PScrollBarProperty::Proportion);
+        Flush();
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -535,7 +535,6 @@ void PScrollBar::SetHoveredPart(PScrollBarPart part)
     {
         m_ScrollBarStyleData.HoveredPart = part;
         NotifyStylePropertyChanged(PScrollBarProperty::Hovered);
-        Flush();
     }
 }
 

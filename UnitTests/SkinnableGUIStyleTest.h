@@ -122,9 +122,9 @@ private:
         }
     }
 
-    static constexpr std::array<const char*, 12> FILE_NAMES = {
+    static constexpr std::array<const char*, 13> FILE_NAMES = {
         "Style.xml", "Frames.xml", "Button.xml", "CheckBox.xml", "RadioButton.xml", "Slider.xml",
-        "ScrollBar.xml", "TabView.xml", "DropdownMenu.xml", "GroupView.xml", "ProgressBar.xml", "TextBox.xml"
+        "ScrollBar.xml", "TabView.xml", "DropdownMenu.xml", "GroupView.xml", "ProgressBar.xml", "TextBox.xml", "ColumnView.xml"
     };
 
     PPath m_Path;

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ColumnView cell_padding="Rect(6, 3, 6, 3)" header_height="28" row_spacing="0"
+            header_background="#CCD3DC" row_background="#FFFFFF"
+            header_foreground="#25354A" row_foreground="#25354A" separator_color="#B9C5D3"/>

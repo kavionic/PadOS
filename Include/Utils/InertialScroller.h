@@ -59,9 +59,13 @@ public:
     void AddUpdate(const PPoint& value, PLooper* looper = nullptr);
 
     PPoint GetValue() const;
+    // Returns the rounded position after applying bounds and drag overscroll.
+    PPoint GetScrollOffset() const;
     PPoint GetVelocity() const;
     PPoint GetClosestIndention(const PPoint& position) const;
 
+    // Translate motion without emitting SignalUpdate or moving the detent grid.
+    void OffsetPosition(const PPoint& offset);
     void ScrollTo(const PPoint& scrollOffset, const PPoint& velocity, PLooper* looper = nullptr);
 
     Signal<void, const PPoint&, PInertialScroller*> SignalUpdate;

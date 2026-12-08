@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <GUI/Brush.h>
+#include <GUI/Style/ColumnViewStyleData.h>
 #include <GUI/Style/GUIStyle.h>
 #include <GUI/Style/GUIStyleInfo.h>
 #include <GUI/Style/ScrollBarStyleData.h>
@@ -57,6 +58,16 @@ struct PButtonIndicatorSkin
 };
 
 using PCheckBoxSkin = PButtonIndicatorSkin;
+
+struct PColumnViewSkin
+{
+    PColumnViewStyleMetrics Metrics;
+    PBrush HeaderBackground;
+    PBrush RowBackground;
+    PColor HeaderForeground;
+    PColor RowForeground;
+    PColor SeparatorColor;
+};
 
 struct PRadioButtonSkin : PButtonIndicatorSkin
 {
@@ -264,6 +275,7 @@ private:
 
     static PGUIStyleVariantInfo LoadVariantInfo(const PString& variant, const PPath& directory);
     static void ValidateIndicatorSkin(const PButtonIndicatorSkin& skin);
+    static void ValidateColumnViewSkin(const PColumnViewSkin& skin);
     static void ValidateSliderSkin(const PSliderSkin& skin);
     static void ValidateScrollBarSkin(const PScrollBarSkin& skin);
     static void ValidateTabViewSkin(const PTabViewSkin& skin);
@@ -277,6 +289,7 @@ private:
     void LoadFrames(const PPath& directory, PApplication* application);
     static PButtonSkin LoadButtonSkin(const PPath& directory, PApplication* application);
     static PCheckBoxSkin LoadCheckBoxSkin(const PPath& directory, PApplication* application);
+    static PColumnViewSkin LoadColumnViewSkin(const PPath& directory, PApplication* application);
     static PRadioButtonSkin LoadRadioButtonSkin(const PPath& directory, PApplication* application);
     static PSliderSkin LoadSliderSkin(const PPath& directory, PApplication* application);
     static PSliderOrientationSkin LoadSliderOrientation(const pugi::xml_node& node, const PPath& directory, PApplication* application);

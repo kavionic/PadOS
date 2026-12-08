@@ -120,7 +120,9 @@ void PMVCGridView::AddItem(Ptr<PtrTarget> item)
 
 void PMVCGridView::Clear()
 {
+    EndItemPointerInteraction();
     m_Items.clear();
+    RebuildItemState();
     InvalidateLayout();
 }
 

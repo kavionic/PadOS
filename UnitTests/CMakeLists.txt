@@ -18,7 +18,10 @@ target_sources(PadOS_UnitTests PRIVATE
 	DropdownMenuStyle_unittest.cpp
 	GroupViewStyle_unittest.cpp
 	GUIStyle_unittest.cpp
+	InertialScroller_unittest.cpp
 	IntrusiveList_unittest.cpp
+	MVCColumnView_unittest.cpp
+	MVCRowLayout_unittest.cpp
 	SkinnableGUIStyle_unittest.cpp
 	ProgressBarStyle_unittest.cpp
 	TabViewStyle_unittest.cpp
@@ -47,6 +50,8 @@ target_sources(PadOS_UnitTests PRIVATE
 	Ptr_unittest.cpp
 	RPC_unittest.cpp
 	ScrollBarStyle_unittest.cpp
+	ScrollView_unittest.cpp
+	ServerView_unittest.cpp
 	Signal_unittest.cpp
 	STLChronoCalendar_unittest.cpp
 	STLChrono_unittest.cpp

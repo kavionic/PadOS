@@ -17,8 +17,11 @@ target_sources(PadOS_GUI PRIVATE
 	IconView.h
 	ListView.h
 	MVCBaseView.h
+	MVCColumnView.h
+	MVCColumnViewItemView.h
 	MVCGridView.h
 	MVCListView.h
+	MVCRowLayout.h
 	ListViewRow.h
 	ListViewStringRow.h
 	Menu.h

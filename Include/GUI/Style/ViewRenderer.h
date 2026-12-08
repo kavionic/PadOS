@@ -14,6 +14,7 @@ enum class PGUIComponentID : uint8_t
     None,
     Button,
     CheckBox,
+    ColumnView,
     RadioButton,
     Slider,
     ScrollBar,

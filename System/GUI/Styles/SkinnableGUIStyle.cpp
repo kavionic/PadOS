@@ -16,6 +16,7 @@
 #include <GUI/Styles/SkinnableGUIStyle.h>
 #include <GUI/Styles/Skinned/ViewRendererButtonSkinned.h>
 #include <GUI/Styles/Skinned/ViewRendererCheckBoxSkinned.h>
+#include <GUI/Styles/Skinned/ViewRendererColumnViewSkinned.h>
 #include <GUI/Styles/Skinned/ViewRendererDropdownMenuPopupFrameSkinned.h>
 #include <GUI/Styles/Skinned/ViewRendererDropdownMenuPopupSkinned.h>
 #include <GUI/Styles/Skinned/ViewRendererDropdownMenuSkinned.h>
@@ -106,6 +107,7 @@ PSkinnableGUIStyle::PSkinnableGUIStyle(const PPath& directory, PApplication* app
     const PBrush background = GetBrush(PGUIColorID::Background);
     const PButtonSkin buttonSkin = LoadButtonSkin(directory, application);
     const PCheckBoxSkin checkBoxSkin = LoadCheckBoxSkin(directory, application);
+    const PColumnViewSkin columnViewSkin = LoadColumnViewSkin(directory, application);
     const PRadioButtonSkin radioButtonSkin = LoadRadioButtonSkin(directory, application);
     const PSliderSkin sliderSkin = LoadSliderSkin(directory, application);
     const PScrollBarSkin scrollBarSkin = LoadScrollBarSkin(directory, application);
@@ -120,6 +122,7 @@ PSkinnableGUIStyle::PSkinnableGUIStyle(const PPath& directory, PApplication* app
         PERROR_THROW_CODE(PErrorCode::INVAL);
     }
     ValidateIndicatorSkin(checkBoxSkin);
+    ValidateColumnViewSkin(columnViewSkin);
     ValidateIndicatorSkin(radioButtonSkin);
     ValidateSliderSkin(sliderSkin);
     ValidateScrollBarSkin(scrollBarSkin);
@@ -137,6 +140,7 @@ PSkinnableGUIStyle::PSkinnableGUIStyle(const PPath& directory, PApplication* app
     if (checkBoxSkin.States[0].Background.IsValid()) {
         SetRenderer(PGUIComponentID::CheckBox, ptr_new<PViewRendererCheckBoxSkinned>(checkBoxSkin));
     }
+    SetRenderer(PGUIComponentID::ColumnView, ptr_new<PViewRendererColumnViewSkinned>(columnViewSkin));
     if (radioButtonSkin.States[0].Background.IsValid()) {
         SetRenderer(PGUIComponentID::RadioButton, ptr_new<PViewRendererRadioButtonSkinned>(radioButtonSkin));
     }
@@ -320,6 +324,24 @@ void PSkinnableGUIStyle::ValidateIndicatorSkin(const PButtonIndicatorSkin& skin)
 {
     if (!PMath::is_finite(skin.Size) || skin.Size <= 0.0f || !PMath::is_finite(skin.LabelSpacing) || !PMath::is_finite(skin.LabelVerticalOffset)) {
         PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PSkinnableGUIStyle::ValidateColumnViewSkin(const PColumnViewSkin& skin)
+{
+    const PRect& padding = skin.Metrics.CellPadding;
+    for (float value : {padding.left, padding.top, padding.right, padding.bottom, skin.Metrics.HeaderHeight, skin.Metrics.RowSpacing})
+    {
+        if (!PMath::is_finite(value) || value < 0.0f) {
+            PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Column view metrics must be finite and nonnegative");
+        }
+    }
+    if (!skin.HeaderBackground.IsValid() || !skin.RowBackground.IsValid()) {
+        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Column views require header and row backgrounds");
     }
 }
 
@@ -776,6 +798,41 @@ PCheckBoxSkin PSkinnableGUIStyle::LoadCheckBoxSkin(const PPath& directory, PAppl
 
     PCheckBoxSkin skin;
     LoadIndicatorSkin(root, directory, application, skin);
+    return skin;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+PColumnViewSkin PSkinnableGUIStyle::LoadColumnViewSkin(const PPath& directory, PApplication* application)
+{
+    PPath path(directory);
+    path.Append("ColumnView.xml");
+    PXMLDocument document;
+    if (!document.Load(path.GetPath())) {
+        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, PString::format_string("Unable to load column view skin '{}'", path.GetPath()));
+    }
+    const pugi::xml_node root = document.GetDocumentElement();
+    if (std::string_view(root.name()) != "ColumnView") {
+        PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "ColumnView.xml must have a ColumnView root element");
+    }
+    PColumnViewSkin skin;
+    skin.Metrics.CellPadding = ParseSkinAttribute<PRect>(root, "cell_padding");
+    skin.Metrics.HeaderHeight = ParseSkinAttribute<float>(root, "header_height");
+    skin.Metrics.RowSpacing = ParseSkinAttribute<float>(root, "row_spacing");
+    skin.HeaderForeground = ParseSkinAttribute<PColor>(root, "header_foreground");
+    skin.RowForeground = ParseSkinAttribute<PColor>(root, "row_foreground");
+    skin.SeparatorColor = ParseSkinAttribute<PColor>(root, "separator_color");
+    skin.HeaderBackground = PBrush(ParseSkinAttribute<PColor>(root, "header_background"), application);
+    skin.RowBackground = PBrush(ParseSkinAttribute<PColor>(root, "row_background"), application);
+    // Optional nine-slice artwork replaces the corresponding solid background.
+    if (const pugi::xml_node header = root.child("Header"); header) {
+        skin.HeaderBackground = LoadAppearance(header, directory, application).Background;
+    }
+    if (const pugi::xml_node row = root.child("Row"); row) {
+        skin.RowBackground = LoadAppearance(row, directory, application).Background;
+    }
     return skin;
 }
 

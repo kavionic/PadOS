@@ -15,8 +15,15 @@ target_sources(PadOS_GUI PRIVATE
 	GroupView.cpp
 	IconView.cpp
 	MVCBaseView.cpp
+	MVCBaseViewContentView.cpp
+	MVCBaseViewContentView.h
+	MVCColumnView.cpp
+	MVCColumnViewHeaderView.cpp
+	MVCColumnViewHeaderView.h
+	MVCColumnViewItemView.cpp
 	MVCGridView.cpp
 	MVCListView.cpp
+	MVCRowLayout.cpp
 	ProgressBar.cpp
 	RadioButton.cpp
 	ScrollableView.cpp

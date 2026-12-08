@@ -6,6 +6,8 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 
+#include <vector>
+
 #include <gtest/gtest.h>
 
 #include <GUI/Style/ScrollBarStyleData.h>
@@ -305,5 +307,207 @@ TEST(ScrollBarStyle, SkinnedPartTransformsPreserveTheTrackBackground)
         EXPECT_EQ(target->GetColorTransform(), PColorTransform::identity);
         EXPECT_EQ(target->GetDrawingBrushColorTransform(), PColorTransform::identity);
         EXPECT_EQ(target->GetBackgroundColorTransform(), PColorTransform::identity);
+    });
+}
+
+struct PScrollBarValueNotification
+{
+    float Value;
+    bool Final;
+};
+
+TEST(ScrollBarStyle, ChangedValuesNotifyOnceAndIdenticalFeedbackDoesNotNotify)
+{
+    RunGUITest([](PApplication&)
+    {
+        Ptr<PScrollBar> scrollBar = ptr_new<PScrollBar>("value_scrollbar", 10.0f, 30.0f);
+        std::vector<PScrollBarValueNotification> notifications;
+        scrollBar->SignalValueChanged.Connect([&notifications, &scrollBar](float value, bool final, Ptr<PScrollBar> source)
+        {
+            EXPECT_EQ(source, scrollBar);
+            notifications.push_back({value, final});
+            source->SetValue(value);
+        });
+
+        scrollBar->SetValue(20.0f);
+        ASSERT_EQ(notifications.size(), 1u);
+        EXPECT_FLOAT_EQ(notifications[0].Value, 20.0f);
+        EXPECT_TRUE(notifications[0].Final);
+        scrollBar->SetValue(20.0f);
+        EXPECT_EQ(notifications.size(), 1u);
+
+        scrollBar->SetValue(12.0f);
+        ASSERT_EQ(notifications.size(), 2u);
+        EXPECT_FLOAT_EQ(notifications[1].Value, 12.0f);
+        EXPECT_TRUE(notifications[1].Final);
+    });
+}
+
+TEST(ScrollBarStyle, KnobDraggingNotifiesLiveChangesAndOneFinalValue)
+{
+    RunGUITest([](PApplication& application)
+    {
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>());
+        for (POrientation orientation : {POrientation::Horizontal, POrientation::Vertical})
+        {
+            const bool isHorizontal = orientation == POrientation::Horizontal;
+            Ptr<PScrollBar> scrollBar = ptr_new<PScrollBar>("drag_scrollbar", 0.0f, 100.0f, orientation);
+            scrollBar->SetFrame(isHorizontal ? PRect::FromSize(200.0f, 16.0f) : PRect::FromSize(16.0f, 200.0f));
+            scrollBar->MoveTo(PApplication::GetScreenFrame().BottomRight());
+            scrollBar->SetProportion(0.25f);
+            scrollBar->SetValue(25.0f);
+            ASSERT_TRUE(application.AddView(scrollBar, PViewDockType::TopLevelView));
+            PScopeExit removeView([&application, &scrollBar] { application.RemoveView(scrollBar); });
+            const PViewRendererScrollBar* renderer = scrollBar->GetRenderer();
+            ASSERT_NE(renderer, nullptr);
+            const PPoint start = renderer->GetValuePosition(*scrollBar, 0.25f, scrollBar->GetRendererContext());
+            const PPoint finish = renderer->GetValuePosition(*scrollBar, 0.75f, scrollBar->GetRendererContext());
+            std::vector<PScrollBarValueNotification> notifications;
+            scrollBar->SignalValueChanged.Connect([&notifications, &scrollBar](float value, bool final, Ptr<PScrollBar> source)
+            {
+                EXPECT_EQ(source, scrollBar);
+                notifications.push_back({value, final});
+            });
+
+            PPointerEvent mouse;
+            mouse.PointerID = PMousePointerID;
+            mouse.ToolType = PMotionToolType::Mouse;
+            mouse.SupportsHover = true;
+            mouse.Button = PMouseButton::Left;
+            mouse.Buttons = GetPointerButtonMask(PMouseButton::Left);
+            mouse.EventType = PPointerEventType::Down;
+            mouse.ScreenPosition = scrollBar->ConvertToScreen(start);
+            scrollBar->HandlePointerEvent(mouse);
+            ASSERT_TRUE(scrollBar->HasPointerCapture(mouse.PointerID));
+            EXPECT_TRUE(notifications.empty());
+
+            mouse.EventType = PPointerEventType::Move;
+            mouse.ScreenPosition = scrollBar->ConvertToScreen(finish);
+            scrollBar->HandlePointerEvent(mouse);
+            ASSERT_EQ(notifications.size(), 1u);
+            EXPECT_FLOAT_EQ(notifications[0].Value, 75.0f);
+            EXPECT_FALSE(notifications[0].Final);
+            scrollBar->HandlePointerEvent(mouse);
+            EXPECT_EQ(notifications.size(), 1u);
+
+            mouse.EventType = PPointerEventType::Up;
+            mouse.Buttons = PPointerButtonMaskNone;
+            scrollBar->HandlePointerEvent(mouse);
+            EXPECT_FALSE(scrollBar->HasPointerCapture(mouse.PointerID));
+            ASSERT_EQ(notifications.size(), 2u);
+            EXPECT_FLOAT_EQ(notifications[1].Value, 75.0f);
+            EXPECT_TRUE(notifications[1].Final);
+
+            mouse.EventType = PPointerEventType::Down;
+            mouse.Buttons = GetPointerButtonMask(PMouseButton::Left);
+            scrollBar->HandlePointerEvent(mouse);
+            ASSERT_TRUE(scrollBar->HasPointerCapture(mouse.PointerID));
+            mouse.EventType = PPointerEventType::Up;
+            mouse.Buttons = PPointerButtonMaskNone;
+            scrollBar->HandlePointerEvent(mouse);
+            EXPECT_EQ(notifications.size(), 2u);
+        }
+    });
+}
+
+TEST(ScrollBarStyle, ArrowAndPageActionsNotifyEachCompletedStep)
+{
+    RunGUITest([](PApplication& application)
+    {
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>());
+        for (POrientation orientation : {POrientation::Horizontal, POrientation::Vertical})
+        {
+            const bool isHorizontal = orientation == POrientation::Horizontal;
+            Ptr<PScrollBar> scrollBar = ptr_new<PScrollBar>("step_scrollbar", 0.0f, 100.0f, orientation);
+            scrollBar->SetFrame(isHorizontal ? PRect::FromSize(200.0f, 16.0f) : PRect::FromSize(16.0f, 200.0f));
+            scrollBar->MoveTo(PApplication::GetScreenFrame().BottomRight());
+            scrollBar->SetProportion(0.2f);
+            scrollBar->SetSteps(7.0f, 20.0f);
+            ASSERT_TRUE(application.AddView(scrollBar, PViewDockType::TopLevelView));
+            PScopeExit removeView([&application, &scrollBar] { application.RemoveView(scrollBar); });
+            const PViewRendererScrollBar* renderer = scrollBar->GetRenderer();
+            ASSERT_NE(renderer, nullptr);
+            std::vector<PScrollBarValueNotification> notifications;
+            scrollBar->SignalValueChanged.Connect([&notifications, &scrollBar](float value, bool final, Ptr<PScrollBar> source)
+            {
+                EXPECT_EQ(source, scrollBar);
+                notifications.push_back({value, final});
+            });
+            struct Step
+            {
+                float Position;
+                float ExpectedValue;
+                PScrollBarPart Part;
+            };
+            const Step steps[] =
+            {
+                {6.0f, 43.0f, PScrollBarPart::DecrementStart},
+                {18.0f, 57.0f, PScrollBarPart::IncrementStart},
+                {182.0f, 43.0f, PScrollBarPart::DecrementEnd},
+                {194.0f, 57.0f, PScrollBarPart::IncrementEnd},
+                {0.0f, 30.0f, PScrollBarPart::PageDecrement},
+                {1.0f, 70.0f, PScrollBarPart::PageIncrement}
+            };
+            for (const Step& step : steps)
+            {
+                scrollBar->SetValue(50.0f);
+                notifications.clear();
+                const bool isPage = step.Part == PScrollBarPart::PageDecrement || step.Part == PScrollBarPart::PageIncrement;
+                PPoint position = isHorizontal ? PPoint(step.Position, 8.0f) : PPoint(8.0f, step.Position);
+                if (isPage) {
+                    position = renderer->GetValuePosition(*scrollBar, step.Position, scrollBar->GetRendererContext());
+                }
+                ASSERT_EQ(renderer->HitTest(*scrollBar, position, scrollBar->GetRendererContext()), step.Part);
+                PPointerEvent mouse;
+                mouse.PointerID = PMousePointerID;
+                mouse.ToolType = PMotionToolType::Mouse;
+                mouse.SupportsHover = true;
+                mouse.Button = PMouseButton::Left;
+                mouse.Buttons = GetPointerButtonMask(PMouseButton::Left);
+                mouse.EventType = PPointerEventType::Down;
+                mouse.ScreenPosition = scrollBar->ConvertToScreen(position);
+                scrollBar->HandlePointerEvent(mouse);
+                ASSERT_TRUE(scrollBar->HasPointerCapture(mouse.PointerID));
+                EXPECT_EQ(notifications.size(), isPage ? 1u : 0u);
+
+                mouse.EventType = PPointerEventType::Up;
+                mouse.Buttons = PPointerButtonMaskNone;
+                scrollBar->HandlePointerEvent(mouse);
+                EXPECT_FALSE(scrollBar->HasPointerCapture(mouse.PointerID));
+                ASSERT_EQ(notifications.size(), 1u);
+                EXPECT_FLOAT_EQ(notifications[0].Value, step.ExpectedValue);
+                EXPECT_TRUE(notifications[0].Final);
+            }
+        }
+    });
+}
+
+TEST(ScrollBarStyle, TargetSynchronizationPreservesFractionalOffsets)
+{
+    RunGUITest([](PApplication&)
+    {
+        for (POrientation orientation : {POrientation::Horizontal, POrientation::Vertical})
+        {
+            const bool  isHorizontal    = orientation == POrientation::Horizontal;
+            Ptr<PView>  target          = ptr_new<PView>("scroll_target");
+            target->ScrollTo(PPoint(-45.25f, -70.75f));
+            Ptr<PScrollBar> scrollBar           = ptr_new<PScrollBar>("target_scrollbar", 0.0f, 500.0f, orientation);
+            size_t          notificationCount   = 0;
+            target->SignalViewScrolled.Connect([&notificationCount](const PPoint&, Ptr<PView>) { ++notificationCount; });
+
+            scrollBar->SetScrollTarget(target);
+            EXPECT_EQ(target->GetScrollOffset(), PPoint(-45.25f, -70.75f));
+            EXPECT_EQ(scrollBar->GetValue(), isHorizontal ? 45.25f : 70.75f);
+            EXPECT_EQ(notificationCount, 0u);
+
+            target->ScrollTo(PPoint(-55.75f, -90.25f));
+            EXPECT_EQ(target->GetScrollOffset(), PPoint(-55.75f, -90.25f));
+            EXPECT_EQ(scrollBar->GetValue(), isHorizontal ? 55.75f : 90.25f);
+            EXPECT_EQ(notificationCount, 1u);
+
+            scrollBar->SetValue(120.0f);
+            EXPECT_EQ(target->GetScrollOffset(), isHorizontal ? PPoint(-120.0f, -90.25f) : PPoint(-55.75f, -120.0f));
+            EXPECT_EQ(notificationCount, 2u);
+        }
     });
 }

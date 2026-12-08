@@ -31,18 +31,22 @@ public:
     void SwipeMove(const PPoint& position);
     void EndSwipe();
     PPoint ScrollBy(const PPoint& offset);
+    void ApplyLayoutOffset(const PPoint& offset);
 
 private:
     friend class ::PViewScroller;
 
-    void UpdateScroller();
-    void SlotInertialScrollUpdate(const PPoint& position);
+    void    ScrollViewTo(PView& view, const PPoint& position);
+    void    UpdateScroller();
+    void    SlotInertialScrollUpdate(const PPoint& position);
+    void    SlotViewScrolled(const PPoint& offset, Ptr<PView> view);
 
     PInertialScroller    m_InertialScroller;
 
     PViewScroller* m_ViewScroller;
 
-    WeakPtr<PView> m_ScrolledView;
+    WeakPtr<PView>  m_ScrolledView;
+    bool            m_IsSynchronizingScroll = false;
 };
 
 } // namespace osi
@@ -70,6 +74,11 @@ public:
     void BeginSwipe(const PPoint& position)  { m_Handler.BeginSwipe(position); }
     void SwipeMove(const PPoint& position)   { m_Handler.SwipeMove(position); }
     void EndSwipe()                         { m_Handler.EndSwipe(); }
+
+    void ScrollScrolledViewTo(const PPoint& position);
+
+    // Call after updating content geometry, before ContentSizeChanged().
+    void ApplyLayoutOffset(const PPoint& offset) { m_Handler.ApplyLayoutOffset(offset); }
 
     virtual Ptr<PView>   SetScrolledView(Ptr<PView> view) { return m_Handler.SetScrolledView(view); }
     Ptr<PView>           GetScrolledView() const           { return m_Handler.GetScrolledView(); }

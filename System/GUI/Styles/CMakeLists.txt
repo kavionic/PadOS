@@ -11,6 +11,7 @@ target_sources(PadOS_GUI PRIVATE
 	Default/ViewRendererButtonDefault.cpp
 	Default/ViewRendererButtonDefaultBase.cpp
 	Default/ViewRendererCheckBoxDefault.cpp
+	Default/ViewRendererColumnViewDefault.cpp
 	Default/ViewRendererDropdownMenuPopupFrameDefault.cpp
 	Default/ViewRendererDropdownMenuPopupDefault.cpp
 	Default/ViewRendererDropdownMenuDefault.cpp
@@ -24,6 +25,7 @@ target_sources(PadOS_GUI PRIVATE
 	Skinned/ViewRendererButtonSkinnedBase.cpp
 	Skinned/ViewRendererButtonSkinned.cpp
 	Skinned/ViewRendererCheckBoxSkinned.cpp
+	Skinned/ViewRendererColumnViewSkinned.cpp
 	Skinned/ViewRendererRadioButtonSkinned.cpp
 	Skinned/ViewRendererDropdownMenuPopupFrameSkinned.cpp
 	Skinned/ViewRendererDropdownMenuPopupSkinned.cpp

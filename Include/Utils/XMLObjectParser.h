@@ -26,6 +26,7 @@ class PRect;
 enum class PViewHitMode : uint8_t;
 enum class PAlignment : uint8_t;
 enum class POrientation : uint8_t;
+enum class PScrollBarMode : uint8_t;
 enum class PKeyCodes : uint16_t;
 
 
@@ -53,6 +54,7 @@ bool parse(const char* text, Ptr<PLayoutNode>& value);
 bool parse(const char* text, PViewHitMode& value);
 bool parse(const char* text, PAlignment& value);
 bool parse(const char* text, POrientation& value);
+bool parse(const char* text, PScrollBarMode& value);
 bool parse(const char* text, PKeyCodes& value);
 
 

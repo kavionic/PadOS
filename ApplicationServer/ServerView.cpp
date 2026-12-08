@@ -857,7 +857,7 @@ struct BlitSortCompare
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PServerView::MoveChilds()
+void PServerView::MoveChilds(PServerView* movementRoot)
 {
     if ( m_HideCount > 0  /*|| nullptr == m_pcBitmap */) {
         return;
@@ -869,7 +869,7 @@ void PServerView::MoveChilds()
     if (m_HasInvalidRegs)
     {
         const PIRect bounds(GetNormalizedBounds());
-        const PIPoint screenPos(m_ScreenPos);
+
         for (Ptr<PServerView> child : m_ChildrenList)
         {
             if (child->m_DeltaMove.x == 0 && child->m_DeltaMove.y == 0) {
@@ -882,20 +882,26 @@ void PServerView::MoveChilds()
             const Ptr<PRegion> region = ptr_new<PRegion>(*child->m_PrevFullReg);
             region->Intersect(*child->m_FullReg);
 
-            if (region->IsEmpty()) {
-                continue;
-            }
-
             const PIPoint cChildOffset = PIPoint(child->m_ScreenPos);
             const PIPoint cChildMove(child->m_DeltaMove);
             for (PIRect& clip : region->m_Rects)
             {
-                // Transform into parents coordinate system
+                // Transform into screen coordinates.
                 clip += cChildOffset;
                 assert(clip.IsValid());
             }
 
             child->ExcludeChangedBackgrounds(*region, cChildMove);
+            // Descendants can only reuse pixels that were transported with this view.
+            PRegion omitted(*child->m_PrevFullReg);
+            omitted.Exclude(*region, -cChildOffset);
+            if (!omitted.IsEmpty()) {
+                child->ExcludeFromPreviousRegions(omitted, PIPoint(0));
+            }
+            if (region->IsEmpty()) {
+                continue;
+            }
+
             std::vector<PIRect*> clipList;
             clipList.reserve(region->m_Rects.size());
 
@@ -907,6 +913,30 @@ void PServerView::MoveChilds()
 
             for (const PIRect* clip : clipList) {
                 m_Bitmap->m_Driver->CopyRect(m_Bitmap, m_Bitmap, PColor(), m_RenderFgColor, *clip - cChildMove, clip->TopLeft(), PDrawingMode::Copy);
+            }
+            // Earlier siblings have moved; later siblings still use their old source positions.
+            bool alreadyMoved = true;
+            for (const Ptr<PServerView>& sibling : m_ChildrenList)
+            {
+                if (sibling == child)
+                {
+                    alreadyMoved = false;
+                }
+                else
+                {
+                    const PIPoint sourcePosition = PIPoint(sibling->m_ScreenPos) - (alreadyMoved ? PIPoint(0) : sibling->m_DeltaMove);
+                    sibling->ExcludeFromPreviousRegions(*region, -sourcePosition);
+                }
+            }
+            // Ancestor siblings have moved, but later branches have not processed their descendants yet.
+            for (Ptr<PServerView> branch = ptr_tmp_cast(this); branch != movementRoot;)
+            {
+                const Ptr<PServerView>   parent  = branch->GetParent();
+                auto                    sibling = parent->GetChildIterator(branch);
+                for (++sibling; sibling != parent->m_ChildrenList.end(); ++sibling) {
+                    (*sibling)->ExcludeFromPreviousRegions(*region, -PIPoint((*sibling)->m_ScreenPos));
+                }
+                branch = parent;
             }
         }
 
@@ -942,7 +972,7 @@ void PServerView::MoveChilds()
         m_PrevFullReg = nullptr;
     }
     for (Ptr<PServerView> child : m_ChildrenList) {
-        child->MoveChilds();
+        child->MoveChilds(movementRoot);
     }
 }
 
@@ -1119,7 +1149,7 @@ void PServerView::HandleDisplayDriverReset()
 void PServerView::UpdateRegions(bool requestPaint)
 {
     RebuildRegion();
-    MoveChilds();
+    MoveChilds(this);
     InvalidateNewAreas();
 
     if (requestPaint) {
@@ -4075,6 +4105,76 @@ void PServerView::AdvanceBackgroundGeneration()
     {
         InvalidateAllBrushCaches();
         s_BackgroundGeneration = 1;
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// Descendant sources remain at their old positions until their own moves run.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::ExcludeFromPreviousRegions(const PRegion& region, const PIPoint& offset)
+{
+    const PIRect previousBounds(PIPoint(0), GetIFrame().Size() - m_DeltaSize);
+    if (!previousBounds.DoIntersect(region.GetBounds() + offset)) {
+        return;
+    }
+    if (m_PrevFullReg != nullptr)
+    {
+        if (m_Flags.Has(PViewFlag::Transparent))
+        {
+            const Ptr<PServerView>   opaqueParent    = GetOpacParent(ptr_tmp_cast(this));
+            const PIPoint           screenOffset    = PIPoint(m_ScreenPos) - PIPoint(opaqueParent->m_ScreenPos);
+            for (const PIRect& previous : m_PrevVisibleReg->m_Rects)
+            {
+                for (const PIRect& excluded : region.m_Rects)
+                {
+                    const PIRect lost = previous & (excluded + offset);
+                    if (!lost.IsValid()) {
+                        continue;
+                    }
+                    for (const PIRect& visible : m_VisibleReg->m_Rects)
+                    {
+                        const PIRect damage = lost & visible;
+                        if (damage.IsValid()) {
+                            opaqueParent->InvalidateVisibleSubtree(damage + screenOffset);
+                        }
+                    }
+                }
+            }
+        }
+        m_PrevFullReg->Exclude(region, offset);
+        m_PrevVisibleReg->Exclude(region, offset);
+    }
+    const PIPoint scrollOffset(m_ScrollOffset);
+    for (const Ptr<PServerView>& child : m_ChildrenList) {
+        child->ExcludeFromPreviousRegions(region, offset - scrollOffset - child->GetITopLeft() + child->m_DeltaMove);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// Visible regions must be rebuilt before using this damage propagation.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::InvalidateVisibleSubtree(const PIRect& rect)
+{
+    const PIRect clippedRect = rect & GetNormalizedIBounds();
+    if (IsVisible() && clippedRect.IsValid())
+    {
+        for (const PIRect& visible : m_VisibleReg->m_Rects)
+        {
+            const PIRect damaged = visible & clippedRect;
+            if (damaged.IsValid()) {
+                Invalidate(damaged);
+            }
+        }
+        const PIPoint scrollOffset(m_ScrollOffset);
+        for (const Ptr<PServerView>& child : m_ChildrenList) {
+            child->InvalidateVisibleSubtree(clippedRect - scrollOffset - child->GetITopLeft());
+        }
     }
 }
 

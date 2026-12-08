@@ -18,6 +18,7 @@
 #include <GUI/Widgets/Checkbox.h>
 #include <GUI/Widgets/DropdownMenu.h>
 #include <GUI/Widgets/ListView.h>
+#include <GUI/Widgets/MVCColumnView.h>
 #include <GUI/Widgets/MVCGridView.h>
 #include <GUI/Widgets/MVCListView.h>
 #include <GUI/Widgets/ProgressBar.h>
@@ -42,6 +43,7 @@ PVIEW_FACTORY_REGISTER_CLASS_RPREFIX(PCheckBox);
 PVIEW_FACTORY_REGISTER_CLASS_RPREFIX(PDropdownMenu);
 PVIEW_FACTORY_REGISTER_CLASS_RPREFIX(PGroupView);
 PVIEW_FACTORY_REGISTER_CLASS_RPREFIX(PListView);
+PVIEW_FACTORY_REGISTER_CLASS_RPREFIX(PMVCColumnView);
 PVIEW_FACTORY_REGISTER_CLASS_RPREFIX(PMVCGridView);
 PVIEW_FACTORY_REGISTER_CLASS_RPREFIX(PMVCListView);
 PVIEW_FACTORY_REGISTER_CLASS_RPREFIX(PProgressBar);

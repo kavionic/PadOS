@@ -7,19 +7,19 @@
 // Created: 17.06.2020 23:45:32
 
 
-#include <Utils/XMLObjectParser.h>
-
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <iterator>
 
-#include <Math/Rect.h>
 #include <GUI/Color.h>
 #include <GUI/ColorTransform.h>
-#include <GUI/LayoutNode.h>
 #include <GUI/GUIDefines.h>
+#include <GUI/LayoutNode.h>
+#include <GUI/Widgets/ScrollView.h>
+#include <Math/Rect.h>
 #include <Utils/UTF8Utils.h>
+#include <Utils/XMLObjectParser.h>
 
 
 namespace p_xml_object_parser
@@ -266,6 +266,30 @@ bool parse(const char* text, POrientation& value)
 		return true;
 	}
 }
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+bool parse(const char* text, PScrollBarMode& value)
+{
+    if (*text == '\0' || strcmp(text, "none") == 0) {
+        value = PScrollBarMode::None;
+    } else if (strcmp(text, "auto") == 0) {
+        value = PScrollBarMode::Auto;
+    } else if (strcmp(text, "auto_reserve") == 0) {
+        value = PScrollBarMode::AutoReserve;
+    } else if (strcmp(text, "always") == 0) {
+        value = PScrollBarMode::Always;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
 bool parse(const char* text, PKeyCodes& value)
 {

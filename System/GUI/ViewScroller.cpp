@@ -7,6 +7,7 @@
 // Created: 29.08.2020 00:30
 
 #include <GUI/ViewScroller.h>
+#include <System/ExceptionHandling.h>
 
 
 namespace osi
@@ -32,6 +33,7 @@ Ptr<PView> ViewScrollerSignalTarget::SetScrolledView(Ptr<PView> view)
     {
         prevView->SignalContentSizeChanged.Disconnect(this, &ViewScrollerSignalTarget::UpdateScroller);
         prevView->SignalFrameSized.Disconnect(this, &ViewScrollerSignalTarget::UpdateScroller);
+        prevView->SignalViewScrolled.Disconnect(this, &ViewScrollerSignalTarget::SlotViewScrolled);
         prevView->RemoveThis();
         prevView->ScrollTo(0.0f, 0.0f);
     }
@@ -40,6 +42,7 @@ Ptr<PView> ViewScrollerSignalTarget::SetScrolledView(Ptr<PView> view)
     {
         view->SignalContentSizeChanged.Connect(this, &ViewScrollerSignalTarget::UpdateScroller);
         view->SignalFrameSized.Connect(this, &ViewScrollerSignalTarget::UpdateScroller);
+        view->SignalViewScrolled.Connect(this, &ViewScrollerSignalTarget::SlotViewScrolled);
         UpdateScroller();
     }
     return prevView;
@@ -100,7 +103,7 @@ PPoint ViewScrollerSignalTarget::ScrollBy(const PPoint& offset)
         targetOffset.Round();
 
         m_InertialScroller.ScrollTo(targetOffset, PPoint());
-        view->ScrollTo(targetOffset);
+        ScrollViewTo(*view, targetOffset);
         consumedOffset = view->GetScrollOffset() - previousOffset;
     }
     return consumedOffset;
@@ -110,12 +113,42 @@ PPoint ViewScrollerSignalTarget::ScrollBy(const PPoint& offset)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ViewScrollerSignalTarget::SlotInertialScrollUpdate(const PPoint& position)
+void ViewScrollerSignalTarget::ApplyLayoutOffset(const PPoint& offset)
 {
     Ptr<PView> view = m_ScrolledView.Lock();
-    if (view != nullptr) {
-        view->ScrollTo(position);
+    if (view != nullptr)
+    {
+        const PRect frame = view->GetFrame();
+        const PPoint contentSize = view->GetContentSize();
+        const PRect scrollBounds(std::min(0.0f, frame.Width() - contentSize.x), std::min(0.0f, frame.Height() - contentSize.y), 0.0f, 0.0f);
+        m_InertialScroller.SetScrollBounds(scrollBounds);
+
+        PPoint scrollOffset;
+        if (m_InertialScroller.GetState() == PInertialScroller::State::Idle)
+        {
+            scrollOffset = view->GetScrollOffset() + offset;
+            scrollOffset.x = std::clamp(scrollOffset.x, scrollBounds.left, scrollBounds.right);
+            scrollOffset.y = std::clamp(scrollOffset.y, scrollBounds.top, scrollBounds.bottom);
+            m_InertialScroller.OffsetPosition(scrollOffset - m_InertialScroller.GetValue());
+        }
+        else
+        {
+            m_InertialScroller.OffsetPosition(offset);
+            scrollOffset = m_InertialScroller.GetScrollOffset();
+        }
+        ScrollViewTo(*view, scrollOffset);
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ViewScrollerSignalTarget::ScrollViewTo(PView& view, const PPoint& position)
+{
+    m_IsSynchronizingScroll = true;
+    PScopeExit finish([this] { m_IsSynchronizingScroll = false; });
+    view.ScrollTo(position);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -124,28 +157,35 @@ void ViewScrollerSignalTarget::SlotInertialScrollUpdate(const PPoint& position)
 
 void ViewScrollerSignalTarget::UpdateScroller()
 {
-    Ptr<PView> view = m_ScrolledView.Lock();
-    if (view != nullptr)
+    ApplyLayoutOffset(PPoint());
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ViewScrollerSignalTarget::SlotInertialScrollUpdate(const PPoint& position)
+{
+    if (!m_IsSynchronizingScroll)
     {
-        const PRect  frame       = view->GetFrame();
-        const PPoint contentSize = view->GetContentSize();
-
-        m_InertialScroller.SetScrollHBounds(std::min(0.0f, frame.Width()  - contentSize.x), 0.0f);
-        m_InertialScroller.SetScrollVBounds(std::min(0.0f, frame.Height() - contentSize.y), 0.0f);
-
-        if (m_InertialScroller.GetState() == PInertialScroller::State::Idle)
-        {
-            PPoint maxScroll    = view->GetBounds().Size() - view->GetContentSize();
-            PPoint scrollOffset = view->GetScrollOffset();
-
-            maxScroll.x = std::min(0.0f, maxScroll.x);
-            maxScroll.y = std::min(0.0f, maxScroll.y);
-
-            scrollOffset.x = std::clamp(scrollOffset.x, maxScroll.x, 0.0f);
-            scrollOffset.y = std::clamp(scrollOffset.y, maxScroll.y, 0.0f);
-
-            view->ScrollTo(scrollOffset);
+        Ptr<PView> view = m_ScrolledView.Lock();
+        if (view != nullptr) {
+            ScrollViewTo(*view, position);
         }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ViewScrollerSignalTarget::SlotViewScrolled(const PPoint&, Ptr<PView> view)
+{
+    if (!m_IsSynchronizingScroll)
+    {
+        m_IsSynchronizingScroll = true;
+        PScopeExit finish([this] { m_IsSynchronizingScroll = false; });
+        m_InertialScroller.ScrollTo(view->GetScrollOffset(), PPoint());
     }
 }
 
@@ -170,4 +210,16 @@ PViewScroller* PViewScroller::GetViewScroller(PView* view)
 
     PViewScroller* viewScroller = dynamic_cast<PViewScroller*>(view);
     return (viewScroller != nullptr) ? viewScroller : GetViewScroller(ptr_raw_pointer_cast(view->GetParent()));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PViewScroller::ScrollScrolledViewTo(const PPoint& position)
+{
+    Ptr<PView> view = GetScrolledView();
+    if (view != nullptr) {
+        m_Handler.ScrollBy(position - view->GetScrollOffset());
+    }
 }

@@ -33,7 +33,11 @@
 namespace kernel
 {
 
+#ifndef PADOS_MODULE_GPROF_CALL_GRAPH
 static constexpr size_t KBLOCK_CACHE_MEMORY_SIZE = 2 * 1024 * 1024;
+#else
+static constexpr size_t KBLOCK_CACHE_MEMORY_SIZE = 512 * 1024;
+#endif
 static constexpr size_t KBLOCK_CACHE_BUFFER_COUNT = KBLOCK_CACHE_MEMORY_SIZE / KBlockCache::CACHE_BUFFER_SIZE;
 static constexpr size_t KBLOCK_CACHE_BLOCKS_PER_BUFFER = KBlockCache::CACHE_BUFFER_SIZE / KBlockCache::MIN_BLOCK_SIZE;
 static constexpr size_t KBLOCK_CACHE_BLOCK_HEADER_COUNT = KBLOCK_CACHE_BUFFER_COUNT * KBLOCK_CACHE_BLOCKS_PER_BUFFER;

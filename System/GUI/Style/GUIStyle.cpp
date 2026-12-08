@@ -12,6 +12,7 @@
 #include <GUI/Style/ViewRenderer.h>
 #include <GUI/Styles/Default/ViewRendererButtonDefault.h>
 #include <GUI/Styles/Default/ViewRendererCheckBoxDefault.h>
+#include <GUI/Styles/Default/ViewRendererColumnViewDefault.h>
 #include <GUI/Styles/Default/ViewRendererDropdownMenuDefault.h>
 #include <GUI/Styles/Default/ViewRendererDropdownMenuPopupDefault.h>
 #include <GUI/Styles/Default/ViewRendererDropdownMenuPopupFrameDefault.h>
@@ -131,6 +132,8 @@ Ptr<const PViewRenderer> PGUIStyle::CreateDefaultRenderer(PGUIComponentID compon
             return ptr_new<PViewRendererButtonDefault>();
         case PGUIComponentID::CheckBox:
             return ptr_new<PViewRendererCheckBoxDefault>();
+        case PGUIComponentID::ColumnView:
+            return ptr_new<PViewRendererColumnViewDefault>();
         case PGUIComponentID::RadioButton:
             return ptr_new<PViewRendererRadioButtonDefault>();
         case PGUIComponentID::Slider:

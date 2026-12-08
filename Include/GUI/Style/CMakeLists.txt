@@ -7,10 +7,12 @@
 
 target_sources(PadOS_GUI PRIVATE
 	ButtonStyleData.h
+	ColumnViewStyleData.h
 	ViewRenderer.h
 	ViewRendererButton.h
 	ViewRendererButtonBase.h
 	ViewRendererCheckBox.h
+	ViewRendererColumnView.h
 	ViewRendererContext.h
 	ViewRendererDropdownMenu.h
 	ViewRendererDropdownMenuPopup.h
@@ -25,6 +27,7 @@ target_sources(PadOS_GUI PRIVATE
 	ViewStyleButton.h
 	ViewStyleButtonBase.h
 	ViewStyleCheckBox.h
+	ViewStyleColumnView.h
 	ViewStyleDropdownMenu.h
 	ViewStyleDropdownMenuPopup.h
 	ViewStyleDropdownMenuPopupFrame.h

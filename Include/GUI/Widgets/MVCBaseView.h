@@ -104,6 +104,11 @@ public:
     VFConnector<void(Ptr<PView> widget, bool isSelected, bool isHighlighted, Ptr<const PtrTarget> itemData)> VFUpdateItemWidgetSelection;
 
 protected:
+    Ptr<PScrollView>    GetScrollView() const { return m_ScrollView; }
+    void                ClearItemInteraction(size_t index);
+    size_t              EndItemPointerInteraction();
+    void                RebuildItemState();
+
     virtual void                    OnContentViewFrameSized(const PPoint& delta) {}
     virtual PMVCBaseViewItemNode&    GetItemNode(size_t index) = 0;
     const PMVCBaseViewItemNode&      GetItemNode(size_t index) const { return const_cast<PMVCBaseView*>(this)->GetItemNode(index); }
@@ -146,7 +151,8 @@ protected:
     Ptr<PView>   m_ContentView;
 
 private:
-    void Construct();
+    void    Construct();
+    void    UpdateItemIndexes(size_t index, const PMVCBaseViewItemNode& itemNode);
 
     void ItemClicked(size_t index);
 
@@ -156,13 +162,17 @@ private:
     void SlotContentViewPointerUp(PView* view, PPointerID pointerID, const PPoint& position, const PPointerEvent& motionEvent, PEventPhase phase);
     void SlotContentViewPointerMove(PView* view, PPointerID pointerID, const PPoint& position, const PPointerEvent& motionEvent, PEventPhase phase);
     void SlotContentViewPointerCancel(PView* view, PPointerID pointerID, const PPoint& position, const PPointerEvent& motionEvent, PEventPhase phase);
+    void SlotContentViewPointerCaptureLost(PPointerID pointerID);
 
     Ptr<PScrollView>         m_ScrollView;
     std::optional<PGUIColorID> m_ContentBackground = PGUIColorID::Background;
 
-    std::set<size_t>        m_SelectedItems;
-    size_t                  m_HighlightedItem = INVALID_INDEX;
-    size_t                  m_PressedItem = INVALID_INDEX;
+    std::set<size_t>    m_SelectedItems;
+    const PtrTarget*    m_HighlightedItemData   = nullptr;
+    const PtrTarget*    m_PressedItemData       = nullptr;
+    size_t              m_HighlightedItem       = INVALID_INDEX;
+    size_t              m_PressedItem           = INVALID_INDEX;
+    PPointerID          m_PressedPointerID      = PInvalidPointerID;
 
     mutable std::map<uint32_t, std::vector<Ptr<PView>>> m_CachedItemWidgets;
 };

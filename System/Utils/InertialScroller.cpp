@@ -144,6 +144,35 @@ PPoint PInertialScroller::GetValue() const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+PPoint PInertialScroller::GetScrollOffset() const
+{
+    PPoint scrollOffset = m_CurrentPosition;
+    if (m_State == State::Dragging)
+    {
+        if (scrollOffset.x < m_ScrollBounds.left) {
+            scrollOffset.x = m_ScrollBounds.left - std::min((m_ScrollBounds.left - scrollOffset.x) * s_OverscrollSlip, m_MaxHOverscroll);
+        } else if (scrollOffset.x > m_ScrollBounds.right) {
+            scrollOffset.x = m_ScrollBounds.right + std::min((scrollOffset.x - m_ScrollBounds.right) * s_OverscrollSlip, m_MaxHOverscroll);
+        }
+        if (scrollOffset.y < m_ScrollBounds.top) {
+            scrollOffset.y = m_ScrollBounds.top - std::min((m_ScrollBounds.top - scrollOffset.y) * s_OverscrollSlip, m_MaxVOverscroll);
+        } else if (scrollOffset.y > m_ScrollBounds.bottom) {
+            scrollOffset.y = m_ScrollBounds.bottom + std::min((scrollOffset.y - m_ScrollBounds.bottom) * s_OverscrollSlip, m_MaxVOverscroll);
+        }
+    }
+    else
+    {
+        scrollOffset.x = std::clamp(scrollOffset.x, m_ScrollBounds.left, m_ScrollBounds.right);
+        scrollOffset.y = std::clamp(scrollOffset.y, m_ScrollBounds.top, m_ScrollBounds.bottom);
+    }
+    scrollOffset.Round();
+    return scrollOffset;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 PPoint PInertialScroller::GetVelocity() const
 {
     return m_Velocity;
@@ -161,6 +190,56 @@ PPoint PInertialScroller::GetClosestIndention(const PPoint& position) const
     nearest.y = (m_DetentSpacing.y > 1.0f) ? std::round(position.y / m_DetentSpacing.y) * m_DetentSpacing.y : position.y;
 
     return nearest;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PInertialScroller::OffsetPosition(const PPoint& offset)
+{
+    m_CurrentPosition += offset;
+    m_TargetPosition += offset;
+    m_BeginDragPosition += offset;
+    m_StaticOffset -= offset;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PInertialScroller::ScrollTo(const PPoint& scrollOffset, const PPoint& velocity, PLooper* looper)
+{
+    const PPoint prevPosition = m_CurrentPosition;
+
+    m_TargetPosition = scrollOffset;
+    if (velocity.x == 0.0f) {
+        m_CurrentPosition.x = m_TargetPosition.x;
+    }
+    if (velocity.y == 0.0f) {
+        m_CurrentPosition.y = m_TargetPosition.y;
+    }
+    if (m_CurrentPosition != m_TargetPosition)
+    {
+        m_Velocity.x = std::copysign(std::abs(velocity.x), m_TargetPosition.x - m_CurrentPosition.x);
+        m_Velocity.y = std::copysign(std::abs(velocity.y), m_TargetPosition.y - m_CurrentPosition.y);
+
+        if (m_State == PInertialScroller::State::Idle)
+        {
+            m_LastTickTime = get_monotonic_time();
+            m_Timer.Start(false, looper);
+        }
+        m_State = PInertialScroller::State::Coasting;
+    }
+    else
+    {
+        m_Velocity = PPoint(0.0f, 0.0f);
+        m_State = PInertialScroller::State::Idle;
+        m_Timer.Stop();
+        if (m_CurrentPosition != prevPosition) {
+            SignalUpdate(GetScrollOffset(), this);
+        }
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -239,69 +318,9 @@ void PInertialScroller::SlotTick()
     {
         m_TicksSinceUpdate = 0;
 
-        PPoint scrollOffset;
-
-        if (m_State == State::Dragging)
-        {
-            scrollOffset = m_CurrentPosition;
-            if (scrollOffset.x < m_ScrollBounds.left) {
-                scrollOffset.x = m_ScrollBounds.left - std::min((m_ScrollBounds.left - scrollOffset.x) * s_OverscrollSlip, m_MaxHOverscroll);
-            } else if (scrollOffset.x > m_ScrollBounds.right) {
-                scrollOffset.x = m_ScrollBounds.right + std::min((scrollOffset.x - m_ScrollBounds.right) * s_OverscrollSlip, m_MaxHOverscroll);
-            }
-            if (scrollOffset.y < m_ScrollBounds.top) {
-                scrollOffset.y = m_ScrollBounds.top - std::min((m_ScrollBounds.top - scrollOffset.y) * s_OverscrollSlip, m_MaxVOverscroll);
-            } else if (scrollOffset.y > m_ScrollBounds.bottom) {
-                scrollOffset.y = m_ScrollBounds.bottom + std::min((scrollOffset.y - m_ScrollBounds.bottom) * s_OverscrollSlip, m_MaxVOverscroll);
-            }
-        }
-        else
-        {
-            scrollOffset.x = std::clamp(m_CurrentPosition.x, m_ScrollBounds.left, m_ScrollBounds.right);
-            scrollOffset.y = std::clamp(m_CurrentPosition.y, m_ScrollBounds.top, m_ScrollBounds.bottom);
-        }
-
-        SignalUpdate(PPoint(std::round(scrollOffset.x), std::round(scrollOffset.y)), this);
+        SignalUpdate(GetScrollOffset(), this);
     }
     if (m_State == PInertialScroller::State::Idle) {
         m_Timer.Stop();
-    }
-}
-
-void PInertialScroller::ScrollTo(const PPoint& scrollOffset, const PPoint& velocity, PLooper* looper)
-{
-    const PPoint prevPosition = m_CurrentPosition;
-
-    m_TargetPosition = scrollOffset;
-    if (velocity.x == 0.0f) {
-        m_CurrentPosition.x = m_TargetPosition.x;
-    }
-    if (velocity.y == 0.0f) {
-        m_CurrentPosition.y = m_TargetPosition.y;
-    }
-    if (m_CurrentPosition != m_TargetPosition)
-    {
-        m_Velocity.x = std::copysign(std::abs(velocity.x), m_TargetPosition.x - m_CurrentPosition.x);
-        m_Velocity.y = std::copysign(std::abs(velocity.y), m_TargetPosition.y - m_CurrentPosition.y);
-
-        if (m_State == PInertialScroller::State::Idle)
-        {
-            m_LastTickTime = get_monotonic_time();
-            m_Timer.Start(false, looper);
-        }
-        m_State = PInertialScroller::State::Coasting;
-    }
-    else
-    {
-        m_Velocity = PPoint(0.0f, 0.0f);
-        m_State = PInertialScroller::State::Idle;
-        m_Timer.Stop();
-        if (m_CurrentPosition != prevPosition)
-        {
-            PPoint scrollOffset;
-            scrollOffset.x = std::clamp(m_CurrentPosition.x, m_ScrollBounds.left, m_ScrollBounds.right);
-            scrollOffset.y = std::clamp(m_CurrentPosition.y, m_ScrollBounds.top, m_ScrollBounds.bottom);
-            SignalUpdate(PPoint(std::round(scrollOffset.x), std::round(scrollOffset.y)), this);
-        }
     }
 }

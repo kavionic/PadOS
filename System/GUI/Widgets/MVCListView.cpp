@@ -109,7 +109,9 @@ void PMVCListView::AddItem(Ptr<PtrTarget> item)
 
 void PMVCListView::Clear()
 {
+    EndItemPointerInteraction();
     m_Items.clear();
+    RebuildItemState();
     InvalidateLayout();
 }
 

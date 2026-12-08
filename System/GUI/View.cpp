@@ -1788,7 +1788,8 @@ void PView::DrawString(const PString& string, const PPoint& pos, const PRect& ba
 
 void PView::DrawString(const PBrush& backgroundBrush, const PString& string, const PPoint& pos, const PRect& background, bool allowPartialCharacter)
 {
-    const PIRect frame = PIRect(background + m_ScrollOffset) & PIRect(GetNormalizedBounds());
+    const PIRect    backgroundFrame(background + m_ScrollOffset);
+    const PIRect    frame = backgroundFrame & PIRect(GetNormalizedBounds());
     if (!frame.IsValid()) {
         return;
     }
@@ -1827,7 +1828,8 @@ void PView::DrawString(const PBrush& backgroundBrush, const PString& string, con
             FillTextBackground(PRect(PIRect(frame.left, bottom, frame.right, frame.bottom)) + fillOffset, backgroundBrush);
         }
     }
-    DrawString(backgroundBrush, string, pos, float(frame.right - baseline.x), allowPartialCharacter);
+    // Viewport clipping must not change which characters fit inside the background rectangle.
+    DrawString(backgroundBrush, string, pos, float(backgroundFrame.right - baseline.x), allowPartialCharacter);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

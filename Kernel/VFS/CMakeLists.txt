@@ -32,6 +32,7 @@ target_sources(PadOS_KernelExt PRIVATE
 	KVFSManagerVolumes.cpp
 	KDriverManager.cpp
 	KFileHandle.cpp
+	KFIFOInode.cpp
 	KIOContextManagement.cpp
 	KRootFilesystem.cpp
 	KPipeFilesystem.cpp

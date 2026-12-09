@@ -168,14 +168,14 @@ void* SDMMCDriver::Run()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> SDMMCDriver::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> node, int flags)
+Ptr<KFileNode> SDMMCDriver::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> node, int flags, bool newlyCreated)
 {
     CRITICAL_SCOPE(m_Mutex);
 
     if (!IsReady()) {
         PERROR_THROW_CODE(PErrorCode::NODEV);
     }
-    return KFilesystemFileOps::OpenFile(volume, node, flags);
+    return KFilesystemFileOps::OpenFile(volume, node, flags, newlyCreated);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -92,7 +92,7 @@ I2CDriverInode::~I2CDriverInode()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> I2CDriverInode::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> node, int flags)
+Ptr<KFileNode> I2CDriverInode::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> node, int flags, bool newlyCreated)
 {
     Ptr<I2CFile> file = ptr_new<I2CFile>(flags);
     return file;

@@ -6,20 +6,17 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Created: 19.04.2026 22:00
 
-#include <string.h>
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <signal.h>
 
-#include <System/ExceptionHandling.h>
 #include <Kernel/KLogging.h>
-#include <Kernel/Scheduler.h>
-#include <Kernel/KThreadCB.h>
-#include <Kernel/KPosixSignals.h>
+#include <Kernel/KProcess.h>
 #include <Kernel/VFS/FileIO.h>
+#include <Kernel/VFS/KFIFOInode.h>
 #include <Kernel/VFS/KFSVolume.h>
 #include <Kernel/VFS/KFileHandle.h>
 #include <Kernel/VFS/KPipeFilesystem.h>
+#include <System/ExceptionHandling.h>
 
 
 namespace kernel
@@ -36,44 +33,6 @@ KPipeVolume::KPipeVolume(fs_id volumeID, const PString& devicePath)
     : KFSVolume(volumeID, devicePath)
     , m_Mutex("pipevol", PEMutexRecursionMode_RaiseError)
 {
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-KPipeInode::KPipeInode(Ptr<KFilesystem> filesystem, Ptr<KFSVolume> volume, KFilesystemFileOps* fileOps)
-    : KInode(filesystem, volume, fileOps, S_IFIFO | 0600)
-    , m_Mutex("pipebuf", PEMutexRecursionMode_RaiseError)
-    , m_ReadCondition("piperead")
-    , m_WriteCondition("pipewrite")
-{
-    SetDontCache(true);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-bool KPipeInode::AddListener(KThreadWaitNode* waitNode, ObjectWaitMode mode)
-{
-    kassert(!m_Mutex.IsLocked());
-    CRITICAL_SCOPE(m_Mutex);
-
-    switch (mode)
-    {
-        case ObjectWaitMode::Read:
-        case ObjectWaitMode::ReadWrite:
-            if (m_BytesAvailable == 0) {
-                return m_ReadCondition.AddListener(waitNode, ObjectWaitMode::Read);
-            } else {
-                return false;
-            }
-        case ObjectWaitMode::Write:
-            return false;
-        default:
-            return false;
-    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -134,14 +93,14 @@ Ptr<KInode> KPipeFilesystem::LoadInode(Ptr<KFSVolume> volume, ino_t inodeID)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> KPipeFilesystem::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags)
+Ptr<KFileNode> KPipeFilesystem::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags, bool newlyCreated)
 {
     if (!S_ISFIFO(inode->m_FileMode)) {
-        return KFilesystemFileOps::OpenFile(volume, inode, openFlags);
+        return KFilesystemFileOps::OpenFile(volume, inode, openFlags, newlyCreated);
     }
 
-    Ptr<KPipeInode> pipeInode = ptr_static_cast<KPipeInode>(inode);
-    KScopedLock lock(pipeInode->m_Mutex);
+    Ptr<KFIFOInode> pipeInode = ptr_static_cast<KFIFOInode>(inode);
+    KScopedLock     lock(pipeInode->m_Mutex);
 
     Ptr<KFileNode> fileNode = ptr_new<KFileNode>(openFlags);
     if (fileNode->HasWriteAccess()) {
@@ -163,8 +122,8 @@ void KPipeFilesystem::CloseFile(Ptr<KFSVolume> volume, KFileNode* file)
         return;
     }
 
-    Ptr<KPipeVolume> pipeVolume = ptr_static_cast<KPipeVolume>(volume);
-    Ptr<KPipeInode>  pipeInode  = ptr_static_cast<KPipeInode>(file->GetInode());
+    Ptr<KPipeVolume>    pipeVolume  = ptr_static_cast<KPipeVolume>(volume);
+    Ptr<KFIFOInode>     pipeInode   = ptr_static_cast<KFIFOInode>(file->GetInode());
 
     bool  shouldErase = false;
     ino_t inodeID     = 0;
@@ -197,7 +156,7 @@ void KPipeFilesystem::CloseFile(Ptr<KFSVolume> volume, KFileNode* file)
     {
         KScopedLock volLock(pipeVolume->m_Mutex);
         pipeVolume->m_PipeInodes.erase(inodeID);
-        // Ptr<KPipeInode> in map destroyed — ref count decremented.
+        // Ptr<KFIFOInode> in map destroyed — ref count decremented.
     }
 }
 
@@ -207,42 +166,8 @@ void KPipeFilesystem::CloseFile(Ptr<KFSVolume> volume, KFileNode* file)
 
 size_t KPipeFilesystem::Read(Ptr<KFileNode> file, void* buffer, size_t length, off64_t /*position*/)
 {
-    if (length == 0) {
-        return 0;
-    }
-
-    Ptr<KPipeInode> pipeInode = ptr_static_cast<KPipeInode>(file->GetInode());
-    KScopedLock lock(pipeInode->m_Mutex);
-
-    while (pipeInode->m_BytesAvailable == 0)
-    {
-        if (pipeInode->m_WriterCount == 0) {
-            return 0;  // EOF
-        }
-        if (file->GetOpenFlags() & O_NONBLOCK) {
-            PERROR_THROW_CODE(PErrorCode::WOULDBLOCK);
-        }
-        const PErrorCode result = pipeInode->m_ReadCondition.WaitCancelable(pipeInode->m_Mutex);
-        if (result == PErrorCode::INTR) {
-            PERROR_THROW_CODE(PErrorCode::INTR);
-        }
-    }
-
-    size_t bytesRead = 0;
-    size_t toRead = std::min(length, pipeInode->m_BytesAvailable);
-
-    // Copy from ring buffer, handling wrap-around.
-    while (bytesRead < toRead)
-    {
-        const size_t contiguous = std::min(toRead - bytesRead, KPipeInode::PIPE_BUF_SIZE - pipeInode->m_ReadPos);
-        memcpy(static_cast<uint8_t*>(buffer) + bytesRead, pipeInode->m_Buffer + pipeInode->m_ReadPos, contiguous);
-        pipeInode->m_ReadPos = (pipeInode->m_ReadPos + contiguous) & (KPipeInode::PIPE_BUF_SIZE - 1);
-        bytesRead += contiguous;
-    }
-    pipeInode->m_BytesAvailable -= bytesRead;
-
-    pipeInode->m_WriteCondition.WakeupAll();
-    return bytesRead;
+    Ptr<KFIFOInode> fifoInode = ptr_static_cast<KFIFOInode>(file->GetInode());
+    return fifoInode->Read(*file, buffer, length);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -251,75 +176,8 @@ size_t KPipeFilesystem::Read(Ptr<KFileNode> file, void* buffer, size_t length, o
 
 size_t KPipeFilesystem::Write(Ptr<KFileNode> file, const void* buffer, size_t length, off64_t /*position*/)
 {
-    if (length == 0) {
-        return 0;
-    }
-
-    Ptr<KPipeInode> pipeInode = ptr_static_cast<KPipeInode>(file->GetInode());
-    KScopedLock lock(pipeInode->m_Mutex);
-
-    if (pipeInode->m_ReaderCount == 0)
-    {
-#ifdef PADOS_MODULE_POSIX_SIGNALS
-        ksend_signal_to_thread(kget_current_thread(), SIGPIPE);
-#endif
-        PERROR_THROW_CODE(PErrorCode::PIPE);
-    }
-
-    // For writes <= PIPE_BUF_SIZE, POSIX requires atomicity: wait until the entire
-    // write fits before copying anything, so it is never interleaved with other writes.
-    const bool atomic = (length <= KPipeInode::PIPE_BUF_SIZE);
-    size_t written = 0;
-
-    while (written < length)
-    {
-        const size_t needed = (atomic && written == 0) ? length : 1;
-
-        // Wait until enough free space is available.
-        for (;;)
-        {
-            const size_t freeSpace = KPipeInode::PIPE_BUF_SIZE - pipeInode->m_BytesAvailable;
-            if (freeSpace >= needed) {
-                break;
-            }
-            if (pipeInode->m_ReaderCount == 0)
-            {
-#ifdef PADOS_MODULE_POSIX_SIGNALS
-                ksend_signal_to_thread(kget_current_thread(), SIGPIPE);
-#endif
-                PERROR_THROW_CODE(PErrorCode::PIPE);
-            }
-            if (file->GetOpenFlags() & O_NONBLOCK) {
-                PERROR_THROW_CODE(PErrorCode::WOULDBLOCK);
-            }
-            const PErrorCode result = pipeInode->m_WriteCondition.WaitCancelable(pipeInode->m_Mutex);
-            if (result == PErrorCode::INTR) {
-                PERROR_THROW_CODE(PErrorCode::INTR);
-            }
-        }
-
-        const size_t currentFree = KPipeInode::PIPE_BUF_SIZE - pipeInode->m_BytesAvailable;
-        const size_t toCopy = std::min(length - written, currentFree);
-
-        // Copy into ring buffer, handling wrap-around.
-        size_t copied = 0;
-        while (copied < toCopy)
-        {
-            const size_t contiguous = std::min(toCopy - copied, KPipeInode::PIPE_BUF_SIZE - pipeInode->m_WritePos);
-            memcpy(pipeInode->m_Buffer + pipeInode->m_WritePos, static_cast<const uint8_t*>(buffer) + written + copied, contiguous);
-            pipeInode->m_WritePos = (pipeInode->m_WritePos + contiguous) & (KPipeInode::PIPE_BUF_SIZE - 1);
-            copied += contiguous;
-        }
-        pipeInode->m_BytesAvailable += toCopy;
-        written += toCopy;
-
-        pipeInode->m_ReadCondition.WakeupAll();
-
-        if (atomic) {
-            break;  // Atomic write done in one pass.
-        }
-    }
-    return written;
+    Ptr<KFIFOInode> fifoInode = ptr_static_cast<KFIFOInode>(file->GetInode());
+    return fifoInode->Write(*file, buffer, length);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -332,9 +190,8 @@ void KPipeFilesystem::ReadStat(Ptr<KFSVolume> volume, Ptr<KInode> inode, struct 
 
     if (S_ISFIFO(inode->m_FileMode))
     {
-        Ptr<KPipeInode> pipeInode = ptr_static_cast<KPipeInode>(inode);
-        KScopedLock lock(pipeInode->m_Mutex);
-        statBuf->st_size = static_cast<off_t>(pipeInode->m_BytesAvailable);
+        Ptr<KFIFOInode> pipeInode = ptr_static_cast<KFIFOInode>(inode);
+        pipeInode->ReadStat(statBuf);
     }
 }
 
@@ -349,13 +206,17 @@ void kpipe_trw(int pipefd[2])
         PERROR_THROW_CODE(PErrorCode::NOENT);
     }
 
-    ino_t inodeID;
-    Ptr<KPipeInode> pipeInode;
+    const KFileAccessCredentials credentials = kget_current_process().GetFileAccessCredentials(true);
+
+    ino_t           inodeID;
+    Ptr<KFIFOInode> pipeInode;
     {
         KScopedLock lock(volume->m_Mutex);
         inodeID   = volume->m_NextInodeID++;
-        pipeInode = ptr_new<KPipeInode>(ptr_tmp_cast(&KPipeFilesystem::Instance()), volume, &KPipeFilesystem::Instance());
+        pipeInode = ptr_new<KFIFOInode>(ptr_tmp_cast(&KPipeFilesystem::Instance()), volume, &KPipeFilesystem::Instance(), S_IRUSR | S_IWUSR);
         pipeInode->m_InodeID = inodeID;
+        pipeInode->m_UserID = credentials.UserID;
+        pipeInode->m_GroupID = credentials.GroupID;
         volume->m_PipeInodes[inodeID] = pipeInode;
     }
 

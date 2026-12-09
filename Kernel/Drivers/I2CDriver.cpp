@@ -432,7 +432,7 @@ void I2CDriver::Setup(const char* devicePath, I2CDriverInode::Channels channel)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> I2CDriver::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int flags)
+Ptr<KFileNode> I2CDriver::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int flags, bool newlyCreated)
 {
     return ptr_static_cast<I2CDriverInode>(inode)->Open(flags);
 }

@@ -43,13 +43,13 @@ static void ValidateDisplayPayloadEnd(std::span<const std::byte> payload)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> KDisplayDriver::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags)
+Ptr<KFileNode> KDisplayDriver::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags, bool newlyCreated)
 {
     CRITICAL_SCOPE(m_Mutex);
     if (m_IsOpen) {
         PERROR_THROW_CODE(PErrorCode::BUSY);
     }
-    Ptr<KFileNode> file = KFilesystemFileOps::OpenFile(volume, inode, openFlags);
+    Ptr<KFileNode> file = KFilesystemFileOps::OpenFile(volume, inode, openFlags, newlyCreated);
     m_IsOpen = true;
     return file;
 }

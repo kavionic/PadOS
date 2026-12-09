@@ -268,6 +268,7 @@ static const void* const gk_SyscallTable[] =
     SYS_PTR(geteuid),
     SYS_PTR(getegid),
     SYS_PTR(issetugid),
+    SYS_PTR(make_fifo),
 };
 
 #undef SYS_PTR_UNIMPLEMENTED

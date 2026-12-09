@@ -171,7 +171,7 @@ PErrorCode sys_stat(const char* path, struct stat* buf)
         validate_user_read_string_trw(path, PATH_MAX);
         validate_user_write_pointer_trw(buf);
 
-        const int file = kopen_trw(path, O_RDONLY);
+        const int file = kopen_trw(path, O_PATH);
 
         PScopeExit cleanup([file]() { kclose(file); });
 
@@ -372,6 +372,21 @@ PErrorCode sys_create_directory(int dirfd, const char* name, mode_t permission)
     {
         validate_user_read_string_trw(name, PATH_MAX);
         kcreate_directory_trw(KLocateFlag::None, dirfd, name, permission);
+        return PErrorCode::Success;
+    }
+    PERROR_CATCH_RET_CODE;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+PErrorCode sys_make_fifo(int dirfd, const char* path, mode_t permission)
+{
+    try
+    {
+        validate_user_read_string_trw(path, PATH_MAX);
+        kmake_fifo_trw(KLocateFlag::None, dirfd, path, permission);
         return PErrorCode::Success;
     }
     PERROR_CATCH_RET_CODE;

@@ -83,7 +83,7 @@ Ptr<KFileNode> kget_file_node_trw(int handle, Ptr<KInode>& outInode)
 {
     Ptr<KFileNode> file = kget_file_node_trw(handle);
     Ptr<KInode> inode = file->GetInode();
-    RequireActiveInode(inode);
+    krequire_active_inode_trw(inode);
     outInode = inode;
     return file;
 }

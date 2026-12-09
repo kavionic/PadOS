@@ -892,7 +892,7 @@ void FATFilesystem::ReleaseInode(KInode* inode)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> FATFilesystem::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> _node, int openFlags)
+Ptr<KFileNode> FATFilesystem::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> _node, int openFlags, bool newlyCreated)
 {
     Ptr<FATVolume> vol = ptr_static_cast<FATVolume>(volume);
     Ptr<FATInode>  node = ptr_static_cast<FATInode>(_node);
@@ -905,12 +905,6 @@ Ptr<KFileNode> FATFilesystem::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> _node,
 
     kernel_log<PLogSeverity::INFO_LOW_VOL>(LogCat_FATFILE, "FATFilesystem::OpenFile(): inode ID {:x}, openFlags {:x}", node->m_InodeID, openFlags);
 
-    if (openFlags & O_CREAT)
-    {
-        kernel_log<PLogSeverity::ERROR>(LogCat_FATFILE, "FATFilesystem::OpenFile(): called with O_CREAT.");
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-
     const bool writeAccessRequested = (openFlags & O_ACCMODE) != O_RDONLY;
     const bool truncateRequested = (openFlags & O_TRUNC) != 0;
 
@@ -919,23 +913,13 @@ Ptr<KFileNode> FATFilesystem::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> _node,
         kernel_log<PLogSeverity::ERROR>(LogCat_FATFILE, "FATFilesystem::OpenFile(): write access requested on read-only volume.");
         PERROR_THROW_CODE(PErrorCode::ROFS);
     }
-    if (node->IsDirectory() && (writeAccessRequested || truncateRequested))
-    {
-        kernel_log<PLogSeverity::ERROR>(LogCat_FATFILE, "FATFilesystem::OpenFile(): write access requested on directory.");
-        PERROR_THROW_CODE(PErrorCode::ISDIR);
-    }
-    if ((node->m_DOSAttribs & FAT_READ_ONLY) && (writeAccessRequested || truncateRequested))
+    if (!newlyCreated && (node->m_DOSAttribs & FAT_READ_ONLY) && (writeAccessRequested || truncateRequested))
     {
         kernel_log<PLogSeverity::ERROR>(LogCat_FATFILE, "FATFilesystem::OpenFile(): write access requested on read-only file.");
         PERROR_THROW_CODE(PErrorCode::PERM);
     }
-    if (truncateRequested && !writeAccessRequested)
-    {
-        kernel_log<PLogSeverity::ERROR>(LogCat_FATFILE, "FATFilesystem::OpenFile(): O_TRUNC specified without write access.");
-        PERROR_THROW_CODE(PErrorCode::PERM);
-    }
 
-    if (truncateRequested)
+    if (truncateRequested && !newlyCreated)
     {
         kernel_log<PLogSeverity::INFO_LOW_VOL>(LogCat_FATFILE, "FATFilesystem::OpenFile() called with O_TRUNC set.");
         FATVolume::ModificationScope modificationScope(*vol);
@@ -955,7 +939,7 @@ Ptr<KFileNode> FATFilesystem::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> _node,
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> FATFilesystem::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* _name, int nameLength, int openFlags, int perms)
+KFileCreateResult FATFilesystem::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* _name, int nameLength, int openFlags, int perms)
 {
     Ptr<FATVolume> vol = ptr_static_cast<FATVolume>(volume);
     Ptr<FATInode>  dir = ptr_static_cast<FATInode>(parent);
@@ -990,38 +974,9 @@ Ptr<KFileNode> FATFilesystem::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> pare
     }
     const mode_t fileMode = DOSAttribsToFileMode(dosAttribs);
 
-    Ptr<FATInode> file = DoLocateInode(vol, dir, name);
-    if (file != nullptr)
-    {
-        if (openFlags & O_EXCL) {
-            kernel_log<PLogSeverity::ERROR>(LogCat_FATFILE, "FATFilesystem::CreateFile() with O_EXCL called on existing file {}.", name.c_str());
-            PERROR_THROW_CODE(PErrorCode::EXIST);
-        }
-        if (file->IsDirectory()) {
-            kernel_log<PLogSeverity::ERROR>(LogCat_FATFILE, "FATFilesystem::CreateFile() called on existing directory.");
-            PERROR_THROW_CODE(PErrorCode::PERM);
-        }
-
-        const bool writeAccessRequested = (openFlags & O_ACCMODE) != O_RDONLY;
-        const bool truncateRequested = (openFlags & O_TRUNC) != 0;
-
-        if ((file->m_DOSAttribs & FAT_READ_ONLY) && (writeAccessRequested || truncateRequested))
-        {
-            kernel_log<PLogSeverity::ERROR>(LogCat_FATFILE, "FATFilesystem::CreateFile(): write access requested on existing read-only file.");
-            PERROR_THROW_CODE(PErrorCode::PERM);
-        }
-        if (truncateRequested && !writeAccessRequested)
-        {
-            kernel_log<PLogSeverity::ERROR>(LogCat_FATFILE, "FATFilesystem::CreateFile(): O_TRUNC specified without write access.");
-            PERROR_THROW_CODE(PErrorCode::PERM);
-        }
-        if (truncateRequested)
-        {
-            FATVolume::ModificationScope modificationScope(*vol);
-            ResizeFile(vol, file, 0, true, true);
-        }
-    }
-    else
+    Ptr<FATInode> file    = DoLocateInode(vol, dir, name);
+    const bool    created = file == nullptr;
+    if (created)
     {
         vol->m_DirectoryCache.RemoveEntry(dir->m_InodeID, name);
         FATVolume::ModificationScope modificationScope(*vol);
@@ -1057,13 +1012,7 @@ Ptr<KFileNode> FATFilesystem::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> pare
         file = ptr_static_cast<FATInode>(KVFSManager::GetInode_trw(*vol, inodeID, false));
     }
 
-    const Ptr<FATFileNode> fileNode = ptr_new<FATFileNode>(openFlags);
-    fileNode->SetInode(file);
-    fileNode->m_FATIteration  = file->m_Iteration;
-    fileNode->m_FATChainIndex = 0;
-    fileNode->m_CachedCluster = file->m_StartCluster;
-    
-    return fileNode;
+    return {file, created};
 }
 
 ///////////////////////////////////////////////////////////////////////////////

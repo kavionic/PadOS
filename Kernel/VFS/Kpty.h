@@ -83,10 +83,10 @@ public:
     static constexpr ino_t INODE_MASTER = 2;
     static constexpr ino_t INODE_SLAVE  = 3;
 
-    virtual Ptr<KFSVolume>  Mount(fs_id volumeID, const char* devicePath, uint32_t flags, const char* args, size_t argLength) override;
-    virtual Ptr<KFileNode>  OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags) override;
-    virtual void            CloseFile(Ptr<KFSVolume> volume, KFileNode* file) override;
-    virtual Ptr<KFileNode>  CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission) override;
+    virtual Ptr<KFSVolume>      Mount(fs_id volumeID, const char* devicePath, uint32_t flags, const char* args, size_t argLength) override;
+    virtual Ptr<KFileNode>      OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags, bool newlyCreated) override;
+    virtual void                CloseFile(Ptr<KFSVolume> volume, KFileNode* file) override;
+    virtual KFileCreateResult   CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission) override;
 
     virtual size_t          Read(Ptr<KFileNode> file, void* buffer, size_t length, off64_t position) override;
     virtual size_t          Write(Ptr<KFileNode> file, const void* buffer, size_t length, off64_t position) override;

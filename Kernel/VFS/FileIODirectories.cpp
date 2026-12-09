@@ -115,6 +115,36 @@ void kcreate_directory_trw(KLocateFlags locateFlags, int baseFolderFD, const cha
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void kmake_fifo_trw(KLocateFlags locateFlags, int baseFolderFD, const char* path, int permission)
+{
+    const size_t pathLength = strlen(path);
+    if (pathLength == 0) {
+        PERROR_THROW_CODE(PErrorCode::NOENT);
+    }
+
+    Ptr<KInode> baseInode;
+    if (path[0] != '/' && baseFolderFD != AT_FDCWD)
+    {
+        Ptr<KFileTableNode> baseFolderFile = kget_file_table_node_trw(baseFolderFD);
+        if (!baseFolderFile->IsDirectory()) {
+            PERROR_THROW_CODE(PErrorCode::NOTDIR);
+        }
+        baseInode = baseFolderFile->GetInode();
+    }
+
+    const char* name;
+    size_t      nameLength;
+    Ptr<KInode> parent = klocate_parent_inode_trw(locateFlags, baseInode, path, pathLength, &name, &nameLength);
+    if (nameLength == 0 || PString::is_dot_or_dot_dot(name, nameLength)) {
+        PERROR_THROW_CODE(PErrorCode::EXIST);
+    }
+    parent->m_Filesystem->MakeFIFO(parent->m_Volume, parent, name, nameLength, permission);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void krename_trw(KLocateFlags locateFlags, const char* inOldPath, const char* inNewPath)
 {
     if (inOldPath == nullptr || inNewPath == nullptr) {
@@ -225,7 +255,7 @@ void kget_directory_path_trw(int handle, char* buffer, size_t bufferSize)
         PERROR_THROW_CODE(PErrorCode::NOTDIR);
     }
     Ptr<KInode> inode = dirNode->GetInode();
-    RequireActiveInode(inode);
+    krequire_active_inode_trw(inode);
     kget_directory_name_trw(inode, buffer, bufferSize);
 }
 
@@ -235,7 +265,7 @@ void kget_directory_path_trw(int handle, char* buffer, size_t bufferSize)
 
 void kget_directory_name_trw(Ptr<KInode> inode, char* path, size_t bufferSize)
 {
-    RequireActiveInode(inode);
+    krequire_active_inode_trw(inode);
 
     int         pathLength = 0;
 

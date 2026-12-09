@@ -98,7 +98,7 @@ void KFilesystem::ReleaseInode(KInode* inode)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> KFilesystemFileOps::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> node, int openFlags)
+Ptr<KFileNode> KFilesystemFileOps::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> node, int openFlags, bool newlyCreated)
 {
     Ptr<KFileNode> file = ptr_new<KFileNode>(openFlags);
     return file;
@@ -108,7 +108,7 @@ Ptr<KFileNode> KFilesystemFileOps::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> n
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> KFilesystem::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission)
+KFileCreateResult KFilesystem::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission)
 {
     PERROR_THROW_CODE(PErrorCode::NOSYS);
 }
@@ -162,6 +162,15 @@ Ptr<KDirectoryNode> KFilesystemFileOps::OpenDirectory(Ptr<KFSVolume> volume, Ptr
 ///////////////////////////////////////////////////////////////////////////////
 
 void KFilesystem::CreateDirectory(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int permission)
+{
+    PERROR_THROW_CODE(PErrorCode::NOSYS);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void KFilesystem::MakeFIFO(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int permission)
 {
     PERROR_THROW_CODE(PErrorCode::NOSYS);
 }
@@ -313,8 +322,8 @@ void KFilesystemFileOps::ReadStat(Ptr<KFSVolume> volume, Ptr<KInode> inode, stru
         outStats->st_mode &= ~(S_IWUSR | S_IWGRP | S_IWOTH);
     }
     outStats->st_nlink = 1;
-    outStats->st_uid = 0;
-    outStats->st_gid = 0;
+    outStats->st_uid = inode->m_UserID;
+    outStats->st_gid = inode->m_GroupID;
     outStats->st_size = 0;
     outStats->st_blksize = 512;
 

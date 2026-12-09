@@ -33,6 +33,7 @@ target_sources(PadOS_UnitTests PRIVATE
 	KeyboardManager_unittest.cpp
 	KeyboardView_unittest.cpp
 	Pipe_unittest.cpp
+	FIFO_unittest.cpp
 	PosixSignal_unittest.cpp
 	PosixSpawn_unittest.cpp
 	POSIXTokenizer_unittest.cpp

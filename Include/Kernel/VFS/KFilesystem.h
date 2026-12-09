@@ -64,10 +64,17 @@ typedef struct
     char     fi_driver_name[OS_NAME_LENGTH]; /* Name of filesystem driver */
 } fs_info;
 
+struct KFileCreateResult
+{
+    Ptr<KInode> Inode;
+    bool        Created;
+};
+
 class KFilesystemFileOps
 {
 public:
-    virtual Ptr<KFileNode> OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags);
+    // newlyCreated applies only to the first open of an inode returned with Created set.
+    virtual Ptr<KFileNode> OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags, bool newlyCreated);
     virtual void           CloseFile(Ptr<KFSVolume> volume, KFileNode* file);
 
     virtual Ptr<KDirectoryNode> OpenDirectory(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags);
@@ -106,13 +113,17 @@ public:
     virtual void            WriteFSStat(Ptr<KFSVolume> volume, const fs_info* fsinfo, uint32_t mask);
     virtual Ptr<KInode>     LocateInode(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* path, int pathLength);
     virtual void            ReleaseInode(KInode* inode);
-    virtual Ptr<KFileNode>  CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission);
+
+    // CreateFile returns the new or existing inode without opening or truncating it.
+    virtual KFileCreateResult CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission);
+
     virtual void            CreateSymlink(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, const char* targetPath);
 
     virtual Ptr<KInode>     LoadInode(Ptr<KFSVolume> volume, ino_t inode);
     virtual void            WriteInode(KInode* inode);
 
     virtual void            CreateDirectory(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int permission);
+    virtual void            MakeFIFO(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int permission);
 
     virtual void            Rename(Ptr<KFSVolume> volume, Ptr<KInode> oldParent, const char* oldName, int oldNameLen, Ptr<KInode> newParent, const char* newName, int newNameLen, bool mustBeDir);
     virtual void            Unlink(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength);

@@ -1,0 +1,193 @@
+// This file is part of PadOS.
+//
+// Copyright (c) 2026 Kurt Skauen
+//
+// SPDX-License-Identifier: Apache-2.0
+///////////////////////////////////////////////////////////////////////////////
+
+#include <algorithm>
+
+#include <fcntl.h>
+#include <signal.h>
+#include <string.h>
+
+#include <Kernel/KLogging.h>
+#include <Kernel/KPosixSignals.h>
+#include <Kernel/Scheduler.h>
+#include <Kernel/VFS/KFIFOInode.h>
+#include <Kernel/VFS/KFSVolume.h>
+#include <Kernel/VFS/KFileHandle.h>
+#include <Kernel/VFS/KFilesystem.h>
+#include <System/ExceptionHandling.h>
+
+namespace kernel
+{
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+KFIFOInode::KFIFOInode(Ptr<KFilesystem> filesystem, Ptr<KFSVolume> volume, KFilesystemFileOps* fileOps, int permission)
+    : KInode(filesystem, volume, fileOps, S_IFIFO | (permission & ~S_IFMT))
+    , m_Mutex("pipebuf", PEMutexRecursionMode_RaiseError)
+    , m_ReadCondition("piperead")
+    , m_WriteCondition("pipewrite")
+{
+    SetDontCache(true);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+bool KFIFOInode::AddListener(KThreadWaitNode* waitNode, ObjectWaitMode mode)
+{
+    kassert(!m_Mutex.IsLocked());
+    CRITICAL_SCOPE(m_Mutex);
+
+    switch (mode)
+    {
+        case ObjectWaitMode::Read:
+        case ObjectWaitMode::ReadWrite:
+            if (m_BytesAvailable == 0) {
+                return m_ReadCondition.AddListener(waitNode, ObjectWaitMode::Read);
+            } else {
+                return false;
+            }
+        case ObjectWaitMode::Write:
+            return false;
+        default:
+            return false;
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+size_t KFIFOInode::Read(const KFileNode& file, void* buffer, size_t length)
+{
+    if (length == 0) {
+        return 0;
+    }
+
+    KScopedLock lock(m_Mutex);
+
+    while (m_BytesAvailable == 0)
+    {
+        if (m_WriterCount == 0) {
+            return 0;  // EOF
+        }
+        if (file.GetOpenFlags() & O_NONBLOCK) {
+            PERROR_THROW_CODE(PErrorCode::WOULDBLOCK);
+        }
+        const PErrorCode result = m_ReadCondition.WaitCancelable(m_Mutex);
+        if (result == PErrorCode::INTR) {
+            PERROR_THROW_CODE(PErrorCode::INTR);
+        }
+    }
+
+    size_t          bytesRead   = 0;
+    const size_t    toRead      = std::min(length, m_BytesAvailable);
+
+    // Copy from ring buffer, handling wrap-around.
+    while (bytesRead < toRead)
+    {
+        const size_t contiguous = std::min(toRead - bytesRead, PIPE_BUF_SIZE - m_ReadPos);
+        memcpy(static_cast<uint8_t*>(buffer) + bytesRead, m_Buffer + m_ReadPos, contiguous);
+        m_ReadPos = (m_ReadPos + contiguous) & (PIPE_BUF_SIZE - 1);
+        bytesRead += contiguous;
+    }
+    m_BytesAvailable -= bytesRead;
+
+    m_WriteCondition.WakeupAll();
+    return bytesRead;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+size_t KFIFOInode::Write(const KFileNode& file, const void* buffer, size_t length)
+{
+    if (length == 0) {
+        return 0;
+    }
+
+    KScopedLock lock(m_Mutex);
+
+    if (m_ReaderCount == 0)
+    {
+#ifdef PADOS_MODULE_POSIX_SIGNALS
+        ksend_signal_to_thread(kget_current_thread(), SIGPIPE);
+#endif
+        PERROR_THROW_CODE(PErrorCode::PIPE);
+    }
+
+    // For writes <= PIPE_BUF_SIZE, POSIX requires atomicity: wait until the entire
+    // write fits before copying anything, so it is never interleaved with other writes.
+    const bool  atomic  = (length <= PIPE_BUF_SIZE);
+    size_t      written = 0;
+
+    while (written < length)
+    {
+        const size_t needed = (atomic && written == 0) ? length : 1;
+
+        // Wait until enough free space is available.
+        for (;;)
+        {
+            const size_t freeSpace = PIPE_BUF_SIZE - m_BytesAvailable;
+            if (freeSpace >= needed) {
+                break;
+            }
+            if (m_ReaderCount == 0)
+            {
+#ifdef PADOS_MODULE_POSIX_SIGNALS
+                ksend_signal_to_thread(kget_current_thread(), SIGPIPE);
+#endif
+                PERROR_THROW_CODE(PErrorCode::PIPE);
+            }
+            if (file.GetOpenFlags() & O_NONBLOCK) {
+                PERROR_THROW_CODE(PErrorCode::WOULDBLOCK);
+            }
+            const PErrorCode result = m_WriteCondition.WaitCancelable(m_Mutex);
+            if (result == PErrorCode::INTR) {
+                PERROR_THROW_CODE(PErrorCode::INTR);
+            }
+        }
+
+        const size_t    currentFree = PIPE_BUF_SIZE - m_BytesAvailable;
+        const size_t    toCopy      = std::min(length - written, currentFree);
+
+        // Copy into ring buffer, handling wrap-around.
+        size_t copied = 0;
+        while (copied < toCopy)
+        {
+            const size_t contiguous = std::min(toCopy - copied, PIPE_BUF_SIZE - m_WritePos);
+            memcpy(m_Buffer + m_WritePos, static_cast<const uint8_t*>(buffer) + written + copied, contiguous);
+            m_WritePos = (m_WritePos + contiguous) & (PIPE_BUF_SIZE - 1);
+            copied += contiguous;
+        }
+        m_BytesAvailable += toCopy;
+        written += toCopy;
+
+        m_ReadCondition.WakeupAll();
+
+        if (atomic) {
+            break;  // Atomic write done in one pass.
+        }
+    }
+    return written;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void KFIFOInode::ReadStat(struct stat* statBuf)
+{
+    KScopedLock lock(m_Mutex);
+    statBuf->st_size = static_cast<off_t>(m_BytesAvailable);
+}
+
+} // namespace kernel

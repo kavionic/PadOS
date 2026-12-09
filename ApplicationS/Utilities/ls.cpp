@@ -15,6 +15,7 @@
 #include <sys/pados_types.h>
 
 #include <argparse/argparse.hpp>
+#include <PadOS/Filesystem.h>
 
 #include <Kernel/DebugConsole/KConsoleCommand.h>
 #include <Storage/DirectoryEntry.h>
@@ -174,11 +175,7 @@ void CCmdLS::ListDirectory(const std::string& path)
 
     const bool followSymlink = path.empty() || path == "." || path.back() == '/';
 
-    int directory = open(path.c_str(), O_RDONLY | (followSymlink ? 0 : O_NOFOLLOW));
-
-    if (directory == -1 && errno == ELOOP && !followSymlink) {
-        directory = open(path.c_str(), O_PATH | O_NOFOLLOW);
-    }
+    int directory = open(path.c_str(), O_PATH | (followSymlink ? 0 : O_NOFOLLOW));
 
     stat_t nodeStats;
     if (directory == -1 || fstat(directory, &nodeStats) == -1)
@@ -207,6 +204,16 @@ void CCmdLS::ListDirectory(const std::string& path)
     }
     else
     {
+        const int reopenedDirectory = reopen_file(directory, O_RDONLY | O_DIRECTORY);
+        if (reopenedDirectory == -1)
+        {
+            Print("Error: {} - {}", path, strerror(errno));
+            close(directory);
+            return;
+        }
+        close(directory);
+        directory = reopenedDirectory;
+
         printHeader = path != ".";
         PDirEntryBuffer directoryEntryBuffer;
 

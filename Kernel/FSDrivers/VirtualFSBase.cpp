@@ -6,20 +6,23 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Created: 29.01.2026 23:00
 
-#include <string.h>
-#include <fcntl.h>
 #include <algorithm>
 #include <atomic>
 #include <iterator>
 
+#include <fcntl.h>
+#include <string.h>
+
+#include <Kernel/FSDrivers/VirtualFSBase.h>
 #include <Kernel/KLogging.h>
+#include <Kernel/KProcess.h>
 #include <Kernel/KTime.h>
+#include <Kernel/VFS/KFIFOInode.h>
 #include <Kernel/VFS/KFSVolume.h>
 #include <Kernel/VFS/KFileHandle.h>
-#include <Kernel/FSDrivers/VirtualFSBase.h>
-#include <System/System.h>
-#include <System/ExceptionHandling.h>
 #include <Storage/DirectoryEntry.h>
+#include <System/ExceptionHandling.h>
+#include <System/System.h>
 #include <Utils/String.h>
 
 
@@ -361,7 +364,7 @@ void KVirtualFilesystemBase::RewindDirectory(Ptr<KFSVolume> volume, Ptr<KDirecto
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> KVirtualFilesystemBase::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int flags, int permission)
+KFileCreateResult KVirtualFilesystemBase::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission)
 {
     PERROR_THROW_CODE(PErrorCode::NOSYS);
 }
@@ -372,6 +375,8 @@ Ptr<KFileNode> KVirtualFilesystemBase::CreateFile(Ptr<KFSVolume> volume, Ptr<KIn
 
 void KVirtualFilesystemBase::CreateSymlink(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, const char* targetPath)
 {
+    const KFileAccessCredentials credentials = kget_current_process().GetFileAccessCredentials(true);
+
     Ptr<KVirtualFSVolume> fsVolume = ptr_static_cast<KVirtualFSVolume>(volume);
 
     CRITICAL_SCOPE(fsVolume->m_Mutex);
@@ -385,6 +390,8 @@ void KVirtualFilesystemBase::CreateSymlink(Ptr<KFSVolume> volume, Ptr<KInode> pa
     }
 
     Ptr<KVirtualFSBaseInode> linkInode = ptr_new<KVirtualFSBaseInode>(ptr_tmp_cast(this), volume, ptr_raw_pointer_cast(fsParent), this, S_IFLNK | S_IRWXU | S_IRWXG | S_IRWXO);
+    linkInode->m_UserID = credentials.UserID;
+    linkInode->m_GroupID = credentials.GroupID;
 
     linkInode->m_FileData.insert(linkInode->m_FileData.begin(), targetPath, targetPath + strlen(targetPath));
 
@@ -414,12 +421,16 @@ Ptr<KInode> KVirtualFilesystemBase::LoadInode(Ptr<KFSVolume> volume, ino_t inode
 
 void KVirtualFilesystemBase::CreateDirectory(Ptr<KFSVolume> volume, Ptr<KInode> parentBase, const char* name, int nameLength, int permission)
 {
+    const KFileAccessCredentials credentials = kget_current_process().GetFileAccessCredentials(true);
+
     Ptr<KVirtualFSVolume> fsVolume = ptr_static_cast<KVirtualFSVolume>(volume);
 
     CRITICAL_SCOPE(fsVolume->m_Mutex);
 
     Ptr<KVirtualFSBaseInode> parent = ptr_static_cast<KVirtualFSBaseInode>(parentBase);
     Ptr<KVirtualFSBaseInode> dir    = ptr_new<KVirtualFSBaseInode>(ptr_tmp_cast(this), volume, ptr_raw_pointer_cast(parent), this, S_IFDIR | (permission & ~S_IFMT));
+    dir->m_UserID = credentials.UserID;
+    dir->m_GroupID = credentials.GroupID;
 
     PString nodeName(name, nameLength);
     if (parent->m_Children.find(nodeName) != parent->m_Children.end())
@@ -427,6 +438,31 @@ void KVirtualFilesystemBase::CreateDirectory(Ptr<KFSVolume> volume, Ptr<KInode> 
         PERROR_THROW_CODE(PErrorCode::EXIST);
     }
     parent->m_Children[nodeName] = dir;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void KVirtualFilesystemBase::MakeFIFO(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int permission)
+{
+    const KFileAccessCredentials credentials = kget_current_process().GetFileAccessCredentials(true);
+
+    Ptr<KVirtualFSVolume> fsVolume = ptr_static_cast<KVirtualFSVolume>(volume);
+    CRITICAL_SCOPE(fsVolume->m_Mutex);
+
+    Ptr<KVirtualFSBaseInode>    fsParent = ptr_static_cast<KVirtualFSBaseInode>(parent);
+    PString                     nodeName(name, nameLength);
+
+    if (fsParent->m_Children.find(nodeName) != fsParent->m_Children.end()) {
+        PERROR_THROW_CODE(PErrorCode::EXIST);
+    }
+
+    Ptr<KFIFOInode> fifoInode = ptr_new<KFIFOInode>(ptr_tmp_cast(this), volume, &m_FIFOFileOps, permission);
+    fifoInode->m_UserID = credentials.UserID;
+    fifoInode->m_GroupID = credentials.GroupID;
+    fifoInode->m_InodeID = AllocInodeNumber();
+    fsParent->m_Children.emplace(nodeName, fifoInode);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

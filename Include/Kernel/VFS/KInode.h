@@ -59,8 +59,10 @@ public:
     Ptr<KFSVolume>      m_Volume; // The volume this i-node came from.
     KFilesystemFileOps* m_FileOps;
     Ptr<KInode>         m_MountRoot; // Root node of filesystem mounted on this inode if any.
-    ino_t               m_InodeID = 0;
-    mode_t              m_FileMode = 0;
+    ino_t               m_InodeID   = 0;
+    mode_t              m_FileMode  = 0;
+    uid_t               m_UserID    = 0;
+    gid_t               m_GroupID   = 0;
     
     TimeValNanos        m_CTime;
     TimeValNanos        m_MTime;

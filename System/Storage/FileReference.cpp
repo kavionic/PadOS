@@ -226,7 +226,7 @@ bool PFileReference::Delete()
 
 bool PFileReference::GetStat(struct ::stat* statBuffer) const
 {
-    int file = openat(m_Directory.GetFileDescriptor(), m_Name.c_str(), O_RDONLY);
+    int file = openat(m_Directory.GetFileDescriptor(), m_Name.c_str(), O_PATH);
     if (file < 0) {
         return false;
     }

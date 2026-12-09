@@ -35,26 +35,6 @@ static constexpr int MAX_SYMLINK_RECURSIONS = 5;
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-static void CheckInodeAccess(Ptr<KInode> inode, const KFileAccessCredentials& credentials, int mode)
-{
-    RequireActiveInode(inode);
-    if (mode != F_OK)
-    {
-        if ((mode & W_OK) != 0 && inode->m_Volume->HasFlag(FSVolumeFlags::FS_IS_READONLY)) {
-            PERROR_THROW_CODE(PErrorCode::ROFS);
-        }
-        struct stat fileStats;
-        kread_stat_trw(inode, &fileStats);
-        if (!credentials.HasAccess(fileStats, mode)) {
-            PERROR_THROW_CODE(PErrorCode::ACCES);
-        }
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
 void kfaccessat_trw(int baseFolderFD, const char* path, int mode, int flags)
 {
     if ((mode & ~(R_OK | W_OK | X_OK)) != 0 || (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW)) != 0) {
@@ -87,7 +67,10 @@ void kfaccessat_trw(int baseFolderFD, const char* path, int mode, int flags)
         locateFlags.SetFlag(KLocateFlag::FollowSymlinks);
     }
     const Ptr<KInode> inode = klocate_inode_by_path_trw(locateFlags, baseInode, path, int(pathLength), &credentials);
-    CheckInodeAccess(inode, credentials, mode);
+    if ((mode & W_OK) != 0 && inode->m_Volume->HasFlag(FSVolumeFlags::FS_IS_READONLY)) {
+        PERROR_THROW_CODE(PErrorCode::ROFS);
+    }
+    kcheck_inode_access_trw(inode, credentials, mode);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -100,8 +83,8 @@ static Ptr<KInode> kfollow_sym_link_trw(
     Ptr<KInode> inode,
     const KFileAccessCredentials* accessCredentials)
 {
-    RequireActiveInode(parent);
-    RequireActiveInode(inode);
+    krequire_active_inode_trw(parent);
+    krequire_active_inode_trw(inode);
 
     if (gk_CurrentThread->m_SymlinkDepth >= MAX_SYMLINK_RECURSIONS) {
         PERROR_THROW_CODE(PErrorCode::LOOP);
@@ -150,12 +133,28 @@ static Ptr<KInode> kfollow_sym_link_trw(
         else
         {
             if (accessCredentials != nullptr && nameLen != 0) {
-                CheckInodeAccess(parent, *accessCredentials, X_OK);
+                kcheck_inode_access_trw(parent, *accessCredentials, X_OK);
             }
             inode = parent;
         }
         inode->m_FileOps->ReadStat(inode->m_Volume, inode, &statBuf);
     }
+    return inode;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+Ptr<KInode> kresolve_inode_for_lookup_trw(KLocateFlags locateFlags, Ptr<KInode> parent, Ptr<KInode> inode, const KFileAccessCredentials* accessCredentials)
+{
+    krequire_active_inode_trw(inode);
+    if (locateFlags.Has(KLocateFlag::CrossMount) && inode->m_MountRoot != nullptr) {
+        inode = inode->m_MountRoot;
+    } else if (locateFlags.Has(KLocateFlag::FollowSymlinks)) {
+        inode = kfollow_sym_link_trw(locateFlags, parent, inode, accessCredentials);
+    }
+    krequire_active_inode_trw(inode);
     return inode;
 }
 
@@ -170,20 +169,20 @@ Ptr<KInode> klocate_inode_by_name_trw(
     int nameLength,
     const KFileAccessCredentials* accessCredentials)
 {
-    RequireActiveInode(parent);
+    krequire_active_inode_trw(parent);
 
     if (nameLength == 0) {
         return parent;
     }
     if (accessCredentials != nullptr) {
-        CheckInodeAccess(parent, *accessCredentials, X_OK);
+        kcheck_inode_access_trw(parent, *accessCredentials, X_OK);
     }
     if (PString::is_dot_dot(name, nameLength) && parent == parent->m_Volume->m_RootNode)
     {
         if (parent != kg_RootVolume->m_RootNode)
         {
             parent = parent->m_Volume->m_MountPoint;
-            RequireActiveInode(parent);
+            krequire_active_inode_trw(parent);
         }
         else
         {
@@ -191,14 +190,7 @@ Ptr<KInode> klocate_inode_by_name_trw(
         }
     }
     Ptr<KInode> inode = parent->m_Filesystem->LocateInode(parent->m_Volume, parent, name, nameLength);
-    RequireActiveInode(inode);
-    if (locateFlags.Has(KLocateFlag::CrossMount) && inode->m_MountRoot != nullptr) {
-        inode = inode->m_MountRoot;
-    } else if (locateFlags.Has(KLocateFlag::FollowSymlinks)) {
-        inode = kfollow_sym_link_trw(locateFlags, parent, inode, accessCredentials);
-    }
-    RequireActiveInode(inode);
-    return inode;
+    return kresolve_inode_for_lookup_trw(locateFlags, parent, inode, accessCredentials);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -247,7 +239,7 @@ Ptr<KInode> klocate_parent_inode_trw(
     if (current == nullptr) {
         PERROR_THROW_CODE(PErrorCode::NOENT);
     }
-    RequireActiveInode(current);
+    krequire_active_inode_trw(current);
     if (pathLength != 0 && !current->IsDirectory()) {
         PERROR_THROW_CODE(PErrorCode::NOTDIR);
     }
@@ -259,7 +251,7 @@ Ptr<KInode> klocate_parent_inode_trw(
         if (i == pathLength)
         {
             if (accessCredentials != nullptr && resolvedDirectory && nameStart == pathLength) {
-                CheckInodeAccess(current, *accessCredentials, X_OK);
+                kcheck_inode_access_trw(current, *accessCredentials, X_OK);
             }
             *outName = path + nameStart;
             *outNameLength = pathLength - nameStart;

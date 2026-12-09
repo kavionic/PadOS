@@ -52,7 +52,12 @@ Ptr<KFSVolume> KPTYFilesystem::Mount(fs_id volumeID, const char* devicePath, uin
 
     const Ptr<KVirtualFSBaseInode> rootNode = ptr_static_cast<KVirtualFSBaseInode>(volume->m_RootNode);
 
-    volume->m_MasterFolder = ptr_new<KVirtualFSBaseInode>(ptr_tmp_cast(this), volume, ptr_raw_pointer_cast(rootNode), this, S_IFDIR | S_IRUSR | S_IXUSR | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH);
+    volume->m_MasterFolder = ptr_new<KVirtualFSBaseInode>(
+        ptr_tmp_cast(this),
+        volume,
+        ptr_raw_pointer_cast(rootNode),
+        this,
+        S_IFDIR | S_IRWXU | S_IRWXG | S_IRWXO);
     volume->m_SlaveFolder = ptr_new<KVirtualFSBaseInode>(ptr_tmp_cast(this), volume, ptr_raw_pointer_cast(rootNode), this, S_IFDIR | S_IRUSR | S_IXUSR | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH);
 
     volume->m_MasterFolder->m_InodeID = INODE_MASTER;
@@ -68,9 +73,9 @@ Ptr<KFSVolume> KPTYFilesystem::Mount(fs_id volumeID, const char* devicePath, uin
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> KPTYFilesystem::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags)
+Ptr<KFileNode> KPTYFilesystem::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags, bool newlyCreated)
 {
-    Ptr<KFileNode> file = KFilesystemFileOps::OpenFile(volume, inode, openFlags);
+    Ptr<KFileNode> file = KFilesystemFileOps::OpenFile(volume, inode, openFlags, newlyCreated);
     Ptr<KPTYInode> fsInode = ptr_static_cast<KPTYInode>(inode);
     fsInode->m_OpenCount++;
 
@@ -113,10 +118,11 @@ void KPTYFilesystem::CloseFile(Ptr<KFSVolume> volume, KFileNode* file)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> KPTYFilesystem::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission)
+KFileCreateResult KPTYFilesystem::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission)
 {
-    const Ptr<KPTYVolume>           fsVolume = ptr_static_cast<KPTYVolume>(volume);
-    const Ptr<KVirtualFSBaseInode>  fsParent = ptr_static_cast<KVirtualFSBaseInode>(parent);
+    const KFileAccessCredentials     credentials = kget_current_process().GetFileAccessCredentials(true);
+    const Ptr<KPTYVolume>            fsVolume    = ptr_static_cast<KPTYVolume>(volume);
+    const Ptr<KVirtualFSBaseInode>    fsParent    = ptr_static_cast<KVirtualFSBaseInode>(parent);
 
     kassert(!fsVolume->m_Mutex.IsLocked());
     CRITICAL_SCOPE(fsVolume->m_Mutex);
@@ -125,12 +131,18 @@ Ptr<KFileNode> KPTYFilesystem::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> par
     if (parent != fsVolume->m_MasterFolder) {
         PERROR_THROW_CODE(PErrorCode::ACCES);
     }
-    if (LocateInodeInternal(volume, parent, name, nameLength) != nullptr) {
-        PERROR_THROW_CODE(PErrorCode::EXIST);
+    Ptr<KInode> existingInode = LocateInodeInternal(volume, parent, name, nameLength);
+    if (existingInode != nullptr) {
+        return {existingInode, false};
     }
 
     Ptr<KPTYInode> master = ptr_new<KPTYInode>(ptr_tmp_cast(this), volume, ptr_raw_pointer_cast(fsParent), this, S_IFCHR | permission);
     Ptr<KPTYInode> slave = ptr_new<KPTYInode>(ptr_tmp_cast(this), volume, ptr_raw_pointer_cast(fsVolume->m_SlaveFolder), this, S_IFCHR | permission);
+
+    master->m_UserID  = credentials.UserID;
+    master->m_GroupID = credentials.GroupID;
+    slave->m_UserID   = credentials.UserID;
+    slave->m_GroupID  = credentials.GroupID;
 
     master->m_Partner = ptr_raw_pointer_cast(slave);
     slave->m_Partner = ptr_raw_pointer_cast(master);
@@ -178,11 +190,7 @@ Ptr<KFileNode> KPTYFilesystem::CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> par
     fsVolume->m_MasterFolder->m_Children[deviceName] = master;
     fsVolume->m_SlaveFolder->m_Children[deviceName]  = slave;
 
-    Ptr<KFileNode> fileNode = ptr_new<KFileNode>(openFlags);
-    fileNode->SetInode(master);
-    master->m_OpenCount = 1;
-
-    return fileNode;
+    return {master, true};
 }
 
 ///////////////////////////////////////////////////////////////////////////////

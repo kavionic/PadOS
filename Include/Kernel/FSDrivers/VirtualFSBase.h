@@ -9,6 +9,8 @@
 #pragma once
 
 #include <map>
+
+#include <Kernel/FSDrivers/KVirtualFSFIFOFileOps.h>
 #include <Kernel/VFS/KInode.h>
 #include <Kernel/VFS/KFilesystem.h>
 #include <Utils/String.h>
@@ -58,12 +60,13 @@ public:
 	virtual size_t              ReadDirectory(Ptr<KFSVolume> volume, Ptr<KDirectoryNode> directory, void* buffer, size_t bufferSize) override;
 	virtual void                RewindDirectory(Ptr<KFSVolume> volume, Ptr<KDirectoryNode> dirNode) override;
 
-	virtual Ptr<KFileNode>      CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int flags, int permission) override;
+    virtual KFileCreateResult   CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission) override;
 
     virtual void                CreateSymlink(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, const char* targetPath) override;
 
 	virtual Ptr<KInode>         LoadInode(Ptr<KFSVolume> volume, ino_t inode) override;
 	virtual void                CreateDirectory(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int permission) override;
+    virtual void                MakeFIFO(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int permission) override;
     virtual void                Unlink(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength) override;
     virtual void                RemoveDirectory(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength) override;
 
@@ -79,6 +82,9 @@ protected:
     Ptr<KInode>                 LocateInodeInternal(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength) noexcept;
     Ptr<KInode>                 FindInode(Ptr<KFSVolume> volume, Ptr<KVirtualFSBaseInode> parent, ino_t inodeNum, bool remove, Ptr<KVirtualFSBaseInode>* parentNode);
 	Ptr<KVirtualFSBaseInode>    LocateParentInode(Ptr<KFSVolume> volume, Ptr<KVirtualFSBaseInode> parent, const char* path, int pathLength, bool createParents, int* nameStart);
+
+private:
+    KVirtualFSFIFOFileOps m_FIFOFileOps;
 };
 
 } // namespace kernel

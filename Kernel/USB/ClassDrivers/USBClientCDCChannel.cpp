@@ -131,7 +131,7 @@ int USBClientCDCChannel::Close()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> USBClientCDCChannel::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags)
+Ptr<KFileNode> USBClientCDCChannel::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags, bool newlyCreated)
 {
     kassert(!m_DeviceHandler->GetMutex().IsLocked());
     CRITICAL_SCOPE(m_DeviceHandler->GetMutex());
@@ -139,7 +139,7 @@ Ptr<KFileNode> USBClientCDCChannel::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> 
     if (!m_IsActive) {
         PERROR_THROW_CODE(PErrorCode::NODEV);
     }
-    return KFilesystemFileOps::OpenFile(volume, inode, openFlags);
+    return KFilesystemFileOps::OpenFile(volume, inode, openFlags, newlyCreated);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

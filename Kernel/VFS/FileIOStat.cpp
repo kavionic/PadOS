@@ -27,7 +27,7 @@ namespace kernel
 
 void kread_stat_trw(Ptr<KInode> inode, struct stat* outStats)
 {
-    RequireActiveInode(inode);
+    krequire_active_inode_trw(inode);
     inode->m_FileOps->ReadStat(inode->m_Volume, inode, outStats);
 }
 
@@ -50,7 +50,7 @@ void kwrite_stat_trw(int handle, const struct stat& value, uint32_t mask)
 {
     Ptr<KFileTableNode> node = kget_file_table_node_trw(handle);
     Ptr<KInode> inode = node->GetInode();
-    RequireActiveInode(inode);
+    krequire_active_inode_trw(inode);
     inode->m_FileOps->WriteStat(inode->m_Volume, inode, &value, mask);
 }
 

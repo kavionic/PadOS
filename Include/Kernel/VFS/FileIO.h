@@ -108,6 +108,7 @@ void    krewind_directory_trw(int handle);
 
 void    kcreate_directory_trw(KLocateFlags locateFlags, const char* name, int permission = S_IRWXU);
 void    kcreate_directory_trw(KLocateFlags locateFlags, int baseFolderFD, const char* name, int permission = S_IRWXU);
+void    kmake_fifo_trw(KLocateFlags locateFlags, int baseFolderFD, const char* path, int permission);
 
 void    ksymlink_trw(KLocateFlags locateFlags, const char* target, const char* linkPath);
 void    ksymlink_trw(KLocateFlags locateFlags, const char* target, int baseFolderFD, const char* linkPath);

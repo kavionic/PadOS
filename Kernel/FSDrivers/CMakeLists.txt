@@ -7,6 +7,7 @@
 
 target_sources(PadOS_KernelExt PRIVATE
 	VirtualFSBase.cpp
+	KVirtualFSFIFOFileOps.cpp
 )
 
 add_subdirectory(BinFS)

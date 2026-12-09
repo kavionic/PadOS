@@ -38,7 +38,7 @@ public:
     KDisplayDriver();
     virtual     ~KDisplayDriver();
 
-    virtual Ptr<KFileNode> OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags) override;
+    virtual Ptr<KFileNode> OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags, bool newlyCreated) override;
     virtual void CloseFile(Ptr<KFSVolume> volume, KFileNode* file) override;
     virtual void DeviceControl(
         Ptr<KFileNode> file,

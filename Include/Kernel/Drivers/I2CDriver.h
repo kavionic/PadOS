@@ -114,7 +114,7 @@ class I2CDriver : public PtrTarget, public KFilesystemFileOps
 public:
     void Setup(const char* devicePath, I2CDriverInode::Channels channel);
 
-    virtual Ptr<KFileNode> OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> node, int flags) override;
+    virtual Ptr<KFileNode> OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> node, int flags, bool newlyCreated) override;
     virtual void           CloseFile(Ptr<KFSVolume> volume, KFileNode* file) override;
 
     virtual ssize_t Read(Ptr<KFileNode> file, off64_t position, void* buffer, size_t length) override;

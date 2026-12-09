@@ -228,7 +228,7 @@ public:
     USBHostMSCBlockDevice(Ptr<USBHostMSCInterface> interface, uint8_t logicalUnitNumber, uint32_t blockSize, off64_t start, off64_t size, int partitionType);
     virtual ~USBHostMSCBlockDevice();
 
-    virtual Ptr<KFileNode> OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags) override;
+    virtual Ptr<KFileNode> OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags, bool newlyCreated) override;
     virtual size_t Read(Ptr<KFileNode> file, const iovec_t* segments, size_t segmentCount, off64_t position) override;
     virtual size_t Write(Ptr<KFileNode> file, const iovec_t* segments, size_t segmentCount, off64_t position) override;
     virtual void DeviceControl(Ptr<KFileNode> file, int request, const void* inData, size_t inDataLength, void* outData, size_t outDataLength) override;
@@ -1910,12 +1910,12 @@ USBHostMSCBlockDevice::~USBHostMSCBlockDevice()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<KFileNode> USBHostMSCBlockDevice::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags)
+Ptr<KFileNode> USBHostMSCBlockDevice::OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags, bool newlyCreated)
 {
     if (!m_Interface->IsConnected()) {
         PERROR_THROW_CODE(PErrorCode::NODEV);
     }
-    return KFilesystemFileOps::OpenFile(volume, inode, openFlags);
+    return KFilesystemFileOps::OpenFile(volume, inode, openFlags, newlyCreated);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

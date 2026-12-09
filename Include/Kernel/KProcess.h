@@ -56,7 +56,7 @@ struct KFileAccessCredentials
     std::array<gid_t, NGROUPS> Groups = {};
     bool CanOverridePermissions = false;
 
-    bool HasAccess(const struct stat& fileStats, int mode) const noexcept;
+    bool HasAccess(mode_t fileMode, uid_t fileUserID, gid_t fileGroupID, int mode) const noexcept;
 };
 
 class KProcess : public PtrTarget

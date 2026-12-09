@@ -41,21 +41,21 @@ KProcess* gk_KernelProcess;
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool KFileAccessCredentials::HasAccess(const struct stat& fileStats, int mode) const noexcept
+bool KFileAccessCredentials::HasAccess(mode_t fileMode, uid_t fileUserID, gid_t fileGroupID, int mode) const noexcept
 {
     if (CanOverridePermissions) {
-        return (mode & X_OK) == 0 || S_ISDIR(fileStats.st_mode) || (fileStats.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0;
+        return (mode & X_OK) == 0 || S_ISDIR(fileMode) || (fileMode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0;
     }
 
-    mode_t permissions = fileStats.st_mode;
-    if (UserID == fileStats.st_uid)
+    mode_t permissions = fileMode;
+    if (UserID == fileUserID)
     {
         permissions >>= 6;
     }
     else
     {
-        const bool groupMatches = GroupID == fileStats.st_gid
-            || std::find(Groups.begin(), Groups.begin() + GroupCount, fileStats.st_gid) != Groups.begin() + GroupCount;
+        const bool groupMatches = GroupID == fileGroupID
+            || std::find(Groups.begin(), Groups.begin() + GroupCount, fileGroupID) != Groups.begin() + GroupCount;
         if (groupMatches) {
             permissions >>= 3;
         }

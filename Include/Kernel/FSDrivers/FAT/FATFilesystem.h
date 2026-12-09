@@ -48,8 +48,8 @@ public:
     
     virtual Ptr<KInode>         LocateInode(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength) override;
     virtual void                ReleaseInode(KInode* inode) override;
-    virtual Ptr<KFileNode>      OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> node, int openFlags) override;
-    virtual Ptr<KFileNode>      CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission) override;
+    virtual Ptr<KFileNode>      OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> node, int openFlags, bool newlyCreated) override;
+    virtual KFileCreateResult   CreateFile(Ptr<KFSVolume> volume, Ptr<KInode> parent, const char* name, int nameLength, int openFlags, int permission) override;
     virtual void                CloseFile(Ptr<KFSVolume> volume, KFileNode* file) override;
 
     virtual Ptr<KInode>         LoadInode(Ptr<KFSVolume> volume, ino_t inode) override;

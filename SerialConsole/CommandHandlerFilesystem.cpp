@@ -557,7 +557,7 @@ void CommandHandlerFilesystem::HandleDeleteFile(const SerialProtocol::DeleteFile
     if (!ValidateSession(msg.m_SessionID)) {
         return;
     }
-    PFSNode file(msg.m_Path);
+    PFSNode file(msg.m_Path, O_PATH);
     if (!file.IsValid())
     {
         m_CommandHandler->SendMessage<SerialProtocol::DeleteFileReply>(msg.m_SessionID, SerialProtocol::FilesystemError::NotFound);

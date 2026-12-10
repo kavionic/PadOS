@@ -5,22 +5,39 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
+#include <array>
+#include <atomic>
 #include <cerrno>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <list>
 
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/syslimits.h>
 #include <unistd.h>
 
 #include <gtest/gtest.h>
 
+#include <PadOS/Threads.h>
 #include <Storage/FSNode.h>
+#include <System/ExceptionHandling.h>
+#include <Threads/Mutex.h>
+#include <Threads/ObjectWaitGroup.h>
+#include <Threads/Thread.h>
 #include <Utils/String.h>
 
 namespace fifo_tests
 {
+
+static std::atomic<int> g_SIGPIPECount{0};
+
+static void handle_sigpipe(int)
+{
+    g_SIGPIPECount.fetch_add(1, std::memory_order_relaxed);
+}
 
 class FIFOTest : public testing::Test
 {
@@ -117,6 +134,210 @@ TEST_F(FIFOTest, TransfersDataReportsBufferedSizeAndDrainsBeforeEOF)
     EXPECT_EQ(read(reader, buffer, sizeof(buffer)), 4);
     EXPECT_STREQ(buffer, "fifo");
     EXPECT_EQ(read(reader, buffer, sizeof(buffer)), 0);
+}
+
+TEST_F(FIFOTest, NoSIGPIPEIsPerOpenDescriptionAndSharedByDup)
+{
+    ASSERT_EQ(mkfifo(m_Path.c_str(), S_IRUSR | S_IWUSR), 0);
+    const int reader = Open(O_RDONLY | O_NONBLOCK);
+    ASSERT_GE(reader, 0);
+    const int suppressedWriter = Open(O_WRONLY | O_NONBLOCK | O_NOSIGPIPE);
+    ASSERT_GE(suppressedWriter, 0);
+    const int ordinaryWriter = Open(O_WRONLY | O_NONBLOCK);
+    ASSERT_GE(ordinaryWriter, 0);
+    const int duplicate = dup(suppressedWriter);
+    ASSERT_GE(duplicate, 0);
+    PFSNode duplicateOwner(duplicate, true);
+
+    const int suppressedFlags = fcntl(suppressedWriter, F_GETFL);
+    ASSERT_NE(suppressedFlags, -1);
+    EXPECT_EQ(suppressedFlags & (O_ACCMODE | O_NONBLOCK | O_NOSIGPIPE), O_WRONLY | O_NONBLOCK | O_NOSIGPIPE);
+    EXPECT_EQ(fcntl(duplicate, F_GETFL), suppressedFlags);
+    const int ordinaryFlags = fcntl(ordinaryWriter, F_GETFL);
+    ASSERT_NE(ordinaryFlags, -1);
+    EXPECT_EQ(ordinaryFlags & O_NOSIGPIPE, 0);
+
+    g_SIGPIPECount.store(0, std::memory_order_relaxed);
+    struct sigaction action = {};
+    action.sa_handler = handle_sigpipe;
+    sigemptyset(&action.sa_mask);
+    ASSERT_EQ(sigaction(SIGPIPE, &action, nullptr), 0);
+    Close(reader);
+
+    EXPECT_EQ(write(suppressedWriter, "x", 1), -1);
+    EXPECT_EQ(errno, EPIPE);
+    EXPECT_EQ(g_SIGPIPECount.load(std::memory_order_relaxed), 0);
+    EXPECT_EQ(write(ordinaryWriter, "x", 1), -1);
+    EXPECT_EQ(errno, EPIPE);
+    EXPECT_EQ(g_SIGPIPECount.load(std::memory_order_relaxed), 1);
+
+    ASSERT_EQ(fcntl(duplicate, F_SETFL, suppressedFlags & ~O_NOSIGPIPE), 0);
+    EXPECT_EQ(fcntl(suppressedWriter, F_GETFL), suppressedFlags & ~O_NOSIGPIPE);
+    EXPECT_EQ(write(suppressedWriter, "x", 1), -1);
+    EXPECT_EQ(errno, EPIPE);
+    EXPECT_EQ(g_SIGPIPECount.load(std::memory_order_relaxed), 2);
+}
+
+TEST_F(FIFOTest, NonblockingLargeWriteReturnsTransferredPrefix)
+{
+    ASSERT_EQ(mkfifo(m_Path.c_str(), S_IRUSR | S_IWUSR), 0);
+    const int reader = Open(O_RDONLY | O_NONBLOCK);
+    ASSERT_GE(reader, 0);
+    const int writer = Open(O_WRONLY | O_NONBLOCK);
+    ASSERT_GE(writer, 0);
+
+    std::array<char, PIPE_BUF / 2>  prefix;
+    std::array<char, PIPE_BUF + 1>  payload;
+    std::array<char, PIPE_BUF>      received;
+
+    prefix.fill('p');
+    for (size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<char>(i % 127);
+    }
+    ASSERT_EQ(write(writer, prefix.data(), prefix.size()), static_cast<ssize_t>(prefix.size()));
+    const size_t transferred = PIPE_BUF - prefix.size();
+    ASSERT_EQ(write(writer, payload.data(), payload.size()), static_cast<ssize_t>(transferred));
+    EXPECT_EQ(write(writer, "x", 1), -1);
+    EXPECT_EQ(errno, EAGAIN);
+    ASSERT_EQ(read(reader, received.data(), received.size()), static_cast<ssize_t>(received.size()));
+    EXPECT_EQ(memcmp(received.data(), prefix.data(), prefix.size()), 0);
+    EXPECT_EQ(memcmp(received.data() + prefix.size(), payload.data(), transferred), 0);
+
+    const size_t remaining = payload.size() - transferred;
+    ASSERT_EQ(write(writer, payload.data() + transferred, remaining), static_cast<ssize_t>(remaining));
+    ASSERT_EQ(read(reader, received.data(), received.size()), static_cast<ssize_t>(remaining));
+    EXPECT_EQ(memcmp(received.data(), payload.data() + transferred, remaining), 0);
+}
+
+TEST_F(FIFOTest, BlockedWriterReturnsTransferredPrefixWhenReaderDrainsAndCloses)
+{
+    ASSERT_EQ(mkfifo(m_Path.c_str(), S_IRUSR | S_IWUSR), 0);
+    const int reader = Open(O_RDONLY | O_NONBLOCK);
+    ASSERT_GE(reader, 0);
+    const int writer = Open(O_WRONLY | O_NOSIGPIPE);
+    ASSERT_GE(writer, 0);
+
+    PObjectWaitGroup readReady("fifo_read_ready");
+    ASSERT_TRUE(readReady.AddFile(reader));
+
+    const thread_id controller          = get_thread_id();
+    int             originalPriority    = 0;
+    ASSERT_EQ(thread_get_priority(controller, &originalPriority), PErrorCode::Success);
+    PScopeExit restorePriority([controller, originalPriority]() { EXPECT_EQ(thread_set_priority(controller, originalPriority), PErrorCode::Success); });
+    ASSERT_EQ(thread_set_priority(controller, 1), PErrorCode::Success);
+
+    std::array<char, PIPE_BUF + 1>  writeBuffer{};
+    std::array<char, PIPE_BUF>      readBuffer{};
+    ssize_t                         bytesWritten = -1;
+
+    {
+        PThread writerThread("fifo_close_writer");
+        writerThread.SetDeleteOnExit(false);
+        writerThread.VFRun.Connect([writer, &writeBuffer, &bytesWritten](PThread*) -> void*
+        {
+            bytesWritten = write(writer, writeBuffer.data(), writeBuffer.size());
+            return nullptr;
+        });
+        ASSERT_EQ(writerThread.Start(PThreadDetachState_Joinable, 0), PErrorCode::Success);
+        PScopeExit joinWriter([this, reader, &writerThread]()
+        {
+            Close(reader);
+            void* result = nullptr;
+            EXPECT_EQ(writerThread.Join(&result), PErrorCode::Success);
+        });
+
+        ASSERT_TRUE(readReady.WaitTimeout(TimeValNanos::FromSeconds(1.0)));
+        ASSERT_TRUE(readReady.RemoveFile(reader));
+
+        // Close the reader before the lower-priority writer resumes after the drain.
+        const ssize_t bytesRead = read(reader, readBuffer.data(), readBuffer.size());
+        Close(reader);
+        EXPECT_EQ(bytesRead, ssize_t(PIPE_BUF));
+    }
+
+    EXPECT_EQ(bytesWritten, ssize_t(PIPE_BUF));
+    struct stat status;
+    ASSERT_EQ(fstat(writer, &status), 0);
+    EXPECT_EQ(status.st_size, 0);
+}
+
+TEST_F(FIFOTest, ReadWaitReportsDataAndEOF)
+{
+    ASSERT_EQ(mkfifo(m_Path.c_str(), S_IRUSR | S_IWUSR), 0);
+    const int reader = Open(O_RDONLY | O_NONBLOCK);
+    ASSERT_GE(reader, 0);
+    PObjectWaitGroup waitGroup("fifo_read_ready");
+    ASSERT_TRUE(waitGroup.AddFile(reader, ObjectWaitMode::Read));
+    EXPECT_TRUE(waitGroup.WaitTimeout(TimeValNanos::zero));
+
+    const int writer = Open(O_WRONLY | O_NONBLOCK);
+    ASSERT_GE(writer, 0);
+    EXPECT_FALSE(waitGroup.WaitTimeout(TimeValNanos::zero));
+    EXPECT_EQ(errno, ETIMEDOUT);
+    ASSERT_EQ(write(writer, "x", 1), 1);
+    EXPECT_TRUE(waitGroup.WaitTimeout(TimeValNanos::zero));
+
+    char value = 0;
+    ASSERT_EQ(read(reader, &value, 1), 1);
+    EXPECT_EQ(value, 'x');
+    EXPECT_FALSE(waitGroup.WaitTimeout(TimeValNanos::zero));
+    EXPECT_EQ(errno, ETIMEDOUT);
+    Close(writer);
+    EXPECT_TRUE(waitGroup.WaitTimeout(TimeValNanos::zero));
+    EXPECT_EQ(read(reader, &value, 1), 0);
+}
+
+TEST_F(FIFOTest, WriteWaitRequiresPipeBufCapacityOrReportsMissingReaders)
+{
+    ASSERT_EQ(mkfifo(m_Path.c_str(), S_IRUSR | S_IWUSR), 0);
+    const int reader = Open(O_RDONLY | O_NONBLOCK);
+    ASSERT_GE(reader, 0);
+    const int writer = Open(O_WRONLY | O_NONBLOCK);
+    ASSERT_GE(writer, 0);
+    PObjectWaitGroup waitGroup("fifo_write_ready");
+    ASSERT_TRUE(waitGroup.AddFile(writer, ObjectWaitMode::Write));
+    EXPECT_TRUE(waitGroup.WaitTimeout(TimeValNanos::zero));
+
+    std::array<char, PIPE_BUF> buffer = {};
+    ASSERT_EQ(write(writer, buffer.data(), buffer.size()), ssize_t(buffer.size()));
+    EXPECT_FALSE(waitGroup.WaitTimeout(TimeValNanos::zero));
+    EXPECT_EQ(errno, ETIMEDOUT);
+    ASSERT_EQ(read(reader, buffer.data(), 1), 1);
+    EXPECT_FALSE(waitGroup.WaitTimeout(TimeValNanos::zero));
+    EXPECT_EQ(errno, ETIMEDOUT);
+    ASSERT_EQ(read(reader, buffer.data(), buffer.size()), ssize_t(buffer.size() - 1));
+    EXPECT_TRUE(waitGroup.WaitTimeout(TimeValNanos::zero));
+
+    ASSERT_EQ(write(writer, buffer.data(), buffer.size()), ssize_t(buffer.size()));
+    Close(reader);
+    EXPECT_TRUE(waitGroup.WaitTimeout(TimeValNanos::zero));
+    EXPECT_EQ(write(writer, buffer.data(), 1), -1);
+    EXPECT_EQ(errno, EPIPE);
+}
+
+TEST_F(FIFOTest, ReadWriteWaitReportsEitherDirection)
+{
+    ASSERT_EQ(mkfifo(m_Path.c_str(), S_IRUSR | S_IWUSR), 0);
+    const int channel = Open(O_RDWR | O_NONBLOCK);
+    ASSERT_GE(channel, 0);
+    PObjectWaitGroup waitGroup("fifo_read_write_ready");
+    ASSERT_TRUE(waitGroup.AddFile(channel, ObjectWaitMode::Read));
+    ASSERT_TRUE(waitGroup.AddFile(channel, ObjectWaitMode::Write));
+    ASSERT_TRUE(waitGroup.AddFile(channel, ObjectWaitMode::ReadWrite));
+
+    uint8_t readyFlags = 0;
+    ASSERT_TRUE(waitGroup.WaitTimeout(TimeValNanos::zero, &readyFlags, sizeof(readyFlags)));
+    EXPECT_EQ(readyFlags, 0x06);
+    std::array<char, PIPE_BUF> buffer = {};
+    ASSERT_EQ(write(channel, buffer.data(), buffer.size()), ssize_t(buffer.size()));
+    ASSERT_TRUE(waitGroup.WaitTimeout(TimeValNanos::zero, &readyFlags, sizeof(readyFlags)));
+    EXPECT_EQ(readyFlags, 0x05);
+    ASSERT_EQ(read(channel, buffer.data(), 1), 1);
+    ASSERT_TRUE(waitGroup.WaitTimeout(TimeValNanos::zero, &readyFlags, sizeof(readyFlags)));
+    EXPECT_EQ(readyFlags, 0x05);
+    ASSERT_EQ(read(channel, buffer.data(), buffer.size()), ssize_t(buffer.size() - 1));
+    ASSERT_TRUE(waitGroup.WaitTimeout(TimeValNanos::zero, &readyFlags, sizeof(readyFlags)));
+    EXPECT_EQ(readyFlags, 0x06);
 }
 
 TEST_F(FIFOTest, UnlinkPreservesOpenChannelAndRecreationCreatesIndependentChannel)

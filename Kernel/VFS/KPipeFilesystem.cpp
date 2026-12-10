@@ -140,8 +140,10 @@ void KPipeFilesystem::CloseFile(Ptr<KFSVolume> volume, KFileNode* file)
         else
         {
             pipeInode->m_ReaderCount--;
-            if (pipeInode->m_ReaderCount == 0) {
-                pipeInode->m_WriteCondition.WakeupAll(); // Wake SIGPIPE writers.
+            if (pipeInode->m_ReaderCount == 0)
+            {
+                pipeInode->m_WriteCondition.WakeupAll();
+                pipeInode->m_WriteReadyCondition.WakeupAll();
             }
         }
 

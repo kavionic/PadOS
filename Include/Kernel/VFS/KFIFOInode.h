@@ -34,6 +34,7 @@ public:
     KMutex              m_Mutex;
     KConditionVariable  m_ReadCondition;
     KConditionVariable  m_WriteCondition;
+    KConditionVariable  m_WriteReadyCondition;
 
     uint8_t m_Buffer[PIPE_BUF_SIZE];
     size_t  m_ReadPos           = 0;

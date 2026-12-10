@@ -32,6 +32,7 @@ KFIFOInode::KFIFOInode(Ptr<KFilesystem> filesystem, Ptr<KFSVolume> volume, KFile
     , m_Mutex("pipebuf", PEMutexRecursionMode_RaiseError)
     , m_ReadCondition("piperead")
     , m_WriteCondition("pipewrite")
+    , m_WriteReadyCondition("pipewrite_ready")
 {
     SetDontCache(true);
 }
@@ -48,13 +49,20 @@ bool KFIFOInode::AddListener(KThreadWaitNode* waitNode, ObjectWaitMode mode)
     switch (mode)
     {
         case ObjectWaitMode::Read:
-        case ObjectWaitMode::ReadWrite:
-            if (m_BytesAvailable == 0) {
+            if (m_BytesAvailable == 0 && m_WriterCount != 0) {
                 return m_ReadCondition.AddListener(waitNode, ObjectWaitMode::Read);
             } else {
                 return false;
             }
         case ObjectWaitMode::Write:
+            // Require enough space for any atomic write before reporting write readiness.
+            if (m_ReaderCount != 0 && PIPE_BUF_SIZE - m_BytesAvailable < PIPE_BUF) {
+                return m_WriteReadyCondition.AddListener(waitNode, ObjectWaitMode::Read);
+            } else {
+                return false;
+            }
+        case ObjectWaitMode::ReadWrite:
+            // Buffered data permits a read; an empty buffer cannot block a write.
             return false;
         default:
             return false;
@@ -100,7 +108,11 @@ size_t KFIFOInode::Read(const KFileNode& file, void* buffer, size_t length)
     }
     m_BytesAvailable -= bytesRead;
 
+    // Blocked writes can need less space than write-readiness listeners require.
     m_WriteCondition.WakeupAll();
+    if (PIPE_BUF_SIZE - m_BytesAvailable >= PIPE_BUF) {
+        m_WriteReadyCondition.WakeupAll();
+    }
     return bytesRead;
 }
 
@@ -116,14 +128,6 @@ size_t KFIFOInode::Write(const KFileNode& file, const void* buffer, size_t lengt
 
     KScopedLock lock(m_Mutex);
 
-    if (m_ReaderCount == 0)
-    {
-#ifdef PADOS_MODULE_POSIX_SIGNALS
-        ksend_signal_to_thread(kget_current_thread(), SIGPIPE);
-#endif
-        PERROR_THROW_CODE(PErrorCode::PIPE);
-    }
-
     // For writes <= PIPE_BUF_SIZE, POSIX requires atomicity: wait until the entire
     // write fits before copying anything, so it is never interleaved with other writes.
     const bool  atomic  = (length <= PIPE_BUF_SIZE);
@@ -136,18 +140,27 @@ size_t KFIFOInode::Write(const KFileNode& file, const void* buffer, size_t lengt
         // Wait until enough free space is available.
         for (;;)
         {
+            if (m_ReaderCount == 0)
+            {
+#ifdef PADOS_MODULE_POSIX_SIGNALS
+                if ((file.GetOpenFlags() & O_NOSIGPIPE) == 0) {
+                    ksend_signal_to_thread(kget_current_thread(), SIGPIPE);
+                }
+#endif
+                if (written != 0) {
+                    return written;
+                }
+                PERROR_THROW_CODE(PErrorCode::PIPE);
+            }
             const size_t freeSpace = PIPE_BUF_SIZE - m_BytesAvailable;
             if (freeSpace >= needed) {
                 break;
             }
-            if (m_ReaderCount == 0)
+            if (file.GetOpenFlags() & O_NONBLOCK)
             {
-#ifdef PADOS_MODULE_POSIX_SIGNALS
-                ksend_signal_to_thread(kget_current_thread(), SIGPIPE);
-#endif
-                PERROR_THROW_CODE(PErrorCode::PIPE);
-            }
-            if (file.GetOpenFlags() & O_NONBLOCK) {
+                if (written != 0) {
+                    return written;
+                }
                 PERROR_THROW_CODE(PErrorCode::WOULDBLOCK);
             }
             const PErrorCode result = m_WriteCondition.WaitCancelable(m_Mutex);

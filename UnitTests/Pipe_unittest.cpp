@@ -17,11 +17,13 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 
-#include <System/AppDefinition.h>
 #include <PadOS/Threads.h>
+#include <Storage/FSNode.h>
+#include <System/AppDefinition.h>
 
 namespace pipe_tests
 {
@@ -264,6 +266,57 @@ TEST_F(PipeTest, EPIPEOnSIGPIPEIgnored)
     EXPECT_FALSE(g_sigpipe_received.load(std::memory_order_acquire));
 
     close(fds[1]);
+}
+
+TEST_F(PipeTest, NoSIGPIPECanBeEnabledAndClearedWithSetFlags)
+{
+    int descriptors[2];
+    ASSERT_EQ(pipe(descriptors), 0);
+    PFSNode reader(descriptors[0], true);
+    PFSNode writer(descriptors[1], true);
+
+    const int flags = fcntl(descriptors[1], F_GETFL);
+    ASSERT_NE(flags, -1);
+    ASSERT_EQ(fcntl(descriptors[1], F_SETFL, flags | O_NONBLOCK | O_NOSIGPIPE), 0);
+    EXPECT_EQ(fcntl(descriptors[1], F_GETFL), flags | O_NONBLOCK | O_NOSIGPIPE);
+    ASSERT_NE(signal(SIGPIPE, handler_sigpipe), SIG_ERR);
+    reader.Close();
+
+    EXPECT_EQ(write(descriptors[1], "x", 1), -1);
+    EXPECT_EQ(errno, EPIPE);
+    EXPECT_EQ(g_sigpipe_count.load(std::memory_order_acquire), 0);
+
+    ASSERT_EQ(fcntl(descriptors[1], F_SETFL, flags | O_NONBLOCK), 0);
+    EXPECT_EQ(fcntl(descriptors[1], F_GETFL), flags | O_NONBLOCK);
+    EXPECT_EQ(write(descriptors[1], "x", 1), -1);
+    EXPECT_EQ(errno, EPIPE);
+    EXPECT_EQ(g_sigpipe_count.load(std::memory_order_acquire), 1);
+}
+
+TEST_F(PipeTest, NonblockingPipeBufWriteIsAllOrNothing)
+{
+    int descriptors[2];
+    ASSERT_EQ(pipe(descriptors), 0);
+    PFSNode reader(descriptors[0], true);
+    PFSNode writer(descriptors[1], true);
+
+    const int flags = fcntl(descriptors[1], F_GETFL);
+    ASSERT_NE(flags, -1);
+    ASSERT_EQ(fcntl(descriptors[1], F_SETFL, flags | O_NONBLOCK), 0);
+
+    std::array<char, PIPE_BUF>  payload;
+    std::array<char, PIPE_BUF>  received;
+
+    payload.fill('a');
+    ASSERT_EQ(write(descriptors[1], "x", 1), 1);
+    EXPECT_EQ(write(descriptors[1], payload.data(), payload.size()), -1);
+    EXPECT_EQ(errno, EAGAIN);
+    ASSERT_EQ(read(descriptors[0], received.data(), received.size()), 1);
+    EXPECT_EQ(received[0], 'x');
+
+    ASSERT_EQ(write(descriptors[1], payload.data(), payload.size()), static_cast<ssize_t>(payload.size()));
+    ASSERT_EQ(read(descriptors[0], received.data(), received.size()), static_cast<ssize_t>(received.size()));
+    EXPECT_EQ(received, payload);
 }
 
 TEST_F(PipeTest, PipeLseekFails)

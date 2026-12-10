@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
+#include <array>
 #include <utility>
 
 #include <string.h>
@@ -14,6 +15,7 @@
 
 #include <Kernel/FSDrivers/VirtualFSBase.h>
 #include <Kernel/KProcess.h>
+#include <Kernel/KThreadWaitNode.h>
 #include <Kernel/VFS/FileIO.h>
 #include <Kernel/VFS/KFIFOInode.h>
 #include <Kernel/VFS/KFileHandle.h>
@@ -488,6 +490,32 @@ TEST_F(FileOpenAccessTest, AnonymousPipesUseEffectiveCreatorOwnership)
     char value = 0;
     EXPECT_EQ(kread_trw(descriptors[0], &value, 1), 1u);
     EXPECT_EQ(value, 'p');
+}
+
+TEST_F(FileOpenAccessTest, AnonymousPipeWriteListenersWaitForPipeBufCapacity)
+{
+    int descriptors[2];
+    ASSERT_NO_THROW(kpipe_trw(descriptors));
+    PScopeExit closeDescriptors([&descriptors]()
+    {
+        EXPECT_EQ(kclose(descriptors[0]), PErrorCode::Success);
+        EXPECT_EQ(kclose(descriptors[1]), PErrorCode::Success);
+    });
+
+    std::array<char, PIPE_BUF> buffer = {};
+    ASSERT_EQ(kwrite_trw(descriptors[1], buffer.data(), buffer.size()), buffer.size());
+    const Ptr<KFIFOInode> inode = ptr_static_cast<KFIFOInode>(kget_file_node_trw(descriptors[1])->GetInode());
+
+    KThreadWaitNode listener;
+    PScopeExit      detachListener([&listener]() { listener.Detatch(); });
+    ASSERT_TRUE(inode->AddListener(&listener, ObjectWaitMode::Write));
+    ASSERT_NE(listener.GetList(), nullptr);
+
+    ASSERT_EQ(kread_trw(descriptors[0], buffer.data(), 1), 1u);
+    EXPECT_NE(listener.GetList(), nullptr);
+    ASSERT_EQ(kread_trw(descriptors[0], buffer.data(), buffer.size()), buffer.size() - 1);
+    EXPECT_EQ(listener.GetList(), nullptr);
+    EXPECT_FALSE(inode->AddListener(&listener, ObjectWaitMode::Write));
 }
 
 TEST_F(FileOpenAccessTest, NonrootUsersCanCreateAndOpenBothPrivatePTYEndpoints)

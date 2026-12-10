@@ -117,8 +117,10 @@ void KVirtualFSFIFOFileOps::CloseFile_pl(KFIFOInode& inode, const KFileNode& fil
     if (file.HasReadAccess())
     {
         inode.m_ReaderCount--;
-        if (inode.m_ReaderCount == 0) {
+        if (inode.m_ReaderCount == 0)
+        {
             inode.m_WriteCondition.WakeupAll();
+            inode.m_WriteReadyCondition.WakeupAll();
         }
     }
     if (file.HasWriteAccess())

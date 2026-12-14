@@ -26,36 +26,56 @@ private:
     int m_DeviceFD = -1;
 };
 
-template<typename TDefinition>
+struct PDeviceControlNoErrorHandler
+{
+    void operator()(PErrorCode) const noexcept {}
+};
+
+template<typename TDefinition, typename TErrorHandler = PDeviceControlNoErrorHandler>
 class PDeviceControlDefInvoker : public PRPCInvoker<TDefinition::IsConst, typename TDefinition::Signature>
 {
 public:
     using Definition = TDefinition;
 
-    PDeviceControlDefInvoker(const PDeviceControlInterface& dcInterface) :
+    // Returning from the error handler preserves the default logging and exception.
+    PDeviceControlDefInvoker(const PDeviceControlInterface& dcInterface, TErrorHandler errorHandler = {}) :
         PRPCInvoker<TDefinition::IsConst, typename TDefinition::Signature>(
-            [&dcInterface, handlerID = TDefinition::HandlerID](const void* inData, size_t inDataLength, void* outData, size_t outDataLength)
+            [&dcInterface, errorHandler = std::move(errorHandler)](const void* inData, size_t inDataLength, void* outData, size_t outDataLength) mutable
             {
-                const PErrorCode result = device_control(dcInterface.GetDeviceFD(), handlerID, inData, inDataLength, outData, outDataLength);
+                const PErrorCode result = device_control(dcInterface.GetDeviceFD(), TDefinition::HandlerID, inData, inDataLength, outData, outDataLength);
                 if (result != PErrorCode::Success)
                 {
-                    p_system_log<PLogSeverity::ERROR>(LogCat_General, "DeviceControlDefInvoker {}/{} failed: {}", dcInterface.GetDeviceFD(), handlerID, strerror(std::to_underlying(result)));
+                    errorHandler(result);
+                    p_system_log<PLogSeverity::ERROR>(
+                        LogCat_General,
+                        "DeviceControlDefInvoker {}/{} failed: {}",
+                        dcInterface.GetDeviceFD(),
+                        TDefinition::HandlerID,
+                        strerror(std::to_underlying(result)));
                     PERROR_THROW_CODE(result);
                 }
             }
         ) {}
 };
 
-template<int THandlerID, typename TReturnType, typename... TArgTypes>
+template<int THandlerID, typename TSignature, typename TErrorHandler = PDeviceControlNoErrorHandler>
 class PDeviceControlInvoker
 {
 public:
 };
 
-template<int THandlerID, typename TReturnType, typename... TArgTypes>
-class PDeviceControlInvoker<THandlerID, TReturnType(TArgTypes...)> : public PDeviceControlDefInvoker< PRPCDefinition<THandlerID, false, TReturnType, TArgTypes...>>
-{};
+template<int THandlerID, typename TReturnType, typename TErrorHandler, typename... TArgTypes>
+class PDeviceControlInvoker<THandlerID, TReturnType(TArgTypes...), TErrorHandler>
+    : public PDeviceControlDefInvoker<PRPCDefinition<THandlerID, false, TReturnType, TArgTypes...>, TErrorHandler>
+{
+public:
+    using PDeviceControlDefInvoker<PRPCDefinition<THandlerID, false, TReturnType, TArgTypes...>, TErrorHandler>::PDeviceControlDefInvoker;
+};
 
-template<int THandlerID, typename TReturnType, typename... TArgTypes>
-class PDeviceControlInvoker<THandlerID, TReturnType(TArgTypes...) const> : public PDeviceControlDefInvoker<PRPCDefinition<THandlerID, true, TReturnType, TArgTypes...>>
-{};
+template<int THandlerID, typename TReturnType, typename TErrorHandler, typename... TArgTypes>
+class PDeviceControlInvoker<THandlerID, TReturnType(TArgTypes...) const, TErrorHandler>
+    : public PDeviceControlDefInvoker<PRPCDefinition<THandlerID, true, TReturnType, TArgTypes...>, TErrorHandler>
+{
+public:
+    using PDeviceControlDefInvoker<PRPCDefinition<THandlerID, true, TReturnType, TArgTypes...>, TErrorHandler>::PDeviceControlDefInvoker;
+};

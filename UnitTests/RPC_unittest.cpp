@@ -5,10 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
 #include <array>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
+#include <system_error>
+
+#include <gtest/gtest.h>
+
+#include <DeviceControl/DeviceControlInvoker.h>
 #include <DeviceControl/Display.h>
 #include <RPC/RPCDispatcher.h>
 
@@ -111,6 +116,90 @@ struct CursorReceiver
 static_assert(PArgumentSerializer<void, bool, uint32_t>::GetFixedSize() == 8);
 static_assert(!PArgumentSerializer<void, const PString&>::HAS_FIXED_SIZE);
 static_assert(sizeof(PRPCInvoker<false, void()>) == sizeof(PRPCInvoker<false, void()>::CallbackSignature));
+
+struct DeviceControlFailureState
+{
+    size_t      Calls   = 0;
+    PErrorCode  Error   = PErrorCode::Success;
+};
+
+class DeviceControlTestError : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
+template<typename TCallback>
+void expect_device_control_error(TCallback&& callback, PErrorCode expectedError)
+{
+    try
+    {
+        callback();
+        FAIL() << "Expected device-control failure";
+    }
+    catch (const std::system_error& error)
+    {
+        EXPECT_EQ(error.code().value(), std::to_underlying(expectedError));
+        EXPECT_EQ(error.code().category(), std::generic_category());
+    }
+}
+
+TEST(RPC, DeviceControlDefaultHandlerPreservesError)
+{
+    PDeviceControlInterface             interface;
+    PDeviceControlInvoker<0, size_t()>  invoke(interface);
+
+    expect_device_control_error([&invoke]() { invoke(); }, PErrorCode::BADF);
+}
+
+TEST(RPC, DeviceControlReturningHandlerRecordsErrorForConstAndNonConstInvokers)
+{
+    PDeviceControlInterface     interface;
+    DeviceControlFailureState   state;
+
+    auto handler = [&state](PErrorCode error) mutable { ++state.Calls; state.Error = error; };
+
+    PDeviceControlInvoker<0, size_t(), decltype(handler)>               invoke(interface, handler);
+    const PDeviceControlInvoker<0, size_t() const, decltype(handler)>   constInvoke(interface, handler);
+
+    expect_device_control_error([&invoke]() { invoke(); }, PErrorCode::BADF);
+    EXPECT_EQ(state.Calls, 1u);
+    EXPECT_EQ(state.Error, PErrorCode::BADF);
+
+    state.Error = PErrorCode::Success;
+    expect_device_control_error([&constInvoke]() { constInvoke(); }, PErrorCode::BADF);
+    EXPECT_EQ(state.Calls, 2u);
+    EXPECT_EQ(state.Error, PErrorCode::BADF);
+}
+
+TEST(RPC, DeviceControlThrowingHandlerPreservesSpecializedException)
+{
+    PDeviceControlInterface     interface;
+    DeviceControlFailureState   state;
+
+    const auto handler = [&state](PErrorCode error) { ++state.Calls; state.Error = error; throw DeviceControlTestError("Device-control handler failure"); };
+
+    PDeviceControlInvoker<0, size_t(), decltype(handler)> invoke(interface, handler);
+
+    EXPECT_THROW(invoke(), DeviceControlTestError);
+    EXPECT_EQ(state.Calls, 1u);
+    EXPECT_EQ(state.Error, PErrorCode::BADF);
+}
+
+TEST(RPC, DeviceControlSerializationErrorsDoNotInvokeErrorHandler)
+{
+    PDeviceControlInterface     interface;
+    DeviceControlFailureState   state;
+
+    const auto handler = [&state](PErrorCode error) { ++state.Calls; state.Error = error; };
+
+    PDeviceControlInvoker<0, void(uint32_t), decltype(handler)> invoke(interface, handler);
+    uint32_t                                                    argumentBuffer = 0;
+
+    expect_device_control_error([&invoke, &argumentBuffer]() { invoke(&argumentBuffer, size_t(0), uint32_t(42)); }, PErrorCode::INVAL);
+    EXPECT_EQ(state.Calls, 0u);
+    EXPECT_EQ(state.Error, PErrorCode::Success);
+}
 
 TEST(RPC, ImmediateAndSuppliedBuffers)
 {

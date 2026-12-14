@@ -304,7 +304,7 @@ using ASViewSetFocusKeyboardMode = PRPCDefinition<PAppserverProtocol::VIEW_SET_F
 using ASViewSetDrawingMode = PRPCDefinition<PAppserverProtocol::VIEW_SET_DRAWING_MODE, false, void(handler_id viewHandle, PDrawingMode Mode)>;
 using ASViewSetFgColor = PRPCDefinition<PAppserverProtocol::VIEW_SET_FG_COLOR, false, void(handler_id viewHandle, PColor color)>;
 using ASViewSetFont = PRPCDefinition<PAppserverProtocol::VIEW_SET_FONT, false, void(handler_id viewHandle, handle_id fontHandle)>;
-using ASViewMovePenTo = PRPCDefinition<PAppserverProtocol::VIEW_MOVE_PEN_TO, false, void(handler_id viewHandle, const PPoint pos)>;
+using ASViewMovePenTo = PRPCDefinition<PAppserverProtocol::VIEW_MOVE_PEN_TO, false, void(handler_id viewHandle, const PPoint& pos)>;
 using ASViewSetPenWidth = PRPCDefinition<PAppserverProtocol::VIEW_SET_PEN_WIDTH, false, void(handler_id viewHandle, float width)>;
 
 using ASViewDrawLine1 = PRPCDefinition<PAppserverProtocol::VIEW_DRAW_LINE1, false, void(handler_id viewHandle, const PPoint& position)>;

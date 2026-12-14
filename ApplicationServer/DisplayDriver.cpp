@@ -37,6 +37,7 @@ void* PDisplayCommandAllocator::operator()(size_t size) const
 
 PDisplayDriver::PDisplayDriver(const PString& devicePath)
     : m_DevicePath(devicePath)
+    , m_DeviceControl(m_RecoveryRequired)
     , m_CommandBuffer(DISPLAY_COMMAND_BUFFER_SIZE / sizeof(uint64_t))
     , m_Commands(*this)
 {
@@ -96,6 +97,7 @@ bool PDisplayDriver::Open()
     }
     m_FgColor = PColor(0);
     m_BgColor = PColor(0);
+    m_RecoveryRequired = false;
     return true;
 }
 

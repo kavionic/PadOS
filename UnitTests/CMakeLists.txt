@@ -52,6 +52,7 @@ target_sources(PadOS_UnitTests PRIVATE
 	PThreadRWLock_unittest.cpp
 	Ptr_unittest.cpp
 	RPC_unittest.cpp
+	RPCProtocolError_unittest.cpp
 	ScrollBarStyle_unittest.cpp
 	ScrollView_unittest.cpp
 	ServerView_unittest.cpp

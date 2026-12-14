@@ -72,50 +72,71 @@ struct PDisplayInfo
     int ModeCount = 0;
 };
 
+struct PDisplayDeviceControlErrorHandler
+{
+    void operator()(PErrorCode error) const noexcept
+    {
+        // Remember I/O faults even if the caller handles the exception locally.
+        if (error == PErrorCode::IO) {
+            RecoveryRequired = true;
+        }
+    }
+
+    bool& RecoveryRequired;
+};
+
 class PDisplayDeviceControl : public PDeviceControlInterface
 {
 public:
-    PDisplayDeviceControl()
-        : Initialize(*this)
-        , Submit(*this)
-        , GetScreenMode(*this)
-        , SetScreenMode(*this)
-        , SetMouseCursorBitmap(*this)
-        , CreateBitmap(*this)
-        , DeleteBitmap(*this)
-        , CreateImage(*this)
-        , DeleteImage(*this)
+    explicit PDisplayDeviceControl(bool& recoveryRequired, int fileHandle = -1)
+        : Initialize(*this, {recoveryRequired})
+        , Submit(*this, {recoveryRequired})
+        , GetScreenMode(*this, {recoveryRequired})
+        , SetScreenMode(*this, {recoveryRequired})
+        , SetMouseCursorBitmap(*this, {recoveryRequired})
+        , CreateBitmap(*this, {recoveryRequired})
+        , DeleteBitmap(*this, {recoveryRequired})
+        , CreateImage(*this, {recoveryRequired})
+        , DeleteImage(*this, {recoveryRequired})
     {
+        SetDeviceFD(fileHandle);
     }
 
-    explicit PDisplayDeviceControl(int fileHandle) : PDisplayDeviceControl() { SetDeviceFD(fileHandle); }
-
-    PDeviceControlInvoker<std::to_underlying(PDisplayRequest::Initialize), PDisplayInfo()> Initialize;
+    PDeviceControlInvoker<std::to_underlying(PDisplayRequest::Initialize), PDisplayInfo(), PDisplayDeviceControlErrorHandler> Initialize;
     // EIO requires closing and reopening the device, restoring all driver state, and repainting all views.
     // A failed batch can be partially executed and must not be replayed.
     PDeviceControlInvoker<
         std::to_underlying(PDisplayRequest::Submit),
-        void(const void* buffer, size_t length)
+        void(const void* buffer, size_t length),
+        PDisplayDeviceControlErrorHandler
     > Submit;
     PDeviceControlInvoker<
         std::to_underlying(PDisplayRequest::GetScreenMode),
-        bool(size_t index, PScreenMode* outMode)
+        bool(size_t index, PScreenMode* outMode),
+        PDisplayDeviceControlErrorHandler
     > GetScreenMode;
     PDeviceControlInvoker<
         std::to_underlying(PDisplayRequest::SetScreenMode),
-        bool(const PIPoint& resolution, PEColorSpace colorSpace, float refreshRate)
+        bool(const PIPoint& resolution, PEColorSpace colorSpace, float refreshRate),
+        PDisplayDeviceControlErrorHandler
     > SetScreenMode;
     PDeviceControlInvoker<
         std::to_underlying(PDisplayRequest::SetMouseCursorBitmap),
-        bool(const PMouseCursorBitmap& cursor)
+        bool(const PMouseCursorBitmap& cursor),
+        PDisplayDeviceControlErrorHandler
     > SetMouseCursorBitmap;
-    PDeviceControlInvoker<std::to_underlying(PDisplayRequest::CreateBitmap), PDriverResourceID(PDisplayBitmap bitmap, bool writable)> CreateBitmap;
-    PDeviceControlInvoker<std::to_underlying(PDisplayRequest::DeleteBitmap), void(PDriverResourceID bitmap)> DeleteBitmap;
+    PDeviceControlInvoker<
+        std::to_underlying(PDisplayRequest::CreateBitmap),
+        PDriverResourceID(PDisplayBitmap bitmap, bool writable),
+        PDisplayDeviceControlErrorHandler
+    > CreateBitmap;
+    PDeviceControlInvoker<std::to_underlying(PDisplayRequest::DeleteBitmap), void(PDriverResourceID bitmap), PDisplayDeviceControlErrorHandler> DeleteBitmap;
     PDeviceControlInvoker<
         std::to_underlying(PDisplayRequest::CreateImage),
-        PDriverResourceID(PDriverResourceID bitmap, const PImageDescription& description)
+        PDriverResourceID(PDriverResourceID bitmap, const PImageDescription& description),
+        PDisplayDeviceControlErrorHandler
     > CreateImage;
-    PDeviceControlInvoker<std::to_underlying(PDisplayRequest::DeleteImage), void(PDriverResourceID image)> DeleteImage;
+    PDeviceControlInvoker<std::to_underlying(PDisplayRequest::DeleteImage), void(PDriverResourceID image), PDisplayDeviceControlErrorHandler> DeleteImage;
 };
 
 static constexpr size_t DISPLAY_COMMAND_ALIGNMENT = 8;

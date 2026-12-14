@@ -483,17 +483,24 @@ void ServerApplication::ProcessMessage(int32_t code, const void* data, size_t le
         try {
             m_Server->UpdateRegions();
         }
-        PERROR_CATCH([this](PErrorCode error) { m_Server->HandleDisplayDriverError(error); });
+        PERROR_CATCH([this](PErrorCode error)
+        {
+            p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Updating view regions failed: {}", p_strerror(error));
+            m_Server->RecoverDisplayDriver();
+        });
     }
-    m_CommandError = PErrorCode::Success;
     try
     {
         m_Dispatcher.Dispatch(code, data, length, nullptr, 0);
     }
-    PERROR_CATCH([this](PErrorCode error) { HandleTransportError(error); });
-    if (m_CommandError != PErrorCode::Success) {
-        m_Server->HandleDisplayDriverError(m_CommandError);
+    catch (const PRPCProtocolError& error) {
+        HandleTransportError(PErrorCode(error.code().value()));
     }
+    PERROR_CATCH(([this, code](PErrorCode error)
+    {
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Application command {} failed: {}", code, p_strerror(error));
+        m_Server->RecoverDisplayDriver();
+    }));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -763,7 +770,7 @@ void ServerApplication::SlotSetKeyboardFocus(handler_id clientHandle, bool focus
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotCreateBitmap(int width, int height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags)
+void ServerApplication::SlotCreateBitmap(int32_t width, int32_t height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags)
 {
     MsgCreateBitmapReply reply;
     try

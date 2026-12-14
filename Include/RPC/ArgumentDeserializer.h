@@ -11,8 +11,10 @@
 #include <cstddef>
 #include <span>
 #include <tuple>
-#include <System/ExceptionHandling.h>
+
 #include <RPC/ArgumentPacker.h>
+#include <RPC/RPCProtocolError.h>
+#include <System/ExceptionHandling.h>
 
 template<typename R, typename... ARGS>
 class PArgumentDeserializer
@@ -31,11 +33,22 @@ public:
     }
 
 private:
+    static ArgTuple_t DecodeArguments(const void* data, size_t length, size_t& consumed)
+    {
+        try
+        {
+            ArgTuple_t arguments;
+            consumed = UnpackArgs<0, std::decay_t<ARGS>...>(arguments, data, length);
+            return arguments;
+        }
+        PERROR_CATCH_RET([](const std::exception&, PErrorCode error) -> ArgTuple_t { throw PRPCProtocolError(error); });
+    }
+
     template<bool TWithPayload, typename TSignature, std::size_t... I>
     static ReturnType Invoke(const void* data, size_t length, TSignature&& callback, std::index_sequence<I...>)
     {
-        ArgTuple_t argPack;
-        const size_t consumed = UnpackArgs<0, std::decay_t<ARGS>...>(argPack, data, length);
+        size_t      consumed;
+        ArgTuple_t  argPack = DecodeArguments(data, length, consumed);
         if constexpr (TWithPayload)
         {
             const std::byte* payload = static_cast<const std::byte*>(data);

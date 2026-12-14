@@ -48,8 +48,8 @@ public:
     ~ApplicationServer();
 
     virtual void Idle() override;
-    // Reopen closed or I/O-faulted display sessions. Only a failed reopen propagates.
-    void HandleDisplayDriverError(PErrorCode error);
+    // Recovery must run after the failed operation has unwound. Only a failed reopen propagates.
+    void RecoverDisplayDriver();
 
     static PRect             GetScreenFrame();
     static PIRect            GetScreenIFrame();

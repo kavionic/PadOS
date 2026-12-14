@@ -12,6 +12,7 @@
 #include <functional>
 #include <sys/types.h>
 #include <RPC/ArgumentDeserializer.h>
+#include <RPC/RPCProtocolError.h>
 
 class PRPCDispatcher
 {
@@ -35,7 +36,7 @@ public:
             else
             {
                 if (outData == nullptr || outDataLength != sizeof(TReturnType)) {
-                    PERROR_THROW_CODE(PErrorCode::INVAL);
+                    throw PRPCProtocolError(PErrorCode::INVAL);
                 }
                 *static_cast<TReturnType*>(outData) =
                     PArgumentDeserializer<TReturnType, TArgTypes...>::template Invoke<TWithPayload>(inData, inDataLength, invoke);
@@ -95,7 +96,7 @@ public:
     {
         const size_t index = size_t(request);
         if (index >= m_RemoteProcedures.size()) {
-            PERROR_THROW_CODE(PErrorCode::NOSYS);
+            throw PRPCProtocolError(PErrorCode::NOSYS);
         }
         m_RemoteProcedures[index](inData, inDataLength, outData, outDataLength);
     }
@@ -103,7 +104,7 @@ public:
 private:
     static void HandleUnknownProcedure(const void*, size_t, void*, size_t)
     {
-        PERROR_THROW_CODE(PErrorCode::NOSYS);
+        throw PRPCProtocolError(PErrorCode::NOSYS);
     }
 
     template<

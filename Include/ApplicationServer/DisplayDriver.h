@@ -40,6 +40,7 @@ public:
 
     bool            Open();
     bool            IsOpen() const noexcept { return m_DeviceControl.GetDeviceFD() >= 0; }
+    bool            RequiresRecovery() const noexcept { return m_RecoveryRequired || !IsOpen(); }
     void            Close();
     void            PowerLost(bool hasPower);
     Ptr<PSrvBitmap>  GetScreenBitmap();
@@ -231,5 +232,6 @@ private:
     PColor m_FgColor;
     PColor m_BgColor;
 
-    PDisplayCommands m_Commands;
+    PDisplayCommands    m_Commands;
+    bool                m_RecoveryRequired = false;
 };

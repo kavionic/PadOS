@@ -13,7 +13,6 @@
 #include <deque>
 #include <limits>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -93,7 +92,7 @@ private:
     void SlotSetPointerCapture(handler_id rootViewHandle, PPointerID pointerID, PPointerCaptureID captureID, PPointerCaptureRequestID requestID, PPointerCaptureMode mode);
     void SlotReleasePointerCapture(PPointerID pointerID, PPointerCaptureID captureID);
     void SlotSetKeyboardFocus(handler_id clientHandle, bool focus);
-    void SlotCreateBitmap(int width, int height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags);
+    void SlotCreateBitmap(int32_t width, int32_t height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags);
     void SlotLoadBitmap(const PString& path);
     void SlotDeleteBitmap(handle_id bitmapHandle);
     void SlotDefineImage(PImageID imageID, handle_id bitmapHandle, const PImageDescription& description);
@@ -221,24 +220,7 @@ private:
     template<typename TDefinition, auto TCallback>
     void RegisterCommand()
     {
-        RegisterCommand<TDefinition, TCallback>(std::type_identity<typename TDefinition::ArgumentTypes>());
-    }
-
-    template<typename TDefinition, auto TCallback, typename... TArgs>
-    void RegisterCommand(std::type_identity<std::tuple<TArgs...>>)
-    {
-        m_Dispatcher.AddHandler<TDefinition>(this, &ServerApplication::InvokeCommand<TCallback, TArgs...>);
-    }
-
-    template<auto TCallback, typename... TArgs>
-    void InvokeCommand(TArgs... args)
-    {
-        try
-        {
-            (this->*TCallback)(std::forward<TArgs>(args)...);
-        }
-        // Keep command errors separate from failures decoding their arguments.
-        PERROR_CATCH([this](PErrorCode error) { m_CommandError = error; });
+        m_Dispatcher.AddHandler<TDefinition>(this, TCallback);
     }
 
     template<typename TDefinition, typename... TArgs>
@@ -303,7 +285,6 @@ private:
     int         m_ReplyDescriptor;
     int         m_EventDescriptor;
     handle_id   m_NextBitmapHandle          = 1;
-    PErrorCode  m_CommandError              = PErrorCode::Success;
     bool        m_RequestStreamReadReady    = false;
     bool        m_EventStreamWriteReady     = false;
     bool        m_IsWindowManager           = false;

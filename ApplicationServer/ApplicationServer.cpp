@@ -560,13 +560,14 @@ void ApplicationServer::Idle()
         }
         RefreshPointerRoutes();
     }
-    PERROR_CATCH([](PErrorCode error)
+    PERROR_CATCH([this](PErrorCode error)
     {
         p_system_log<PLogSeverity::ERROR>(
             LogCategoryAppServer,
             "Input event handling failed: {} ({}).",
             p_strerror(error),
             std::to_underlying(error));
+        RecoverDisplayDriver();
     });
     if (m_RegistrationStreamReadReady) {
         AcceptApplications();
@@ -576,22 +577,20 @@ void ApplicationServer::Idle()
     {
         s_DisplayDriver->Flush();
     }
-    PERROR_CATCH([this](PErrorCode error) { HandleDisplayDriverError(error); });
+    PERROR_CATCH([](PErrorCode error)
+    {
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Display operation failed: {}", p_strerror(error));
+    });
+    RecoverDisplayDriver();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::HandleDisplayDriverError(PErrorCode error)
+void ApplicationServer::RecoverDisplayDriver()
 {
-    p_system_log<PLogSeverity::ERROR>(
-        LogCategoryAppServer,
-        "Display operation failed: {} ({}).",
-        strerror(std::to_underlying(error)),
-        std::to_underlying(error));
-
-    if (!s_DisplayDriver->IsOpen() || error == PErrorCode::IO)
+    if (s_DisplayDriver->RequiresRecovery())
     {
         s_DisplayDriver->Close();
         try
@@ -782,7 +781,13 @@ void ApplicationServer::ViewDetached(PServerView* view)
 
 void ApplicationServer::ServerApplicationDestructed(ServerApplication* application)
 {
-    RemoveMouseCursorStackEntries(application);
+    try {
+        RemoveMouseCursorStackEntries(application);
+    }
+    PERROR_CATCH([](PErrorCode error)
+    {
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Updating mouse cursor during application removal failed: {}", p_strerror(error));
+    });
 
     for (auto& pointerEntry : m_PointerRouteMap)
     {
@@ -2656,7 +2661,11 @@ void ApplicationServer::PowerLost(bool hasPower)
     {
         s_DisplayDriver->PowerLost(hasPower);
     }
-    PERROR_CATCH([this](PErrorCode error) { HandleDisplayDriverError(error); });
+    PERROR_CATCH([this](PErrorCode error)
+    {
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Display operation failed: {}", p_strerror(error));
+        RecoverDisplayDriver();
+    });
 }
 
 ///////////////////////////////////////////////////////////////////////////////

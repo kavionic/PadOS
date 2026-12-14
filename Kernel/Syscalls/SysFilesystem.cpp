@@ -310,7 +310,7 @@ PSysRetPair sys_writev(int file, const struct iovec* segments, int segmentCount)
         for (size_t i = 0; i < segmentCount; ++i) {
             validate_user_read_pointer_trw(segments[i].iov_base, segments[i].iov_len);
         }
-        return PMakeSysRetSuccess(kwrite_trw(file, segments, segmentCount));
+        return PMakeSysRetSuccess(kwritev_trw(file, segments, segmentCount));
     }
     PERROR_CATCH_RET_SYSRET;
 }

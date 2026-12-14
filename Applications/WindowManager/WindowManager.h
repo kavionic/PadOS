@@ -25,8 +25,6 @@ public:
 
     virtual void ThreadStarted() override;
 
-    virtual bool HandleMessage(handler_id targetHandler, int32_t code, const void* data, size_t length) override;
-
 private:
     void SlotRegisterView(handler_id viewHandle, PViewDockType dockType, const PString& name, const PRect& frame);
     void SlotUnregisterView(handler_id viewHandle);
@@ -34,11 +32,6 @@ private:
     void SlotDisableVKeyboard();
     void SlotKeyboardAnimTimer();
     void SlotStyleChanged();
-
-    ASWindowManagerRegisterView::Receiver       RSWindowManagerRegisterView;
-    ASWindowManagerUnregisterView::Receiver     RSWindowManagerUnregisterView;
-    ASWindowManagerEnableVKeyboard::Receiver    RSWindowManagerEnableVKeyboard;
-    ASWindowManagerDisableVKeyboard::Receiver   RSWindowManagerDisableVKeyboard;
 
     Ptr<PView> m_TopView;
     Ptr<PView> m_DesktopView;

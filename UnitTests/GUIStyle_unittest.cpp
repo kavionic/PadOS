@@ -384,19 +384,15 @@ TEST(GUIStyleFactory, ConstructsEachVariantWithApplicationOwnedResources)
     });
 }
 
-TEST(GUIStyle, PaletteBrushesRemainBoundToTheirOwningApplication)
+TEST(GUIStyle, PaletteBrushesExpireWithTheirOwningApplication)
 {
-    RunGUITest([](PApplication& currentApplication)
-    {
-        Ptr<PApplication> application = ptr_new<PApplication>("palette_brush_owner");
-        const PDefaultGUIStyle style(ptr_raw_pointer_cast(application));
-        EXPECT_EQ(style.GetBrush(PGUIColorID::Foreground).GetApplication(), application);
-        EXPECT_EQ(style.GetBrush(PGUIColorID::Background).GetApplication(), application);
-        application.Reset();
-        EXPECT_EQ(PApplication::GetCurrentApplication(), &currentApplication);
-        EXPECT_THROW(style.GetBrush(PGUIColorID::Foreground), std::system_error);
-        EXPECT_THROW(style.GetBrush(PGUIColorID::Background), std::system_error);
-    });
+    Ptr<PApplication>       application = ptr_new<PApplication>("palette_brush_owner");
+    const PDefaultGUIStyle  style(ptr_raw_pointer_cast(application));
+    EXPECT_EQ(style.GetBrush(PGUIColorID::Foreground).GetApplication(), application);
+    EXPECT_EQ(style.GetBrush(PGUIColorID::Background).GetApplication(), application);
+    application.Reset();
+    EXPECT_THROW(style.GetBrush(PGUIColorID::Foreground), std::system_error);
+    EXPECT_THROW(style.GetBrush(PGUIColorID::Background), std::system_error);
 }
 
 TEST(GUIStyle, DefaultPaletteAndBackgroundAreIndependentOfLegacyColors)
@@ -1136,6 +1132,24 @@ TEST(GUIStyle, ServerAPIsThrowOnLocalValidationErrors)
     });
 }
 
+static bool wait_for_gui_callback(PApplication& application, const bool& replied)
+{
+    bool            timedOut = false;
+    SignalTarget    timerTarget;
+    PEventTimer     timer(TimeValNanos::FromSeconds(5.0));
+    timer.SignalTrigged.Connect(&timerTarget, [&timedOut](PEventTimer*) { timedOut = true; });
+    if (!timer.Start(true, &application)) {
+        return false;
+    }
+    while (!replied && !timedOut)
+    {
+        if (!application.Tick()) {
+            return false;
+        }
+    }
+    return replied;
+}
+
 TEST(GUIStyle, ServerAPIsListStylesAndRejectInvalidSelections)
 {
     RunGUITest([](PApplication& application)
@@ -1162,7 +1176,7 @@ TEST(GUIStyle, ServerAPIsListStylesAndRejectInvalidSelections)
                     nextIndex += styles.size();
                 },
                 nextIndex));
-            ASSERT_TRUE(application.WaitForReply(INVALID_HANDLE, ASGetGUIStylesReply::GetID()));
+            ASSERT_TRUE(wait_for_gui_callback(application, replied));
             ASSERT_TRUE(replied);
             ASSERT_TRUE(nextIndex >= totalCount || nextIndex > previousIndex);
         } while (nextIndex < totalCount);
@@ -1185,7 +1199,7 @@ TEST(GUIStyle, ServerAPIsListStylesAndRejectInvalidSelections)
                 selectedStyle = style;
                 selectedVariant = variant;
             }));
-        ASSERT_TRUE(application.WaitForReply(INVALID_HANDLE, ASGUIStyleConfigurationReply::GetID()));
+        ASSERT_TRUE(wait_for_gui_callback(application, replied));
         ASSERT_TRUE(replied);
         replied = false;
         ASSERT_NO_THROW(application.SetGUIStyleConfiguration(
@@ -1198,7 +1212,7 @@ TEST(GUIStyle, ServerAPIsListStylesAndRejectInvalidSelections)
             },
             selectedStyle,
             "Unregistered test variant"));
-        ASSERT_TRUE(application.WaitForReply(INVALID_HANDLE, ASGUIStyleConfigurationReply::GetID()));
+        ASSERT_TRUE(wait_for_gui_callback(application, replied));
         EXPECT_TRUE(replied);
     });
 }

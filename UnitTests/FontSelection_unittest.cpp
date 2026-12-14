@@ -5,6 +5,8 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
+#include <cstdlib>
+
 #include <gtest/gtest.h>
 
 #include <App/Application.h>
@@ -18,20 +20,77 @@
 #include <GUI/Widgets/Slider.h>
 #include <GUI/Widgets/TextBox.h>
 #include <GUI/Widgets/TextView.h>
+#include <System/AppDefinition.h>
 #include <System/ExceptionHandling.h>
 
 #include "GUITest.h"
+#include "GUITestProcess.h"
 #include "ViewRendererTest.h"
 
-static void ExpectFontSelectionHandle(PApplication& application, handle_id fontHandle, PErrorCode expectedError)
+namespace pados_tests_font_selection
+{
+
+struct FontPeerInfo
+{
+    handle_id   Handle;
+    float       Width;
+};
+
+struct FontPeerChecks
+{
+    PErrorCode  ForeignError;
+    PErrorCode  OwnError;
+};
+
+static PErrorCode measure_font_error(PApplication& application, handle_id handle)
 {
     PErrorCode error = PErrorCode::Success;
     try
     {
-        application.MeasureFont(fontHandle, "A", 100.0f, false);
+        application.MeasureFont(handle, "A", 100.0f, false);
     }
     PERROR_CATCH([&error](PErrorCode result) { error = result; });
-    EXPECT_EQ(error, expectedError);
+    return error;
+}
+
+static int font_peer_main(int argumentCount, char* arguments[])
+{
+    if (argumentCount != 3) {
+        return 1;
+    }
+    const int   requestDescriptor   = atoi(arguments[1]);
+    const int   replyDescriptor     = atoi(arguments[2]);
+
+    Ptr<PApplication>   application = ptr_new<PApplication>("font_peer");
+    PFont               font(PFontID::e_FontLarge, ptr_raw_pointer_cast(application));
+    const FontPeerInfo  info{font.GetHandle(), font.GetStringWidth("Sample", 6)};
+    if (!pados_tests_gui_process::write_value(replyDescriptor, info)) {
+        return 2;
+    }
+    for (size_t phase = 0; phase < 2; ++phase)
+    {
+        handle_id foreignHandle;
+        if (!pados_tests_gui_process::read_value(requestDescriptor, foreignHandle)) {
+            return 3;
+        }
+        const PErrorCode foreignError = measure_font_error(*application, foreignHandle);
+        application->DeleteFont(foreignHandle);
+        application->Sync();
+        const FontPeerChecks checks{foreignError, measure_font_error(*application, font.GetHandle())};
+        if (!pados_tests_gui_process::write_value(replyDescriptor, checks)) {
+            return 4;
+        }
+    }
+    return 0;
+}
+
+static PAppDefinition g_font_peer_application("gui_font_peer", "", font_peer_main);
+
+}
+
+static void ExpectFontSelectionHandle(PApplication& application, handle_id fontHandle, PErrorCode expectedError)
+{
+    EXPECT_EQ(pados_tests_font_selection::measure_font_error(application, fontHandle), expectedError);
 }
 
 class PTextViewColorTestStyle : public PDefaultGUIStyle
@@ -115,25 +174,24 @@ TEST(FontSelection, FontIDsSelectTrueTypePresets)
     });
 }
 
-TEST(FontSelection, FontDeletesWaitForRenderQueue)
+TEST(FontSelection, SynchronousQueriesProcessQueuedFontDeletes)
 {
     Ptr<PApplication> application = ptr_new<PApplication>("font_queue_test");
     Ptr<PFont> font = ptr_new<PFont>(PFontID::e_FontSmall, ptr_raw_pointer_cast(application));
     for (bool reselect : {true, false})
     {
         const handle_id handle = font->GetHandle();
+        ExpectFontSelectionHandle(*application, handle, PErrorCode::Success);
         if (reselect) {
             font->Set(PFontID::e_FontLarge);
         } else {
             font.Reset();
         }
-        ExpectFontSelectionHandle(*application, handle, PErrorCode::Success);
-        application->Sync();
         ExpectFontSelectionHandle(*application, handle, PErrorCode::NOENT);
     }
 }
 
-TEST(FontSelection, AutomaticRenderQueueFlushProcessesFontDeletes)
+TEST(FontSelection, MultipleSendBuffersPreserveQueuedFontDeletionOrder)
 {
     Ptr<PApplication> application = ptr_new<PApplication>("font_queue_test");
     Ptr<PFont> font = ptr_new<PFont>(PFontID::e_FontSmall, ptr_raw_pointer_cast(application));
@@ -148,60 +206,46 @@ TEST(FontSelection, AutomaticRenderQueueFlushProcessesFontDeletes)
 
 TEST(FontSelection, FontHandlesAreGlobalAndApplicationOwned)
 {
-    Ptr<PApplication> firstApplication = ptr_new<PApplication>("first_font_test");
-    Ptr<PApplication> secondApplication = ptr_new<PApplication>("second_font_test");
-    PFont firstFont(PFontID::e_FontSmall, ptr_raw_pointer_cast(firstApplication));
-    PFont secondFont(PFontID::e_FontLarge, ptr_raw_pointer_cast(secondApplication));
-    EXPECT_NE(firstFont.GetHandle(), secondFont.GetHandle());
-    EXPECT_LT(firstFont.GetStringWidth("Sample", 6), secondFont.GetStringWidth("Sample", 6));
-    ExpectFontSelectionHandle(*firstApplication, secondFont.GetHandle(), PErrorCode::NOENT);
-    ExpectFontSelectionHandle(*secondApplication, firstFont.GetHandle(), PErrorCode::NOENT);
+    Ptr<PApplication>                           application = ptr_new<PApplication>("font_owner_test");
+    PFont                                       font(PFontID::e_FontSmall, ptr_raw_pointer_cast(application));
+    PGUITestProcess                             peer("/bin/gui_font_peer");
+    pados_tests_font_selection::FontPeerInfo    info;
+    ASSERT_TRUE(peer.Receive(info));
+    EXPECT_NE(font.GetHandle(), info.Handle);
+    EXPECT_LT(font.GetStringWidth("Sample", 6), info.Width);
+    ExpectFontSelectionHandle(*application, info.Handle, PErrorCode::NOENT);
 
-    firstApplication->DeleteFont(secondFont.GetHandle());
-    secondApplication->DeleteFont(firstFont.GetHandle());
-    firstApplication->Sync();
-    secondApplication->Sync();
-    ExpectFontSelectionHandle(*firstApplication, firstFont.GetHandle(), PErrorCode::Success);
-    ExpectFontSelectionHandle(*secondApplication, secondFont.GetHandle(), PErrorCode::Success);
+    application->DeleteFont(info.Handle);
+    application->Sync();
+    ASSERT_TRUE(peer.Send(font.GetHandle()));
+    pados_tests_font_selection::FontPeerChecks checks;
+    ASSERT_TRUE(peer.Receive(checks));
+    EXPECT_EQ(checks.ForeignError, PErrorCode::NOENT);
+    EXPECT_EQ(checks.OwnError, PErrorCode::Success);
+    ExpectFontSelectionHandle(*application, font.GetHandle(), PErrorCode::Success);
 
-    const handle_id oldHandle = firstFont.GetHandle();
-    firstFont.Set(PFontID::e_FontNormal);
-    EXPECT_EQ(firstFont.GetApplication(), firstApplication);
-    firstApplication->Sync();
-    ExpectFontSelectionHandle(*firstApplication, oldHandle, PErrorCode::NOENT);
-    ExpectFontSelectionHandle(*secondApplication, oldHandle, PErrorCode::NOENT);
-    ExpectFontSelectionHandle(*secondApplication, secondFont.GetHandle(), PErrorCode::Success);
+    const handle_id oldHandle = font.GetHandle();
+    font.Set(PFontID::e_FontNormal);
+    EXPECT_EQ(font.GetApplication(), application);
+    application->Sync();
+    ExpectFontSelectionHandle(*application, oldHandle, PErrorCode::NOENT);
+    ASSERT_TRUE(peer.Send(oldHandle));
+    ASSERT_TRUE(peer.Receive(checks));
+    EXPECT_EQ(checks.ForeignError, PErrorCode::NOENT);
+    EXPECT_EQ(checks.OwnError, PErrorCode::Success);
+    EXPECT_EQ(peer.Wait(), 0);
 }
 
-TEST(FontSelection, FontsDoNotKeepTheirApplicationAliveOrRebindAfterShutdown)
+TEST(FontSelection, FontsDoNotKeepTheirApplicationAliveAfterShutdown)
 {
-    RunGUITest([](PApplication& currentApplication)
-    {
-        Ptr<PApplication> application = ptr_new<PApplication>("font_lifetime_test");
-        PFont font(PFontID::e_FontSmall, ptr_raw_pointer_cast(application));
-        const handle_id handle = font.GetHandle();
-        application.Reset();
-        EXPECT_EQ(font.GetApplication(), nullptr);
-        EXPECT_EQ(PApplication::GetCurrentApplication(), &currentApplication);
-        EXPECT_THROW(font.GetStringWidth("A", 1), std::system_error);
-        EXPECT_THROW(font.Set(PFontID::e_FontLarge), std::system_error);
-        EXPECT_EQ(font.GetHandle(), handle);
-    });
-}
-
-TEST(FontSelection, ViewsRejectFontsFromOtherApplications)
-{
-    RunGUITest([](PApplication& application)
-    {
-        Ptr<PApplication> otherApplication = ptr_new<PApplication>("foreign_font_test");
-        Ptr<PFont> otherFont = ptr_new<PFont>(PFontID::e_FontSmall, ptr_raw_pointer_cast(otherApplication));
-        Ptr<PTextView> label = ptr_new<PTextView>("label", "Test label");
-        const Ptr<const PFont> originalFont = label->GetFont();
-        ASSERT_TRUE(application.AddHandler(label));
-        PScopeExit removeHandler([&application, &label] { application.RemoveHandler(label); });
-        EXPECT_THROW(label->SetFont(otherFont), std::system_error);
-        EXPECT_EQ(label->GetFont(), originalFont);
-    });
+    Ptr<PApplication>   application = ptr_new<PApplication>("font_lifetime_test");
+    PFont               font(PFontID::e_FontSmall, ptr_raw_pointer_cast(application));
+    const handle_id     handle      = font.GetHandle();
+    application.Reset();
+    EXPECT_EQ(font.GetApplication(), nullptr);
+    EXPECT_THROW(font.GetStringWidth("A", 1), std::system_error);
+    EXPECT_THROW(font.Set(PFontID::e_FontLarge), std::system_error);
+    EXPECT_EQ(font.GetHandle(), handle);
 }
 
 TEST(FontSelection, FailedReselectionPreservesTheFont)

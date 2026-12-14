@@ -9,39 +9,42 @@
 
 #include <algorithm>
 #include <cassert>
-#include <string.h>
-#include <errno.h>
-#include <fcntl.h>
+#include <cstddef>
+#include <cstdio>
+#include <pugixml.hpp>
 #include <string_view>
-#include <unistd.h>
 #include <utility>
 
-#include <System/AppDefinition.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <sys/stat.h>
+#include <sys/syslimits.h>
+
 #include <ApplicationServer/ApplicationServer.h>
-#include <ApplicationServer/Protocol.h>
 #include <ApplicationServer/DisplayDriver.h>
 #include <ApplicationServer/Fonts/FontManager.h>
+#include <ApplicationServer/Protocol.h>
 #include <ApplicationServer/ServerBitmap.h>
 #include <ApplicationServer/ServerView.h>
 #include <DeviceControl/InputDevice.h>
+#include <GUI/Style/GUIStyleFactory.h>
+#include <GUI/View.h>
 #include <Storage/Directory.h>
 #include <Storage/File.h>
 #include <Storage/Path.h>
 #include <Storage/StandardPaths.h>
-#include <GUI/Style/GUIStyleFactory.h>
-#include <pugixml.hpp>
-#include <Utils/Utils.h>
-#include <GUI/View.h>
-
+#include <System/AppDefinition.h>
 #include <System/ExceptionHandling.h>
 #include <System/SystemMessageIDs.h>
+#include <Utils/Utils.h>
 
 #include "CachedSrvBitmap.h"
 #include "ServerApplication.h"
 #include "ServerBitmapLoader.h"
 
-
-static volatile port_id g_AppserverPort = -1;
 
 Ptr<PDisplayDriver> ApplicationServer::s_DisplayDriver;
 Ptr<PSrvBitmap>     ApplicationServer::s_ScreenBitmap;
@@ -457,22 +460,25 @@ namespace
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-port_id p_get_appserver_port()
-{
-    while(g_AppserverPort == INVALID_HANDLE) {
-        snooze_ms(100);
-    }
-    return g_AppserverPort;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
 ApplicationServer::ApplicationServer(Ptr<PDisplayDriver> displayDriver)
     : PLooper("Appserver", 10, PAPPSERVER_MSG_BUFFER_SIZE)
     , m_KeyboardManager(*this)
 {
+    // Keep a writer open so the registration FIFO has no EOF between clients.
+    m_RegistrationDescriptor = open(PAppserverTransport::REGISTRATION_PATH, O_RDWR | O_NONBLOCK | O_NOSIGPIPE | O_CLOEXEC);
+    if (m_RegistrationDescriptor < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    PScopeFail registrationGuard([this]() { close(m_RegistrationDescriptor); });
+    struct stat registrationStat;
+    if (fstat(m_RegistrationDescriptor, &registrationStat) < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    if (!S_ISFIFO(registrationStat.st_mode)) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    m_RegistrationDispatcher.AddHandler<ASRegisterApplication>(this, &ApplicationServer::RegisterApplication);
+
     s_DisplayDriver = displayDriver;
     if (!s_DisplayDriver->Open()) {
         PERROR_THROW_CODE(PErrorCode::NODEV);
@@ -487,16 +493,6 @@ ApplicationServer::ApplicationServer(Ptr<PDisplayDriver> displayDriver)
     m_TopView = ptr_new<PServerView>(ptr_raw_pointer_cast(s_ScreenBitmap), PViewDockType::TopLevelView, state, nullptr, rootBackground, rootBackground);
 
     AddHandler(m_TopView);
-
-    RegisterRemoteSignal(&m_RSRegisterApplication, &ApplicationServer::SlotRegisterApplication);
-    RegisterRemoteSignal(&m_RSUnregisterApplication, &ApplicationServer::SlotUnregisterApplication);
-    RegisterRemoteSignal(&m_RSVirtualKeyboardEvent, &ApplicationServer::SlotVirtualKeyboardEvent);
-    RegisterRemoteSignal(&m_RSGetKeyboardLayouts, &ApplicationServer::SlotGetKeyboardLayouts);
-    RegisterRemoteSignal(&m_RSGetKeyboardConfiguration, &ApplicationServer::SlotGetKeyboardConfiguration);
-    RegisterRemoteSignal(&m_RSSetKeyboardConfiguration, &ApplicationServer::SlotSetKeyboardConfiguration);
-    RegisterRemoteSignal(&m_RSGetGUIStyles, &ApplicationServer::SlotGetGUIStyles);
-    RegisterRemoteSignal(&m_RSGetGUIStyleConfiguration, &ApplicationServer::SlotGetGUIStyleConfiguration);
-    RegisterRemoteSignal(&m_RSSetGUIStyleConfiguration, &ApplicationServer::SlotSetGUIStyleConfiguration);
 
     LoadGUIStyleConfiguration();
 
@@ -513,8 +509,12 @@ ApplicationServer::ApplicationServer(Ptr<PDisplayDriver> displayDriver)
     s_DisplayDriver->SetMousePos(PIPoint(m_MousePosition));
 
     OpenInputDevices();
+    m_WaitGroupReadyFlags.resize((FIRST_USER_WAIT_OBJECT_INDEX + m_InputDevices.size() + 1 + 7) / 8);
+    if (!GetWaitGroup().AddFile(m_RegistrationDescriptor)) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    PScopeFail registrationStreamWaitGuard([this]() { GetWaitGroup().RemoveFile(m_RegistrationDescriptor); });
     UpdateMouseCursor();
-    g_AppserverPort = GetPortID();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -523,6 +523,13 @@ ApplicationServer::ApplicationServer(Ptr<PDisplayDriver> displayDriver)
 
 ApplicationServer::~ApplicationServer()
 {
+    while (!m_Applications.empty())
+    {
+        RemoveApplication(ptr_raw_pointer_cast(m_Applications.back()));
+        m_Applications.pop_back();
+    }
+    GetWaitGroup().RemoveFile(m_RegistrationDescriptor);
+    close(m_RegistrationDescriptor);
     while (!m_BitmapCache.empty())
     {
         Ptr<CachedSrvBitmap> bitmap = ptr_tmp_cast(m_BitmapCache.begin()->second);
@@ -561,6 +568,10 @@ void ApplicationServer::Idle()
             p_strerror(error),
             std::to_underlying(error));
     });
+    if (m_RegistrationStreamReadReady) {
+        AcceptApplications();
+    }
+    ProcessApplications();
     try
     {
         s_DisplayDriver->Flush();
@@ -801,6 +812,30 @@ void ApplicationServer::InvalidatePointerRoutes()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void ApplicationServer::UpdateRegions()
+{
+    if (m_LowestInvalidView != nullptr)
+    {
+        m_LowestInvalidView->UpdateRegions();
+        m_LowestInvalidView = nullptr;
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::UpdateLowestInvalidView(Ptr<PServerView> view)
+{
+    if (view != nullptr) {
+        m_LowestInvalidView = GetCommonInvalidView(m_LowestInvalidView, view);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void ApplicationServer::PushMouseCursor(ServerApplication* owner, PMouseCursorToken token, PMouseCursorID cursorID)
 {
     if (owner == nullptr || token == PInvalidMouseCursorToken) {
@@ -881,34 +916,85 @@ void ApplicationServer::RemoveMouseCursorStackEntries(ServerApplication* owner)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::SlotRegisterApplication(port_id replyPort, port_id clientPort, const PString& name)
+bool ApplicationServer::RegisterViewWithWindowManager(handler_id viewHandle, PViewDockType dockType, const PString& name, const PRect& frame)
 {
-    Ptr<ServerApplication> app = ptr_new<ServerApplication>(this, name, clientPort);
-    
-    AddHandler(app);
-
-    if (!p_post_to_remotesignal<ASRegisterApplicationReply>(
-        replyPort,
-        INVALID_HANDLE,
-        TimeValNanos::zero,
-        app->GetHandle(),
-        m_GUIStyleName,
-        m_GUIStyleVariant))
+    if (m_WindowManager != nullptr)
     {
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Unable to send application registration reply: {}", strerror(get_last_error()));
-        RemoveHandler(app);
+        if (m_WindowManager->SendEvent<ASWindowManagerRegisterView>(viewHandle, dockType, name, frame)) {
+            return true;
+        }
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Unable to send window-manager view registration: {}", strerror(errno));
     }
+    return false;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::SlotUnregisterApplication(handler_id applicationHandle)
+bool ApplicationServer::UnregisterViewFromWindowManager(handler_id viewHandle)
 {
-    Ptr<ServerApplication> application = ptr_dynamic_cast<ServerApplication>(FindHandler(applicationHandle));
-    if (application != nullptr) {
-        RemoveHandler(application);
+    if (m_WindowManager != nullptr)
+    {
+        if (m_WindowManager->SendEvent<ASWindowManagerUnregisterView>(viewHandle)) {
+            return true;
+        }
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Unable to send window-manager view unregistration: {}", strerror(errno));
+    }
+    return false;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+bool ApplicationServer::NotifyWindowFrameChanged(handler_id managerHandle, const PRect& frame)
+{
+    if (m_WindowManager != nullptr)
+    {
+        if (m_WindowManager->SendEvent<ASViewFrameChanged>(managerHandle, frame)) {
+            return true;
+        }
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Unable to send window-manager notification: {}", strerror(errno));
+    }
+    return false;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::AddEventStreamWriteWait(ServerApplication* application)
+{
+    AddApplicationStreamWait(application, application->GetEventDescriptor(), ObjectWaitMode::Write);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::RemoveEventStreamWriteWait(ServerApplication* application)
+{
+    const auto entry = std::find_if(
+        m_ApplicationStreamWaits.begin(),
+        m_ApplicationStreamWaits.end(),
+        [application](const ApplicationStreamWait& wait) { return wait.Application == application && wait.Mode == ObjectWaitMode::Write; });
+    assert(entry != m_ApplicationStreamWaits.end());
+    const bool removed = GetWaitGroup().RemoveFile(entry->Descriptor, entry->Mode);
+    assert(removed);
+    m_ApplicationStreamWaits.erase(entry);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::RegisterWindowManager(ServerApplication* application)
+{
+    application->SetWindowManager();
+    m_WindowManager = application;
+    if (!application->SendReply<ASRegisterWindowManagerReply>()) {
+        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Unable to send window-manager registration reply: {}", strerror(errno));
     }
 }
 
@@ -928,7 +1014,7 @@ void ApplicationServer::SlotVirtualKeyboardEvent(const PKeyEvent& keyEvent, cons
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::SlotGetKeyboardLayouts(port_id replyPort, uint32_t requestID, uint32_t firstIndex)
+void ApplicationServer::GetKeyboardLayouts(ServerApplication* application, uint32_t requestID, uint32_t firstIndex)
 {
     PErrorCode error = PErrorCode::Success;
     uint32_t totalCount = 0;
@@ -944,8 +1030,7 @@ void ApplicationServer::SlotGetKeyboardLayouts(port_id replyPort, uint32_t reque
         for (size_t index = firstIndex; index < end; ++index)
         {
             page.push_back(layouts[index]);
-            if (ASKeyboardLayoutsReply::Sender::Serializer::GetSize(requestID, error, firstIndex, totalCount, page)
-                > PAPPSERVER_MSG_BUFFER_SIZE)
+            if (PAppserverInvoker<ASKeyboardLayoutsReply>::GetSize(requestID, error, firstIndex, totalCount, page) > PAPPSERVER_MSG_PAYLOAD_SIZE)
             {
                 page.pop_back();
                 if (page.empty()) {
@@ -956,9 +1041,7 @@ void ApplicationServer::SlotGetKeyboardLayouts(port_id replyPort, uint32_t reque
         }
     }
     PERROR_CATCH([&error](PErrorCode result) { error = result; });
-    if (!p_post_to_remotesignal<ASKeyboardLayoutsReply>(
-        replyPort, INVALID_HANDLE, TimeValNanos::zero, requestID, error, firstIndex, totalCount, page))
-    {
+    if (!application->SendEvent<ASKeyboardLayoutsReply>(requestID, error, firstIndex, totalCount, page)) {
         p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Could not send keyboard catalog reply.");
     }
 }
@@ -967,17 +1050,17 @@ void ApplicationServer::SlotGetKeyboardLayouts(port_id replyPort, uint32_t reque
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::SlotGetKeyboardConfiguration(port_id replyPort, uint32_t requestID)
+void ApplicationServer::GetKeyboardConfiguration(ServerApplication* application, uint32_t requestID)
 {
-    SendKeyboardConfiguration(replyPort, requestID, m_KeyboardManager.IsConfigured() ? PErrorCode::Success : PErrorCode::NOENT);
+    SendKeyboardConfiguration(application, requestID, m_KeyboardManager.IsConfigured() ? PErrorCode::Success : PErrorCode::NOENT);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::SlotSetKeyboardConfiguration(
-    port_id replyPort,
+void ApplicationServer::SetKeyboardConfiguration(
+    ServerApplication* application,
     uint32_t requestID,
     const PString& layout,
     const PString& variant,
@@ -988,34 +1071,14 @@ void ApplicationServer::SlotSetKeyboardConfiguration(
         m_KeyboardManager.SetLayout(layout, variant, options);
     }
     PERROR_CATCH([&error](PErrorCode result) { error = result; });
-    SendKeyboardConfiguration(replyPort, requestID, error);
+    SendKeyboardConfiguration(application, requestID, error);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::SendKeyboardConfiguration(port_id replyPort, uint32_t requestID, PErrorCode error)
-{
-    if (!p_post_to_remotesignal<ASKeyboardConfigurationReply>(
-        replyPort,
-        INVALID_HANDLE,
-        TimeValNanos::zero,
-        requestID,
-        error,
-        m_KeyboardManager.GetLayout(),
-        m_KeyboardManager.GetVariant(),
-        m_KeyboardManager.GetOptions()))
-    {
-        p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Could not send keyboard configuration reply.");
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void ApplicationServer::SlotGetGUIStyles(port_id replyPort, uint32_t requestID, size_t firstIndex)
+void ApplicationServer::GetGUIStyles(ServerApplication* application, uint32_t requestID, size_t firstIndex)
 {
     PErrorCode error = PErrorCode::Success;
     size_t totalCount = 0;
@@ -1031,7 +1094,7 @@ void ApplicationServer::SlotGetGUIStyles(port_id replyPort, uint32_t requestID, 
         for (size_t index = firstIndex; index < end; ++index)
         {
             page.push_back(styles[index]);
-            if (ASGetGUIStylesReply::Sender::Serializer::GetSize(requestID, error, firstIndex, totalCount, page) > PAPPSERVER_MSG_BUFFER_SIZE)
+            if (PAppserverInvoker<ASGetGUIStylesReply>::GetSize(requestID, error, firstIndex, totalCount, page) > PAPPSERVER_MSG_PAYLOAD_SIZE)
             {
                 page.pop_back();
                 if (page.empty()) {
@@ -1042,7 +1105,7 @@ void ApplicationServer::SlotGetGUIStyles(port_id replyPort, uint32_t requestID, 
         }
     }
     PERROR_CATCH([&error](PErrorCode result) { error = result; });
-    if (!p_post_to_remotesignal<ASGetGUIStylesReply>(replyPort, INVALID_HANDLE, TimeValNanos::zero, requestID, error, firstIndex, totalCount, page)) {
+    if (!application->SendEvent<ASGetGUIStylesReply>(requestID, error, firstIndex, totalCount, page)) {
         p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Unable to send GUI style catalog reply.");
     }
 }
@@ -1051,16 +1114,16 @@ void ApplicationServer::SlotGetGUIStyles(port_id replyPort, uint32_t requestID, 
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::SlotGetGUIStyleConfiguration(port_id replyPort, uint32_t requestID)
+void ApplicationServer::GetGUIStyleConfiguration(ServerApplication* application, uint32_t requestID)
 {
-    SendGUIStyleConfiguration(replyPort, requestID, PErrorCode::Success);
+    SendGUIStyleConfiguration(application, requestID, PErrorCode::Success);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::SlotSetGUIStyleConfiguration(port_id replyPort, uint32_t requestID, const PString& style, const PString& variant)
+void ApplicationServer::SetGUIStyleConfiguration(ServerApplication* application, uint32_t requestID, const PString& style, const PString& variant)
 {
     PErrorCode error = PErrorCode::Success;
     try
@@ -1076,23 +1139,32 @@ void ApplicationServer::SlotSetGUIStyleConfiguration(port_id replyPort, uint32_t
         BroadcastGUIStyleConfiguration();
     }
     PERROR_CATCH([&error](PErrorCode result) { error = result; });
-    SendGUIStyleConfiguration(replyPort, requestID, error);
+    SendGUIStyleConfiguration(application, requestID, error);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::SendGUIStyleConfiguration(port_id replyPort, uint32_t requestID, PErrorCode error)
+void ApplicationServer::SendKeyboardConfiguration(ServerApplication* application, uint32_t requestID, PErrorCode error)
 {
-    if (!p_post_to_remotesignal<ASGUIStyleConfigurationReply>(
-        replyPort,
-        INVALID_HANDLE,
-        TimeValNanos::zero,
+    if (!application->SendEvent<ASKeyboardConfigurationReply>(
         requestID,
         error,
-        m_GUIStyleName,
-        m_GUIStyleVariant)) {
+        m_KeyboardManager.GetLayout(),
+        m_KeyboardManager.GetVariant(),
+        m_KeyboardManager.GetOptions())) {
+        p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Could not send keyboard configuration reply.");
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::SendGUIStyleConfiguration(ServerApplication* application, uint32_t requestID, PErrorCode error)
+{
+    if (!application->SendEvent<ASGUIStyleConfigurationReply>(requestID, error, m_GUIStyleName, m_GUIStyleVariant)) {
         p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Unable to send GUI style configuration reply.");
     }
 }
@@ -1163,16 +1235,243 @@ void ApplicationServer::BroadcastGUIStyleConfiguration()
         const Ptr<ServerApplication> application = ptr_dynamic_cast<ServerApplication>(handler);
         if (application != nullptr)
         {
-            if (!p_post_to_remotesignal<ASGUIStyleChanged>(
-                application->GetClientPort(),
-                INVALID_HANDLE,
-                TimeValNanos::zero,
-                m_GUIStyleName,
-                m_GUIStyleVariant)) {
+            if (!application->SendEvent<ASGUIStyleChanged>(m_GUIStyleName, m_GUIStyleVariant)) {
                 p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Unable to send GUI style selection to application {}.", handle);
             }
         }
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::RegisterApplication(pid_t processID, const PString& name)
+{
+    if (processID <= 0) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    const PString directoryPath = PString::format_string("{}/{}", PAppserverTransport::DIRECTORY_PATH, processID);
+    const int directory = open(directoryPath.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (directory < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    PScopeExit closeDirectory([directory]() { close(directory); });
+    std::array<int, 3> descriptors{-1, -1, -1};
+    PScopeExit closeDescriptors([&descriptors]()
+    {
+        for (int descriptor : descriptors)
+        {
+            if (descriptor >= 0) {
+                close(descriptor);
+            }
+        }
+    });
+    // Open the reply endpoint first so later setup failures can reject registration.
+    descriptors[1] = openat(directory, PAppserverTransport::REPLY_FIFO_NAME, O_WRONLY | O_NONBLOCK | O_NOSIGPIPE | O_CLOEXEC);
+    if (descriptors[1] < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    PScopeFail rejectRegistration([&descriptors]()
+    {
+        const PString empty;
+        const size_t argumentSize = PAppserverInvoker<ASRegisterApplicationReply>::GetSize(INVALID_HANDLE, empty, empty);
+        alignas(std::max_align_t) uint8_t buffer[sizeof(AppserverMessage) + argumentSize];
+        AppserverMessage* message = reinterpret_cast<AppserverMessage*>(buffer);
+        *message = {uint32_t(sizeof(buffer)), ASRegisterApplicationReply::HandlerID};
+        PAppserverInvoker<ASRegisterApplicationReply> invoker;
+        invoker(message + 1, argumentSize, INVALID_HANDLE, empty, empty);
+        ssize_t written;
+        do {
+            written = write(descriptors[1], buffer, sizeof(buffer));
+        } while (written < 0 && errno == EINTR);
+    });
+    descriptors[0] = openat(directory, PAppserverTransport::REQUEST_FIFO_NAME, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    descriptors[2] = openat(directory, PAppserverTransport::EVENT_FIFO_NAME, O_WRONLY | O_NONBLOCK | O_NOSIGPIPE | O_CLOEXEC);
+    for (int descriptor : descriptors)
+    {
+        if (descriptor < 0) {
+            PERROR_THROW_CODE(PErrorCode(errno));
+        }
+        struct stat descriptorStat;
+        if (fstat(descriptor, &descriptorStat) < 0) {
+            PERROR_THROW_CODE(PErrorCode(errno));
+        }
+        if (!S_ISFIFO(descriptorStat.st_mode)) {
+            PERROR_THROW_CODE(PErrorCode::INVAL);
+        }
+    }
+    const int replyFlags = fcntl(descriptors[1], F_GETFL);
+    if (replyFlags < 0 || fcntl(descriptors[1], F_SETFL, replyFlags & ~O_NONBLOCK) < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    // The constructor takes the descriptors only after it completes successfully.
+    Ptr<ServerApplication> application = ptr_new<ServerApplication>(this, name, descriptors[0], descriptors[1], descriptors[2]);
+
+    descriptors.fill(-1);
+    rejectRegistration.release();
+
+    PScopeFail removeApplication([this, &application]()
+    {
+        application->SendReply<ASRegisterApplicationReply>(INVALID_HANDLE, PString(), PString());
+        RemoveApplication(ptr_raw_pointer_cast(application), false);
+        std::erase(m_Applications, application);
+    });
+    
+    m_Applications.push_back(application);
+    
+    AddApplicationStreamWait(ptr_raw_pointer_cast(application), application->GetRequestDescriptor(), ObjectWaitMode::Read);
+    
+    if (!AddHandler(application)) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    
+    PScopeFail removeHandler([this, &application]() { RemoveHandler(application); });
+    
+    if (!application->SendReply<ASRegisterApplicationReply>(application->GetHandle(), m_GUIStyleName, m_GUIStyleVariant)) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::AcceptApplications()
+{
+    m_RegistrationStreamReadReady = false;
+    bool readMore = true;
+    for (;;)
+    {
+        bool haveMessage = false;
+        try {
+            haveMessage = m_RegistrationReader.ReadMessage(m_RegistrationDescriptor, readMore);
+        }
+        PERROR_CATCH([this](PErrorCode error)
+        {
+            m_RegistrationReader.Reset();
+            p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Unable to read application registration: {}", p_strerror(error));
+        });
+    
+        if (!haveMessage) {
+            break;
+        }
+        
+        readMore = false;
+        
+        try
+        {
+            const AppserverMessage& message = m_RegistrationReader.GetMessage();
+            if (message.Length > PIPE_BUF) {
+                PERROR_THROW_CODE(PErrorCode::INVAL);
+            }
+            m_RegistrationDispatcher.Dispatch(message.Code, &message + 1, message.Length - sizeof(message), nullptr, 0);
+        }
+        PERROR_CATCH([](PErrorCode error)
+        {
+            p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Unable to register application: {}", p_strerror(error));
+        });
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::AddApplicationStreamWait(ServerApplication* application, int descriptor, ObjectWaitMode mode)
+{
+    m_WaitGroupReadyFlags.resize((FIRST_USER_WAIT_OBJECT_INDEX + m_InputDevices.size() + 1 + m_ApplicationStreamWaits.size() + 1 + 7) / 8);
+    m_ApplicationStreamWaits.push_back(ApplicationStreamWait{application, descriptor, mode});
+    PScopeFail removeEntry([this]() { m_ApplicationStreamWaits.pop_back(); });
+    if (!GetWaitGroup().AddFile(descriptor, mode)) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::ProcessApplications()
+{
+    for (const Ptr<ServerApplication>& application : m_Applications) {
+        application->ProcessIO();
+    }
+    for (auto application = m_Applications.begin(); application != m_Applications.end();)
+    {
+        if ((*application)->IsTerminal())
+        {
+            RemoveApplication(ptr_raw_pointer_cast(*application));
+            application = m_Applications.erase(application);
+        }
+        else
+        {
+            ++application;
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::RemoveApplication(ServerApplication* application, bool removeHandler)
+{
+    application->Disconnect();
+    std::erase_if(m_ApplicationStreamWaits, [this, application](const ApplicationStreamWait& entry)
+    {
+        if (entry.Application != application) {
+            return false;
+        }
+        const bool removed = GetWaitGroup().RemoveFile(entry.Descriptor, entry.Mode);
+        assert(removed);
+        return true;
+    });
+    if (removeHandler) {
+        RemoveHandler(ptr_tmp_cast(application));
+    }
+    if (m_WindowManager == application) {
+        m_WindowManager = nullptr;
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// Find the deepest common ancestor for two views with pending region changes.
+///
+/// m_LowestInvalidView is the root used for a deferred UpdateRegions() call.
+/// When another view changes, the update root must be high enough to contain
+/// both the previously dirty subtree and the new one, because visible/full
+/// regions are computed from parent and sibling relationships. A nullptr input
+/// means there is no current candidate yet. If the views are unexpectedly
+/// disconnected, fall back to the top view so the next update rebuilds from a
+/// known common root.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+Ptr<PServerView> ApplicationServer::GetCommonInvalidView(Ptr<PServerView> currentInvalidRoot, Ptr<PServerView> newInvalidView) const
+{
+    if (currentInvalidRoot == nullptr) {
+        return newInvalidView;
+    }
+    if (newInvalidView == nullptr) {
+        return currentInvalidRoot;
+    }
+    while (currentInvalidRoot != nullptr && currentInvalidRoot->m_Level > newInvalidView->m_Level) {
+        currentInvalidRoot = currentInvalidRoot->GetParent();
+    }
+    while (currentInvalidRoot != nullptr && newInvalidView != nullptr && newInvalidView->m_Level > currentInvalidRoot->m_Level) {
+        newInvalidView = newInvalidView->GetParent();
+    }
+    while (currentInvalidRoot != nullptr && newInvalidView != nullptr && currentInvalidRoot != newInvalidView)
+    {
+        currentInvalidRoot = currentInvalidRoot->GetParent();
+        newInvalidView = newInvalidView->GetParent();
+    }
+    if (currentInvalidRoot != nullptr) {
+        return currentInvalidRoot;
+    }
+    return m_TopView;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1223,7 +1522,20 @@ void ApplicationServer::RemoveCachedBitmap(CachedSrvBitmap* bitmap) noexcept
 
 void ApplicationServer::WaitForEvents(TimeValNanos deadline)
 {
-    GetWaitGroup().WaitDeadline(GetMutex(), deadline, m_InputReadyFlags.data(), m_InputReadyFlags.size());
+    std::fill(m_WaitGroupReadyFlags.begin(), m_WaitGroupReadyFlags.end(), 0);
+    GetWaitGroup().WaitDeadline(GetMutex(), deadline, m_WaitGroupReadyFlags.data(), m_WaitGroupReadyFlags.size());
+    size_t waitIndex = FIRST_USER_WAIT_OBJECT_INDEX + m_InputDevices.size();
+    m_RegistrationStreamReadReady = (m_WaitGroupReadyFlags[waitIndex / 8] & (0x01U << (waitIndex % 8))) != 0;
+    ++waitIndex;
+    // Capture transport readiness before timers and queued callbacks can change
+    // the wait-group membership.
+    for (const ApplicationStreamWait& entry : m_ApplicationStreamWaits)
+    {
+        if ((m_WaitGroupReadyFlags[waitIndex / 8] & (0x01U << (waitIndex % 8))) != 0) {
+            entry.Application->MarkStreamReady(entry.Mode);
+        }
+        ++waitIndex;
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1263,7 +1575,6 @@ void ApplicationServer::OpenInputDevices()
         m_InputDevices.push_back(InputDevice{deviceName, inputDevice});
         ReadRegisteredInputDevices(inputDevice, deviceName);
     }
-    m_InputReadyFlags.resize((FIRST_USER_WAIT_OBJECT_INDEX + m_InputDevices.size() + 7) / 8);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1311,7 +1622,7 @@ void ApplicationServer::ReadInputEvents()
     for (size_t i = 0; i < m_InputDevices.size(); ++i)
     {
         const size_t waitIndex = FIRST_USER_WAIT_OBJECT_INDEX + i;
-        if ((m_InputReadyFlags[waitIndex / 8] & (1U << (waitIndex % 8))) != 0)
+        if ((m_WaitGroupReadyFlags[waitIndex / 8] & (0x01U << (waitIndex % 8))) != 0)
         {
             const InputDevice& inputDevice = m_InputDevices[i];
             ReadInputEvents(inputDevice.FileDescriptor, inputDevice.Name);
@@ -1509,18 +1820,24 @@ bool ApplicationServer::HasInputDevice(PInputClass classID) const
 
 void ApplicationServer::UpdateVirtualKeyboard()
 {
-    if (m_KeyboardFocusView != nullptr
-        && m_KeyboardFocusView->GetFocusKeyboardMode() != PFocusKeyboardMode::None
-        && !HasInputDevice(PInputClass::Keyboard))
+    if (m_WindowManager != nullptr)
     {
-        p_post_to_window_manager<ASWindowManagerEnableVKeyboard>(
-            INVALID_HANDLE,
-            m_KeyboardFocusView->ConvertToScreen(m_KeyboardFocusView->GetBounds()),
-            m_KeyboardFocusView->GetFocusKeyboardMode() == PFocusKeyboardMode::Numeric);
-    }
-    else
-    {
-        p_post_to_window_manager<ASWindowManagerDisableVKeyboard>(INVALID_HANDLE);
+        bool sent;
+        if (m_KeyboardFocusView != nullptr
+            && m_KeyboardFocusView->GetFocusKeyboardMode() != PFocusKeyboardMode::None
+            && !HasInputDevice(PInputClass::Keyboard))
+        {
+            sent = m_WindowManager->SendEvent<ASWindowManagerEnableVKeyboard>(
+                m_KeyboardFocusView->ConvertToScreen(m_KeyboardFocusView->GetBounds()),
+                m_KeyboardFocusView->GetFocusKeyboardMode() == PFocusKeyboardMode::Numeric);
+        }
+        else
+        {
+            sent = m_WindowManager->SendEvent<ASWindowManagerDisableVKeyboard>();
+        }
+        if (!sent) {
+            p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Unable to send virtual-keyboard notification: {}", strerror(errno));
+        }
     }
 }
 

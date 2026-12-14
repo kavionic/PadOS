@@ -12,21 +12,24 @@
 #include <map>
 #include <queue>
 #include <utility>
-#include <stdint.h>
 #include <vector>
+
+#include <stdint.h>
 
 #include <sys/types.h>
 
-#include "Threads/Looper.h"
-#include "Signals/SignalTarget.h"
-#include "ApplicationServer/Protocol.h"
-#include "ApplicationServer/KeyboardManager.h"
-#include "Math/Rect.h"
-#include "GUI/GUIEvent.h"
-#include "GUI/Style/GUIStyleInfo.h"
-#include "Threads/EventTimer.h"
-#include "Utils/IntrusiveList.h"
-#include "ServerBitmap.h"
+#include <ApplicationServer/AppserverMessageReader.h>
+#include <ApplicationServer/KeyboardManager.h>
+#include <ApplicationServer/Protocol.h>
+#include <ApplicationServer/ServerBitmap.h>
+#include <GUI/GUIEvent.h>
+#include <GUI/Style/GUIStyleInfo.h>
+#include <Math/Rect.h>
+#include <RPC/RPCDispatcher.h>
+#include <Signals/SignalTarget.h>
+#include <Threads/EventTimer.h>
+#include <Threads/Looper.h>
+#include <Utils/IntrusiveList.h>
 
 
 PDEFINE_LOG_CATEGORY(LogCategoryAppServer, "APPSERV", PLogSeverity::INFO_HIGH_VOL);
@@ -70,9 +73,34 @@ public:
     void ServerApplicationDestructed(ServerApplication* application);
     void InvalidatePointerRoutes();
 
+    void    UpdateRegions();
+    void    UpdateLowestInvalidView(Ptr<PServerView> view);
+
     void PushMouseCursor(ServerApplication* owner, PMouseCursorToken token, PMouseCursorID cursorID);
     void PopMouseCursor(ServerApplication* owner, PMouseCursorToken token);
     void RemoveMouseCursorStackEntries(ServerApplication* owner);
+
+    bool    RegisterViewWithWindowManager(handler_id viewHandle, PViewDockType dockType, const PString& name, const PRect& frame);
+    bool    UnregisterViewFromWindowManager(handler_id viewHandle);
+    bool    NotifyWindowFrameChanged(handler_id managerHandle, const PRect& frame);
+    void    AddEventStreamWriteWait(ServerApplication* application);
+    void    RemoveEventStreamWriteWait(ServerApplication* application);
+
+    void    RegisterWindowManager(ServerApplication* application);
+    void    SlotVirtualKeyboardEvent(const PKeyEvent& keyEvent, const PString& text);
+    void    GetKeyboardLayouts(ServerApplication* application, uint32_t requestID, uint32_t firstIndex);
+    void    GetKeyboardConfiguration(ServerApplication* application, uint32_t requestID);
+
+    void SetKeyboardConfiguration(
+        ServerApplication* application,
+        uint32_t requestID,
+        const PString& layout,
+        const PString& variant,
+        const PString& options);
+
+    void    GetGUIStyles(ServerApplication* application, uint32_t requestID, size_t firstIndex);
+    void    GetGUIStyleConfiguration(ServerApplication* application, uint32_t requestID);
+    void    SetGUIStyleConfiguration(ServerApplication* application, uint32_t requestID, const PString& style, const PString& variant);
 
     void SetPointerCapture(PPointerID pointerID, ServerApplication* application, Ptr<PServerView> rootView, PPointerCaptureID captureID, PPointerCaptureRequestID requestID, PPointerCaptureMode mode);
     void ReleasePointerCapture(PPointerID pointerID, ServerApplication* application, PPointerCaptureID captureID);
@@ -83,8 +111,16 @@ public:
 
     void            PowerLost(bool hasPower);
 private:
-    bool TrimBitmapCache(const CachedSrvBitmap* releasingBitmap = nullptr) noexcept;
-    void RemoveCachedBitmap(CachedSrvBitmap* bitmap) noexcept;
+    void    RegisterApplication(pid_t processID, const PString& name);
+    void    AcceptApplications();
+    void    AddApplicationStreamWait(ServerApplication* application, int descriptor, ObjectWaitMode mode);
+    void    ProcessApplications();
+    void    RemoveApplication(ServerApplication* application, bool removeHandler = true);
+
+    Ptr<PServerView> GetCommonInvalidView(Ptr<PServerView> currentInvalidRoot, Ptr<PServerView> newInvalidView) const;
+
+    bool    TrimBitmapCache(const CachedSrvBitmap* releasingBitmap = nullptr) noexcept;
+    void    RemoveCachedBitmap(CachedSrvBitmap* bitmap) noexcept;
 
     static constexpr size_t INPUT_EVENT_BUFFER_SIZE = 8192;
     static constexpr PMouseButton TOUCH_POINTER_BUTTON = PMouseButton::Left;
@@ -93,6 +129,13 @@ private:
     {
         PString Name;
         int     FileDescriptor = -1;
+    };
+
+    struct ApplicationStreamWait
+    {
+        ServerApplication*  Application;
+        int                 Descriptor;
+        ObjectWaitMode      Mode;
     };
 
     struct MouseCursorStackEntry
@@ -128,7 +171,8 @@ private:
         PointerGestureState Gesture;
     };
 
-    void WaitForEvents(TimeValNanos deadline) override;
+    virtual void WaitForEvents(TimeValNanos deadline) override;
+
     void OpenInputDevices();
     void ReadRegisteredInputDevices(int inputDevice, const PString& deviceName);
     void ReadInputEvents();
@@ -171,27 +215,11 @@ private:
     void RejectPointerCaptureRequest(PPointerID pointerID, PointerRouteState& pointerState, ServerApplication* application, Ptr<PServerView> rootView, PPointerCaptureRequestID requestID);
     PPointerCaptureID AllocatePointerCaptureID();
 
-    void SlotRegisterApplication(port_id replyPort, port_id clientPort, const PString& name);
-    void SlotUnregisterApplication(handler_id applicationHandle);
-    void SlotVirtualKeyboardEvent(const PKeyEvent& keyEvent, const PString& text);
-    void SlotGetKeyboardLayouts(port_id replyPort, uint32_t requestID, uint32_t firstIndex);
-    void SlotGetKeyboardConfiguration(port_id replyPort, uint32_t requestID);
-
-    void SlotSetKeyboardConfiguration(port_id replyPort,
-                                      uint32_t requestID,
-                                      const PString& layout,
-                                      const PString& variant,
-                                      const PString& options);
-
-    void SendKeyboardConfiguration(port_id replyPort, uint32_t requestID, PErrorCode error);
-
-    void SlotGetGUIStyles(port_id replyPort, uint32_t requestID, size_t firstIndex);
-    void SlotGetGUIStyleConfiguration(port_id replyPort, uint32_t requestID);
-    void SlotSetGUIStyleConfiguration(port_id replyPort, uint32_t requestID, const PString& style, const PString& variant);
-    void SendGUIStyleConfiguration(port_id replyPort, uint32_t requestID, PErrorCode error);
-    void LoadGUIStyleConfiguration();
-    void SaveGUIStyleConfiguration(const PString& style, const PString& variant);
-    void BroadcastGUIStyleConfiguration();
+    void    SendKeyboardConfiguration(ServerApplication* application, uint32_t requestID, PErrorCode error);
+    void    SendGUIStyleConfiguration(ServerApplication* application, uint32_t requestID, PErrorCode error);
+    void    LoadGUIStyleConfiguration();
+    void    SaveGUIStyleConfiguration(const PString& style, const PString& variant);
+    void    BroadcastGUIStyleConfiguration();
 
     static Ptr<PDisplayDriver>   s_DisplayDriver;
     static Ptr<PSrvBitmap>       s_ScreenBitmap;
@@ -205,15 +233,12 @@ private:
 
     alignas(PInputEvent) std::array<uint8_t, INPUT_EVENT_BUFFER_SIZE> m_InputEventBuffer;
 
-    ASRegisterApplication       m_RSRegisterApplication;
-    ASUnregisterApplication     m_RSUnregisterApplication;
-    ASVirtualKeyboardEvent      m_RSVirtualKeyboardEvent;
-    ASGetKeyboardLayouts        m_RSGetKeyboardLayouts;
-    ASGetKeyboardConfiguration  m_RSGetKeyboardConfiguration;
-    ASSetKeyboardConfiguration  m_RSSetKeyboardConfiguration;
-    ASGetGUIStyles m_RSGetGUIStyles;
-    ASGetGUIStyleConfiguration m_RSGetGUIStyleConfiguration;
-    ASSetGUIStyleConfiguration m_RSSetGUIStyleConfiguration;
+    PAppserverMessageReader             m_RegistrationReader;
+    PRPCDispatcher                      m_RegistrationDispatcher;
+    int                                 m_RegistrationDescriptor    = -1;
+    std::vector<Ptr<ServerApplication>> m_Applications;
+    std::vector<ApplicationStreamWait>  m_ApplicationStreamWaits;
+    ServerApplication*                  m_WindowManager             = nullptr;
 
     PString m_GUIStyleName = DEFAULT_GUI_STYLE_NAME;
     PString m_GUIStyleVariant = DEFAULT_GUI_STYLE_VARIANT;
@@ -222,22 +247,24 @@ private:
     Ptr<PFontManager>   m_FontManager;
    
     Ptr<PServerView>    m_TopView;
+    Ptr<PServerView>    m_LowestInvalidView;
 
     std::map<PPointerID, PointerRouteState> m_PointerRouteMap;
-    PPointerCaptureID                       m_NextPointerCaptureID = PFirstPointerCaptureID;
-    bool                                    m_PointerRoutesInvalid = false;
+    PPointerCaptureID                       m_NextPointerCaptureID          = PFirstPointerCaptureID;
+    bool                                    m_PointerRoutesInvalid          = false;
     bool                                    m_IsMouseCursorRequestedVisible = false;
-    bool                                    m_HasPower = true;
-    bool                                    m_TrimmingBitmapCache = false;
-    PServerView*                            m_KeyboardFocusView = nullptr;
+    bool                                    m_HasPower                      = true;
+    bool                                    m_TrimmingBitmapCache           = false;
+    bool                                    m_RegistrationStreamReadReady   = false;
+    PServerView*                            m_KeyboardFocusView             = nullptr;
 
     std::vector<MouseCursorStackEntry> m_MouseCursorStack;
     PMouseCursorID                     m_CurrentMouseCursorID = PInvalidMouseCursorID;
 
-    PPoint                         m_MousePosition;
-    std::vector<InputDevice>       m_InputDevices;
-    std::vector<uint8_t>           m_InputReadyFlags;
-    std::map<int32_t, PInputClass> m_RegisteredInputDevices;
+    PPoint                          m_MousePosition;
+    std::vector<InputDevice>        m_InputDevices;
+    std::vector<uint8_t>            m_WaitGroupReadyFlags;
+    std::map<int32_t, PInputClass>  m_RegisteredInputDevices;
 
     ApplicationServer(const ApplicationServer&) = delete;
     ApplicationServer& operator=(const ApplicationServer&) = delete;

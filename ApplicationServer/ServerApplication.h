@@ -9,25 +9,52 @@
 #pragma once
 
 
+#include <cstddef>
+#include <deque>
 #include <limits>
-#include <System/ExceptionHandling.h>
-#include "Threads/EventHandler.h"
-#include "Utils/MessagePort.h"
-#include "Math/Rect.h"
+#include <span>
+#include <tuple>
+#include <utility>
+#include <vector>
 
-#include "ApplicationServer/ApplicationServer.h"
+#include <errno.h>
+
+#include <ApplicationServer/ApplicationServer.h>
+#include <ApplicationServer/AppserverMessageReader.h>
+#include <ApplicationServer/Protocol.h>
+#include <Math/Rect.h>
+#include <RPC/RPCDispatcher.h>
+#include <System/ExceptionHandling.h>
+#include <Threads/EventHandler.h>
+
 #include "ServerView.h"
 
-
-class ServerApplication : public PEventHandler, public SignalTarget
+class ServerApplication : public PEventHandler
 {
 public:
-    ServerApplication(ApplicationServer* server, const PString& name, port_id clientPort);
+    ServerApplication(ApplicationServer* server, const PString& name, int requestFileDescriptor, int replyFileDescriptor, int eventFileDescriptor);
     ~ServerApplication();
-    
-    virtual bool HandleMessage(int32_t code, const void* data, size_t length) override;
-    
-    port_id         GetClientPort() const { return m_ClientPort; }
+
+    int GetRequestDescriptor() const { return m_RequestDescriptor; }
+    int GetEventDescriptor() const { return m_EventDescriptor; }
+
+    void    MarkStreamReady(ObjectWaitMode mode);
+    void    ProcessIO();
+    bool    IsTerminal() const noexcept { return m_Terminal; }
+    void    Disconnect() noexcept;
+    void    SetWindowManager() { m_IsWindowManager = true; }
+
+    template<typename TDefinition, typename... TArgs>
+    bool SendEvent(TArgs&&... args) noexcept
+    {
+        return SendMessage<TDefinition>(false, std::forward<TArgs>(args)...);
+    }
+
+    template<typename TDefinition, typename... TArgs>
+    bool SendReply(TArgs&&... args) noexcept
+    {
+        return SendMessage<TDefinition>(true, std::forward<TArgs>(args)...);
+    }
 
     Ptr<PSrvBitmap> GetBitmap(handle_id bitmapHandle) const;
     PServerBrush ResolveBrush(const PBrushData& data) const;
@@ -38,34 +65,42 @@ public:
     void HandlePointerCaptureLost(PPointerID pointerID, PPointerCaptureID captureID, PPointerCaptureLostReason reason);
 
 private:
+    bool    SendEventMessage(std::span<const uint8_t> message);
+    void    SendReplyMessage(std::span<const uint8_t> message);
+    void    FlushEvents();
+    void    HandleTransportError(PErrorCode error);
+    void    ProcessRequests();
+    void    SlotFlush();
+
     handle_id AllocateBitmapHandle();
     handle_id AllocateFontHandle();
 
-    void ProcessMessage(int32_t code, const void* data, size_t length);
-    bool CanDeferRegionUpdate(int32_t messageCode) const;
-    void UpdateRegions();
-    Ptr<PServerView> GetCommonInvalidView(Ptr<PServerView> currentInvalidRoot, Ptr<PServerView> newInvalidView) const;
-    void UpdateLowestInvalidView(Ptr<PServerView> view);
+    void    ProcessMessage(int32_t code, const void* data, size_t length);
+    bool    CanDeferRegionUpdate(int32_t messageCode) const;
 
-    void SlotCreateView(port_id replyPort, handler_id replyTarget, handler_id parentHandle, PViewDockType dockType, size_t index, const PViewFullState& state);
+    void    SlotUnregisterApplication();
+    void    SlotRegisterWindowManager();
+    void    SlotVirtualKeyboardEvent(const PKeyEvent& keyEvent, const PString& text);
+    void    SlotGetKeyboardLayouts(uint32_t requestID, uint32_t firstIndex);
+    void    SlotGetKeyboardConfiguration(uint32_t requestID);
+    void    SlotSetKeyboardConfiguration(uint32_t requestID, const PString& layout, const PString& variant, const PString& options);
+    void    SlotGetGUIStyles(uint32_t requestID, size_t firstIndex);
+    void    SlotGetGUIStyleConfiguration(uint32_t requestID);
+    void    SlotSetGUIStyleConfiguration(uint32_t requestID, const PString& style, const PString& variant);
+
+    void SlotCreateView(handler_id replyTarget, handler_id parentHandle, PViewDockType dockType, size_t index, const PViewFullState& state);
     void SlotDeleteView(handler_id clientHandle);
     void SlotSetPointerCapture(handler_id rootViewHandle, PPointerID pointerID, PPointerCaptureID captureID, PPointerCaptureRequestID requestID, PPointerCaptureMode mode);
     void SlotReleasePointerCapture(PPointerID pointerID, PPointerCaptureID captureID);
     void SlotSetKeyboardFocus(handler_id clientHandle, bool focus);
-    void SlotCreateBitmap(port_id replyPort, int width, int height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags);
-    void SlotLoadBitmap(port_id replyPort, const PString& path);
+    void SlotCreateBitmap(int width, int height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags);
+    void SlotLoadBitmap(const PString& path);
     void SlotDeleteBitmap(handle_id bitmapHandle);
     void SlotDefineImage(PImageID imageID, handle_id bitmapHandle, const PImageDescription& description);
     void SlotDeleteImage(PImageID imageID);
-    void SlotCreateFont(port_id replyPort, const PFontDescription& description);
+    void SlotCreateFont(const PFontDescription& description);
     void SlotDeleteFont(handle_id fontHandle);
-    void SlotMeasureFont(
-        port_id replyPort,
-        handle_id fontHandle,
-        const PString& text,
-        float width,
-        bool includeLast,
-        uint32_t previousGlyph);
+    void SlotMeasureFont(handle_id fontHandle, const PString& text, float width, bool includeLast, uint32_t previousGlyph);
     void SlotPushMouseCursor(PMouseCursorToken token, PMouseCursorID cursorID);
     void SlotPopMouseCursor(PMouseCursorToken token);
     void SlotViewSetFrame(handler_id clientHandle, const PRect& frame, handler_id requestingClient);
@@ -75,7 +110,7 @@ private:
     void SlotViewAddChild(size_t index, handler_id viewHandle, handler_id childHandle, handler_id managerHandle);
     void SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const PRegion& region);
     void SlotViewSetShapeRegion(handler_id viewHandle, bool enabled, const PRegion& region);
-    void SlotSync(port_id replyPort);
+    void SlotSync();
     void SlotViewToggleDepth(handler_id viewHandle)                                         { ForwardToView(viewHandle, &PServerView::ToggleDepth); }
     void SlotViewBeginUpdate(handler_id viewHandle)                                         { ForwardToView(viewHandle, &PServerView::BeginUpdate); }
     void SlotViewEndUpdate(handler_id viewHandle)                                           { ForwardToView(viewHandle, &PServerView::EndUpdate); }
@@ -183,91 +218,97 @@ private:
         }
     }
 
-    ApplicationServer*  m_Server;
-    port_id             m_ClientPort;
-    
-    Ptr<PServerView> m_LowestInvalidView;
-    bool            m_HaveInvalidRegions = false;
+    template<typename TDefinition, auto TCallback>
+    void RegisterCommand()
+    {
+        RegisterCommand<TDefinition, TCallback>(std::type_identity<typename TDefinition::ArgumentTypes>());
+    }
 
-    handle_id                           m_NextBitmapHandle = 1;
-    std::map<handle_id, Ptr<PSrvBitmap>> m_BitmapMap;
-    std::map<PImageID, Ptr<PServerImage>> m_ImageMap;
-    std::map<handle_id, Ptr<PServerFontInstance>> m_FontMap;
+    template<typename TDefinition, auto TCallback, typename... TArgs>
+    void RegisterCommand(std::type_identity<std::tuple<TArgs...>>)
+    {
+        m_Dispatcher.AddHandler<TDefinition>(this, &ServerApplication::InvokeCommand<TCallback, TArgs...>);
+    }
+
+    template<auto TCallback, typename... TArgs>
+    void InvokeCommand(TArgs... args)
+    {
+        try
+        {
+            (this->*TCallback)(std::forward<TArgs>(args)...);
+        }
+        // Keep command errors separate from failures decoding their arguments.
+        PERROR_CATCH([this](PErrorCode error) { m_CommandError = error; });
+    }
+
+    template<typename TDefinition, typename... TArgs>
+    bool SendMessage(bool reply, TArgs&&... args) noexcept
+    {
+        if (m_Terminal)
+        {
+            set_last_error(EPIPE);
+            return false;
+        }
+        try
+        {
+            const size_t argumentSize = PAppserverInvoker<TDefinition>::GetSize(args...);
+            if (argumentSize > PAPPSERVER_MSG_PAYLOAD_SIZE)
+            {
+                if (reply) {
+                    Disconnect();
+                }
+                set_last_error(EMSGSIZE);
+                return false;
+            }
+            const size_t                        messageSize = sizeof(AppserverMessage) + argumentSize;
+            alignas(std::max_align_t) uint8_t   messageBuffer[messageSize];
+            AppserverMessage*                   message     = reinterpret_cast<AppserverMessage*>(messageBuffer);
+            message->Length = uint32_t(messageSize);
+            message->Code = TDefinition::HandlerID;
+            PAppserverInvoker<TDefinition> invoker;
+            invoker(message + 1, argumentSize, std::forward<TArgs>(args)...);
+            if (reply)
+            {
+                SendReplyMessage({messageBuffer, messageSize});
+                return true;
+            }
+            return SendEventMessage({messageBuffer, messageSize});
+        }
+        PERROR_CATCH(([this, reply](PErrorCode error)
+        {
+            if (reply) {
+                Disconnect();
+            }
+            set_last_error(std::to_underlying(error));
+        }));
+        return false;
+    }
 
     // Accessed only by the application-server looper.
     static handle_id s_NextFontHandle;
 
-    ASSync                      RSSync;
-    ASCreateView                RSCreateView;
-    ASDeleteView                RSDeleteView;
-    ASSetPointerCapture         RSSetPointerCapture;
-    ASReleasePointerCapture     RSReleasePointerCapture;
-    ASSetKeyboardFocus          RSSetKeyboardFocus;
-    ASCreateBitmap              RSCreateBitmap;
-    ASLoadBitmap                RSLoadBitmap;
-    ASDeleteBitmap              RSDeleteBitmap;
-    ASDefineImage RSDefineImage;
-    ASDeleteImage RSDeleteImage;
-    ASCreateFont                RSCreateFont;
-    ASDeleteFont                RSDeleteFont;
-    ASMeasureFont               RSMeasureFont;
-    ASPushMouseCursor           RSPushMouseCursor;
-    ASPopMouseCursor            RSPopMouseCursor;
-    ASViewSetFrame              RSViewSetFrame;
-    ASViewSetFlags              RSViewSetFlags;
-    ASViewInvalidate            RSViewInvalidate;
-    ASViewInvalidateFull        RSViewInvalidateFull;
-    ASViewAddChild              RSViewAddChild;
-    ASViewSetDrawRegion         RSViewSetDrawRegion;
-    ASViewSetShapeRegion        RSViewSetShapeRegion;
-    ASViewToggleDepth           RSViewToggleDepth;
-    ASViewBeginUpdate           RSViewBeginUpdate;
-    ASViewEndUpdate             RSViewEndUpdate;
-    ASViewShow                  RSViewShow;
-    ASViewSetHitMode            RSViewSetHitMode;
-    ASViewSetFgColor            RSViewSetFgColor;
-    ASViewSetBrush              RSViewSetBrush;
-    ASViewSetBrushOrigin        RSViewSetBrushOrigin;
-    ASViewSetBackgroundBrush    RSViewSetBackgroundBrush;
-    ASViewSetBackgroundBrushOrigin RSViewSetBackgroundBrushOrigin;
-    ASViewSetColorTransform RSViewSetColorTransform;
-    ASViewSetDrawingBrushColorTransform RSViewSetDrawingBrushColorTransform;
-    ASViewSetBackgroundColorTransform RSViewSetBackgroundColorTransform;
-    ASViewEraseRect RSViewEraseRect;
-    ASViewSetFocusKeyboardMode  RSViewSetFocusKeyboardMode;
-    ASViewSetDrawingMode        RSViewSetDrawingMode;
-    ASViewSetFont               RSViewSetFont;
-    ASViewSetPenWidth           RSViewSetPenWidth;
-    ASViewSetCapStyle           RSViewSetCapStyle;
-    ASViewSetJointStyle         RSViewSetJointStyle;
-    ASViewSetMiterLimit         RSViewSetMiterLimit;
-    ASViewSetDashPattern        RSViewSetDashPattern;
-    ASViewSetDashOffset         RSViewSetDashOffset;
-    ASViewBeginPolyline         RSViewBeginPolyline;
-    ASViewAddPolylinePoint      RSViewAddPolylinePoint;
-    ASViewEndPolyline           RSViewEndPolyline;
-    ASViewMovePenTo             RSViewMovePenTo;
-    ASViewDrawLine1             RSViewDrawLine1;
-    ASViewDrawLine2             RSViewDrawLine2;
-    ASViewDrawRect              RSViewDrawRect;
-    ASViewFillRect              RSViewFillRect;
-    ASViewFillRectBrush         RSViewFillRectBrush;
-    ASViewFillRectBrushFrame    RSViewFillRectBrushFrame;
-    ASViewFillCircle            RSViewFillCircle;
-    ASViewDrawEllipse           RSViewDrawEllipse;
-    ASViewDrawPie               RSViewDrawPie;
-    ASViewFillTriangle          RSViewFillTriangle;
-    ASViewBeginTriangles        RSViewBeginTriangles;
-    ASViewAddTriangle           RSViewAddTriangle;
-    ASViewEndTriangles          RSViewEndTriangles;
-    ASViewDrawString            RSViewDrawString;
-    ASViewDrawStringWidth       RSViewDrawStringWidth;
-    ASViewScrollBy              RSViewScrollBy;
-    ASViewCopyRect              RSViewCopyRect;
-    ASViewDrawBitmap            RSViewDrawBitmap;
-    ASViewDrawScaledBitmap      RSViewDrawScaledBitmap;
-    ASViewDebugDraw             RSViewDebugDraw;
-    
+    static constexpr size_t MAX_PENDING_EVENTS = 1000;
+
+    ApplicationServer*                  m_Server;
+    PAppserverMessageReader             m_RequestReader;
+    PRPCDispatcher                      m_Dispatcher;
+    std::deque<std::vector<uint8_t>>    m_PendingEvents;
+
+    std::map<handle_id, Ptr<PSrvBitmap>>            m_BitmapMap;
+    std::map<PImageID, Ptr<PServerImage>>           m_ImageMap;
+    std::map<handle_id, Ptr<PServerFontInstance>>   m_FontMap;
+
+    size_t      m_EventOffset               = 0;
+    int         m_RequestDescriptor;
+    int         m_ReplyDescriptor;
+    int         m_EventDescriptor;
+    handle_id   m_NextBitmapHandle          = 1;
+    PErrorCode  m_CommandError              = PErrorCode::Success;
+    bool        m_RequestStreamReadReady    = false;
+    bool        m_EventStreamWriteReady     = false;
+    bool        m_IsWindowManager           = false;
+    bool        m_Terminal                  = false;
+
     ServerApplication(const ServerApplication&) = delete;
     ServerApplication& operator=(const ServerApplication&) = delete;
 };

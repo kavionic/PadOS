@@ -421,8 +421,8 @@ private:
     friend class PViewBase<PView>;
     friend class PScrollBar;
 
-    template<typename SIGNAL, typename... ARGS>
-    void Post(ARGS&&... args)
+    template<typename TDefinition, typename... TArgTypes>
+    void Post(TArgTypes&&... args)
     {
         if (m_ServerHandle != INVALID_HANDLE)
         {
@@ -430,7 +430,7 @@ private:
             if (app != nullptr)
             {
                 assert(!app->IsRunning() || app->GetMutex().IsLocked());
-                SIGNAL::Sender::Emit(app, &PApplication::AllocMessageBuffer, SIGNAL::GetID(), m_ServerHandle, args...);
+                app->Post<TDefinition>(m_ServerHandle, std::forward<TArgTypes>(args)...);
             }
         }
     }        

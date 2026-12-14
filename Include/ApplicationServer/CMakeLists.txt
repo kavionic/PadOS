@@ -19,4 +19,9 @@ target_sources(PadOS_ApplicationServer PRIVATE
 	ServerBitmap.h
 )
 
+target_sources(PadOS_System PRIVATE
+	AppserverMessageReader.h
+	TransportProtocol.h
+)
+
 add_subdirectory(Fonts)

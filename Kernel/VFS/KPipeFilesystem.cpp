@@ -166,20 +166,20 @@ void KPipeFilesystem::CloseFile(Ptr<KFSVolume> volume, KFileNode* file)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-size_t KPipeFilesystem::Read(Ptr<KFileNode> file, void* buffer, size_t length, off64_t /*position*/)
+size_t KPipeFilesystem::Read(Ptr<KFileNode> file, const iovec_t* segments, size_t segmentCount, off64_t /*position*/)
 {
     Ptr<KFIFOInode> fifoInode = ptr_static_cast<KFIFOInode>(file->GetInode());
-    return fifoInode->Read(*file, buffer, length);
+    return fifoInode->Read(*file, segments, segmentCount);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-size_t KPipeFilesystem::Write(Ptr<KFileNode> file, const void* buffer, size_t length, off64_t /*position*/)
+size_t KPipeFilesystem::Write(Ptr<KFileNode> file, const iovec_t* segments, size_t segmentCount, off64_t /*position*/)
 {
     Ptr<KFIFOInode> fifoInode = ptr_static_cast<KFIFOInode>(file->GetInode());
-    return fifoInode->Write(*file, buffer, length);
+    return fifoInode->Write(*file, segments, segmentCount);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -6,21 +6,29 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Created: 06.11.2017 23:22:03
 
-#include <System/Platform.h>
-
 #include <algorithm>
+#include <cerrno>
 #include <optional>
+#include <system_error>
+
 #include <string.h>
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/syslimits.h>
+#include <sys/uio.h>
+#include <unistd.h>
+
 #include <App/Application.h>
-#include <GUI/Styles/DefaultGUIStyle.h>
-#include <GUI/Style/GUIStyleFactory.h>
-#include <GUI/View.h>
-#include <GUI/Bitmap.h>
 #include <ApplicationServer/ApplicationServer.h>
 #include <ApplicationServer/DisplayDriver.h>
+#include <GUI/Bitmap.h>
+#include <GUI/Style/GUIStyleFactory.h>
+#include <GUI/Styles/DefaultGUIStyle.h>
+#include <GUI/View.h>
 #include <Storage/Path.h>
 #include <System/ExceptionHandling.h>
+#include <System/Platform.h>
 #include <Utils/UTF8Utils.h>
 
 
@@ -48,67 +56,37 @@ void PApplication::SetDefaultApplication(PApplication* application)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PApplication::PApplication(const PString& name) : PLooper(name, 1000, PAPPSERVER_MSG_BUFFER_SIZE), m_ReplyPort("app_reply", 1000)
+PApplication::PApplication(const PString& name) : PLooper(name, 1000, PAPPSERVER_MSG_BUFFER_SIZE)
 {
     m_GUIStyle = ptr_new<PDefaultGUIStyle>(this);
 
-    RegisterRemoteSignal(&m_RSPaintView, &PApplication::HandlePaint);
-    RegisterRemoteSignal(&m_RSViewFrameChanged, &PApplication::HandleViewFrameChanged);
-    RegisterRemoteSignal(&m_RSViewScreenPositionChanged, &PApplication::HandleViewScreenPositionChanged);
-    RegisterRemoteSignal(&m_RSViewFocusChanged, &PApplication::HandleViewFocusChanged);
-    RegisterRemoteSignal(&m_RSHandleKeyboardEvent, &PApplication::HandleKeyboardEvent);
-    RegisterRemoteSignal(&m_RSKeyboardLayoutsReply, &PApplication::HandleKeyboardLayouts);
-    RegisterRemoteSignal(&m_RSKeyboardConfigurationReply, &PApplication::HandleKeyboardConfiguration);
-    RegisterRemoteSignal(&m_RSGetGUIStylesReply, &PApplication::HandleGetGUIStylesReply);
-    RegisterRemoteSignal(&m_RSGUIStyleConfigurationReply, &PApplication::HandleGUIStyleConfiguration);
-    RegisterRemoteSignal(&m_RSGUIStyleChanged, &PApplication::HandleGUIStyleChanged);
-    RegisterRemoteSignal(&m_RSHandlePointerEvent, &PApplication::HandlePointerEvent);
-    RegisterRemoteSignal(&m_RSHandlePointerCaptureRequestReply, &PApplication::HandlePointerCaptureRequestReply);
-    RegisterRemoteSignal(&m_RSHandlePointerCaptureLost, &PApplication::HandlePointerCaptureLost);
-    RegisterRemoteSignal(&m_RSUpdatePointerRootView, &PApplication::HandlePointerRootViewUpdate);
+    RegisterServerHandler<ASPaintView>(this, &PApplication::HandlePaint);
+    RegisterServerHandler<ASViewFrameChanged>(this, &PApplication::HandleViewFrameChanged);
+    RegisterServerHandler<ASViewScreenPositionChanged>(this, &PApplication::HandleViewScreenPositionChanged);
+    RegisterServerHandler<ASViewFocusChanged>(this, &PApplication::HandleViewFocusChanged);
+    RegisterServerHandler<ASHandleKeyboardEvent>(this, &PApplication::HandleKeyboardEvent);
+    RegisterServerHandler<ASKeyboardLayoutsReply>(this, &PApplication::HandleKeyboardLayouts);
+    RegisterServerHandler<ASKeyboardConfigurationReply>(this, &PApplication::HandleKeyboardConfiguration);
+    RegisterServerHandler<ASGetGUIStylesReply>(this, &PApplication::HandleGetGUIStylesReply);
+    RegisterServerHandler<ASGUIStyleConfigurationReply>(this, &PApplication::HandleGUIStyleConfiguration);
+    RegisterServerHandler<ASGUIStyleChanged>(this, &PApplication::HandleGUIStyleChanged);
+    RegisterServerHandler<ASHandlePointerEvent>(this, &PApplication::HandlePointerEvent);
+    RegisterServerHandler<ASHandlePointerCaptureRequestReply>(this, &PApplication::HandlePointerCaptureRequestReply);
+    RegisterServerHandler<ASHandlePointerCaptureLost>(this, &PApplication::HandlePointerCaptureLost);
+    RegisterServerHandler<ASUpdatePointerRootView>(this, &PApplication::HandlePointerRootViewUpdate);
 
-    PString initialStyle;
-    PString initialVariant;
-    ASRegisterApplicationReply::Receiver registrationReply;
-    registrationReply.Connect(this, [this, &initialStyle, &initialVariant](handler_id serverHandle, const PString& style, const PString& variant)
-    {
-        m_ServerHandle = serverHandle;
-        initialStyle = style;
-        initialVariant = variant;
-    });
+    m_ReplyDispatcher.AddHandler<ASRegisterApplicationReply>(this, &PApplication::HandleRegistrationReply);
+    m_ReplyDispatcher.AddHandler<ASRegisterWindowManagerReply>(this, &PApplication::HandleEmptyReply);
+    m_ReplyDispatcher.AddHandler<ASSyncReply>(this, &PApplication::HandleEmptyReply);
+    m_ReplyDispatcher.AddHandler<ASCreateViewReply>(this, &PApplication::HandleReply<MsgCreateViewReply>);
+    m_ReplyDispatcher.AddHandler<ASCreateBitmapReply>(this, &PApplication::HandleReply<MsgCreateBitmapReply>);
+    m_ReplyDispatcher.AddHandler<ASLoadBitmapReply>(this, &PApplication::HandleReply<MsgLoadBitmapReply>);
+    m_ReplyDispatcher.AddHandler<ASCreateFontReply>(this, &PApplication::HandleReply<MsgCreateFontReply>);
+    m_ReplyDispatcher.AddHandler<ASMeasureFontReply>(this, &PApplication::HandleReply<MsgMeasureFontReply>);
 
-    if (!p_post_to_remotesignal<ASRegisterApplication>(
-        p_get_appserver_port(),
-        INVALID_HANDLE,
-        TimeValNanos::infinit,
-        m_ReplyPort.GetHandle(),
-        GetPortID(),
-        GetName())) {
-        PERROR_THROW_CODE(PErrorCode(get_last_error()));
-    }
-
-    for (;;)
-    {
-        int32_t code;
-        const ssize_t length = m_ReplyPort.ReceiveMessage(nullptr, &code, m_SendBuffer, sizeof(m_SendBuffer));
-        if (length >= 0)
-        {
-            if (code == ASRegisterApplicationReply::GetID())
-            {
-                registrationReply.Dispatch(m_SendBuffer, size_t(length));
-                if (m_ServerHandle != INVALID_HANDLE) {
-                    break;
-                }
-            }
-            p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Invalid application registration reply: {}", code);
-            PERROR_THROW_CODE(PErrorCode::INVAL);
-        }
-        else if (get_last_error() != EINTR)
-        {
-            PERROR_THROW_CODE(PErrorCode(get_last_error()));
-        }
-    }
-    HandleGUIStyleChanged(initialStyle, initialVariant);
+    PScopeFail connectionGuard([this]() { CloseServerConnection(); RemoveServerFIFOs(); });
+    const RegistrationReply reply = ConnectToServer();
+    HandleGUIStyleChanged(reply.Style, reply.Variant);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -117,30 +95,29 @@ PApplication::PApplication(const PString& name) : PLooper(name, 1000, PAPPSERVER
 
 PApplication::~PApplication()
 {
-    std::optional<MutexObjGuard> mutexGuard;
-    if (IsRunning() && !GetMutex().IsLocked()) {
-        mutexGuard.emplace(GetMutex());
-    }
-    // Release queued views while they can still use the application.
-    while (!m_ViewsNeedingLayout.empty())
+    PScopeExit connectionGuard([this]() { CloseServerConnection(); RemoveServerFIFOs(); });
+    try
     {
-        auto pendingView = m_ViewsNeedingLayout.extract(m_ViewsNeedingLayout.begin());
-        pendingView.value()->m_IsLayoutPending = false;
-    }
-    m_GUIStyle = nullptr;
-    m_StandardBrushes.fill(PBrush::zero);
-    m_NamedBrushes.clear();
-    Flush();
-    if (m_ServerHandle != INVALID_HANDLE)
-    {
-        if (!p_post_to_remotesignal<ASUnregisterApplication>(p_get_appserver_port(), INVALID_HANDLE, TimeValNanos::infinit, m_ServerHandle))
+        std::optional<MutexObjGuard> mutexGuard;
+        if (IsRunning() && !GetMutex().IsLocked()) {
+            mutexGuard.emplace(GetMutex());
+        }
+        // Release queued views while they can still use the application.
+        while (!m_ViewsNeedingLayout.empty())
         {
-            p_system_log<PLogSeverity::ERROR>(
-                LogCategoryGUITK,
-                "Application::~Application() failed to unregister application: {}",
-                strerror(get_last_error()));
+            auto pendingView = m_ViewsNeedingLayout.extract(m_ViewsNeedingLayout.begin());
+            pendingView.value()->m_IsLayoutPending = false;
+        }
+        m_GUIStyle = nullptr;
+        m_StandardBrushes.fill(PBrush::zero);
+        m_NamedBrushes.clear();
+        if (m_ServerHandle != INVALID_HANDLE)
+        {
+            Flush();
+            SendImmediate<ASUnregisterApplication>();
         }
     }
+    PERROR_CATCH([](PErrorCode error) { p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Application destruction failed: {}", p_strerror(error)); });
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -180,24 +157,28 @@ void PApplication::SetGUIStyle(Ptr<const PGUIStyle> style)
 
 void PApplication::Idle()
 {
+    if (m_ServerEventsReady)
+    {
+        m_ServerEventsReady = false;
+        for (;;)
+        {
+            PScopeFail connectionGuard([this]() { CloseServerConnection(); });
+            if (!m_EventReader.ReadMessage(m_EventDescriptor)) {
+                break;
+            }
+            const AppserverMessage& message         = m_EventReader.GetMessage();
+            const void*             arguments       = &message + 1;
+            const size_t            argumentSize    = message.Length - sizeof(message);
+            if (message.Code != ASPaintView::HandlerID && message.Code != ASHandlePointerEvent::HandlerID) {
+                DispatchPendingPointerEvents();
+            }
+            m_EventDispatcher.Dispatch(message.Code, arguments, argumentSize, nullptr, 0);
+        }
+    }
     DispatchPendingPointerEvents();
     LayoutViews();
     RefreshPointerPaths();
     Flush();
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-bool PApplication::HandleMessage(handler_id targetHandler, int32_t code, const void* data, size_t length)
-{
-    if (targetHandler != INVALID_HANDLE
-        || (code != ASPaintView::GetID() && code != ASHandlePointerEvent::GetID()))
-    {
-        DispatchPendingPointerEvents();
-    }
-    return false;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -357,15 +338,10 @@ bool PApplication::RequestKeyboardLayouts(KeyboardLayoutsCallback callback, uint
     const uint32_t requestID = AllocateKeyboardRequestID();
     m_KeyboardLayoutsCallbacks.emplace(requestID, std::move(callback));
     PScopeExit rollback([this, requestID]() { m_KeyboardLayoutsCallbacks.erase(requestID); });
-    if (!p_post_to_remotesignal<ASGetKeyboardLayouts>(
-        p_get_appserver_port(),
-        INVALID_HANDLE,
-        TimeValNanos::zero,
-        GetPortID(),
-        requestID,
-        firstIndex)) {
-        return false;
+    try {
+        SendImmediate<ASGetKeyboardLayouts>(requestID, firstIndex);
     }
+    PERROR_CATCH_SET_ERRNO(false);
     rollback.release();
     return true;
 }
@@ -385,14 +361,10 @@ bool PApplication::RequestKeyboardConfiguration(KeyboardConfigurationCallback ca
     const uint32_t requestID = AllocateKeyboardRequestID();
     m_KeyboardConfigurationCallbacks.emplace(requestID, std::move(callback));
     PScopeExit rollback([this, requestID]() { m_KeyboardConfigurationCallbacks.erase(requestID); });
-    if (!p_post_to_remotesignal<ASGetKeyboardConfiguration>(
-        p_get_appserver_port(),
-        INVALID_HANDLE,
-        TimeValNanos::zero,
-        GetPortID(),
-        requestID)) {
-        return false;
+    try {
+        SendImmediate<ASGetKeyboardConfiguration>(requestID);
     }
+    PERROR_CATCH_SET_ERRNO(false);
     rollback.release();
     return true;
 }
@@ -414,24 +386,17 @@ bool PApplication::SetKeyboardConfiguration(
         return false;
     }
     const uint32_t requestID = AllocateKeyboardRequestID();
-    if (ASSetKeyboardConfiguration::Sender::Serializer::GetSize(GetPortID(), requestID, layout, variant, options) > PAPPSERVER_MSG_BUFFER_SIZE)
+    if (PAppserverInvoker<ASSetKeyboardConfiguration>::GetSize(requestID, layout, variant, options) > PAPPSERVER_MSG_PAYLOAD_SIZE)
     {
         set_last_error(EINVAL);
         return false;
     }
     m_KeyboardConfigurationCallbacks.emplace(requestID, std::move(callback));
     PScopeExit rollback([this, requestID]() { m_KeyboardConfigurationCallbacks.erase(requestID); });
-    if (!p_post_to_remotesignal<ASSetKeyboardConfiguration>(
-        p_get_appserver_port(),
-        INVALID_HANDLE,
-        TimeValNanos::zero,
-        GetPortID(),
-        requestID,
-        layout,
-        variant,
-        options)) {
-        return false;
+    try {
+        SendImmediate<ASSetKeyboardConfiguration>(requestID, layout, variant, options);
     }
+    PERROR_CATCH_SET_ERRNO(false);
     rollback.release();
     return true;
 }
@@ -449,9 +414,7 @@ void PApplication::RequestGUIStyles(GUIStylesCallback callback, size_t firstInde
     const uint32_t requestID = AllocateGUIStyleRequestID();
     m_GUIStylesCallbacks.emplace(requestID, std::move(callback));
     PScopeFail rollback([this, requestID]() { m_GUIStylesCallbacks.erase(requestID); });
-    if (!p_post_to_remotesignal<ASGetGUIStyles>(p_get_appserver_port(), INVALID_HANDLE, TimeValNanos::zero, GetPortID(), requestID, firstIndex)) {
-        PERROR_THROW_CODE(PErrorCode(get_last_error()));
-    }
+    SendImmediate<ASGetGUIStyles>(requestID, firstIndex);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -467,9 +430,7 @@ void PApplication::RequestGUIStyleConfiguration(GUIStyleConfigurationCallback ca
     const uint32_t requestID = AllocateGUIStyleRequestID();
     m_GUIStyleConfigurationCallbacks.emplace(requestID, std::move(callback));
     PScopeFail rollback([this, requestID]() { m_GUIStyleConfigurationCallbacks.erase(requestID); });
-    if (!p_post_to_remotesignal<ASGetGUIStyleConfiguration>(p_get_appserver_port(), INVALID_HANDLE, TimeValNanos::zero, GetPortID(), requestID)) {
-        PERROR_THROW_CODE(PErrorCode(get_last_error()));
-    }
+    SendImmediate<ASGetGUIStyleConfiguration>(requestID);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -479,22 +440,13 @@ void PApplication::RequestGUIStyleConfiguration(GUIStyleConfigurationCallback ca
 void PApplication::SetGUIStyleConfiguration(GUIStyleConfigurationCallback callback, const PString& style, const PString& variant)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
-    if (!callback || ASSetGUIStyleConfiguration::Sender::Serializer::GetSize(GetPortID(), uint32_t(0), style, variant) > PAPPSERVER_MSG_BUFFER_SIZE) {
+    if (!callback || PAppserverInvoker<ASSetGUIStyleConfiguration>::GetSize(uint32_t(0), style, variant) > PAPPSERVER_MSG_PAYLOAD_SIZE) {
         PERROR_THROW_CODE(PErrorCode::INVAL);
     }
     const uint32_t requestID = AllocateGUIStyleRequestID();
     m_GUIStyleConfigurationCallbacks.emplace(requestID, std::move(callback));
     PScopeFail rollback([this, requestID]() { m_GUIStyleConfigurationCallbacks.erase(requestID); });
-    if (!p_post_to_remotesignal<ASSetGUIStyleConfiguration>(
-        p_get_appserver_port(),
-        INVALID_HANDLE,
-        TimeValNanos::zero,
-        GetPortID(),
-        requestID,
-        style,
-        variant)) {
-        PERROR_THROW_CODE(PErrorCode(get_last_error()));
-    }
+    SendImmediate<ASSetGUIStyleConfiguration>(requestID, style, variant);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -507,15 +459,12 @@ Ptr<const PBitmap> PApplication::LoadBitmap(const PPath& path)
     if (m_ServerHandle == INVALID_HANDLE) {
         PERROR_THROW_CODE(PErrorCode::NOENT);
     }
-    if (ASLoadBitmap::Sender::Serializer::GetSize(m_ReplyPort.GetHandle(), path.GetPath()) > PAPPSERVER_MSG_BUFFER_SIZE) {
+    if (PAppserverInvoker<ASLoadBitmap>::GetSize(path.GetPath()) > PAPPSERVER_MSG_PAYLOAD_SIZE) {
         PERROR_THROW_CODE(PErrorCode::OVERFLOW);
     }
-    Flush();
-    if (!p_post_to_remotesignal<ASLoadBitmap>(p_get_appserver_port(), m_ServerHandle, TimeValNanos::infinit, m_ReplyPort.GetHandle(), path.GetPath())) {
-        PERROR_THROW_CODE(PErrorCode(get_last_error()));
-    }
+    SendImmediate<ASLoadBitmap>(path.GetPath());
     MsgLoadBitmapReply reply;
-    ReceiveReply(PAppserverProtocol::LOAD_BITMAP_REPLY, &reply, sizeof(reply));
+    ReceiveReply(ASLoadBitmapReply::HandlerID, &reply);
     PERROR_ERRORCODE_THROW_ON_FAIL(reply.Error);
     PScopeFail releaseHandle([this, &reply] { DeleteBitmap(reply.BitmapHandle); });
     return ptr_new<PBitmap>(reply.BitmapHandle, reply.Bounds, reply.ColorSpace, reply.Framebuffer, reply.BytesPerRow, this);
@@ -525,40 +474,36 @@ Ptr<const PBitmap> PApplication::LoadBitmap(const PPath& path)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool PApplication::CreateBitmap(int width, int height, PEColorSpace colorSpace, uint32_t flags, handle_id& outHandle, uint8_t*& inOutFramebuffer, size_t& inOutBytesPerRow)
+bool PApplication::CreateBitmap(
+    int width,
+    int height,
+    PEColorSpace colorSpace,
+    uint32_t flags,
+    handle_id& outHandle,
+    uint8_t*& inOutFramebuffer,
+    size_t& inOutBytesPerRow)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
-
-    Post<ASCreateBitmap>(m_ReplyPort.GetHandle(), width, height, colorSpace, (flags & PBitmap::CUSTOM_FRAMEBUFFER) ? inOutFramebuffer : nullptr, (flags & PBitmap::CUSTOM_FRAMEBUFFER) ? inOutBytesPerRow : 0, flags);
-    Flush();
-
-    for (;;)
+    try
     {
+        SendImmediate<ASCreateBitmap>(
+            width,
+            height,
+            colorSpace,
+            (flags & PBitmap::CUSTOM_FRAMEBUFFER) ? inOutFramebuffer : nullptr,
+            (flags & PBitmap::CUSTOM_FRAMEBUFFER) ? inOutBytesPerRow : 0,
+            flags);
         MsgCreateBitmapReply reply;
-        int32_t              code;
-        if (m_ReplyPort.ReceiveMessage(nullptr, &code, &reply, sizeof(reply)))
-        {
-            if (code == PAppserverProtocol::CREATE_BITMAP_REPLY)
-            {
-                if (reply.m_BitmapHandle == INVALID_HANDLE) {
-                    return false;
-                }
-                outHandle         = reply.m_BitmapHandle;
-                inOutFramebuffer  = reply.m_Framebuffer;
-                inOutBytesPerRow  = reply.m_BytesPerRow;
-                return true;
-            }
-            else
-            {
-                p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Application::CreateBitmap() received invalid reply: {}", code);
-            }
-        }
-        else if (get_last_error() != EINTR)
-        {
-            p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Application::CreateBitmap() receive failed: {}", strerror(get_last_error()));
+        ReceiveReply(ASCreateBitmapReply::HandlerID, &reply);
+        if (reply.m_BitmapHandle == INVALID_HANDLE) {
             return false;
         }
+        outHandle = reply.m_BitmapHandle;
+        inOutFramebuffer = reply.m_Framebuffer;
+        inOutBytesPerRow = reply.m_BytesPerRow;
+        return true;
     }
+    PERROR_CATCH_SET_ERRNO(false);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -568,8 +513,16 @@ bool PApplication::CreateBitmap(int width, int height, PEColorSpace colorSpace, 
 void PApplication::DeleteBitmap(handle_id bitmapHandle)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
-
-    Post<ASDeleteBitmap>(bitmapHandle);
+    if (m_ServerHandle != INVALID_HANDLE)
+    {
+        try {
+            Post<ASDeleteBitmap>(bitmapHandle);
+        }
+        PERROR_CATCH([](PErrorCode error)
+        {
+            p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Application resource release failed: {}", p_strerror(error));
+        });
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -641,8 +594,16 @@ PImageID PApplication::DefineImage(const PImageDescription& description, handle_
 void PApplication::DeleteImage(PImageID imageID)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
-    // Queue deletion before making the ID available for a later definition.
-    Post<ASDeleteImage>(imageID);
+    if (m_ServerHandle != INVALID_HANDLE)
+    {
+        try {
+            Post<ASDeleteImage>(imageID);
+        }
+        PERROR_CATCH([](PErrorCode error)
+        {
+            p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Application resource release failed: {}", p_strerror(error));
+        });
+    }
     m_AllocatedImageIDs.erase(imageID);
 }
 
@@ -657,19 +618,12 @@ handle_id PApplication::CreateFont(const PFontDescription& description, PFontHei
     if (m_ServerHandle == INVALID_HANDLE) {
         PERROR_THROW_CODE(PErrorCode::NOENT);
     }
-    if (ASCreateFont::Sender::Serializer::GetSize(m_ReplyPort.GetHandle(), description) > PAPPSERVER_MSG_BUFFER_SIZE) {
+    if (PAppserverInvoker<ASCreateFont>::GetSize(description) > PAPPSERVER_MSG_PAYLOAD_SIZE) {
         PERROR_THROW_CODE(PErrorCode::OVERFLOW);
     }
-    if (!p_post_to_remotesignal<ASCreateFont>(
-        p_get_appserver_port(),
-        m_ServerHandle,
-        TimeValNanos::infinit,
-        m_ReplyPort.GetHandle(),
-        description)) {
-        PERROR_THROW_CODE(PErrorCode(get_last_error()));
-    }
+    SendImmediate<ASCreateFont>(description);
     MsgCreateFontReply reply;
-    ReceiveReply(PAppserverProtocol::CREATE_FONT_REPLY, &reply, sizeof(reply));
+    ReceiveReply(ASCreateFontReply::HandlerID, &reply);
     PERROR_ERRORCODE_THROW_ON_FAIL(reply.Error);
     outHeight = reply.Height;
     return reply.FontHandle;
@@ -682,8 +636,16 @@ handle_id PApplication::CreateFont(const PFontDescription& description, PFontHei
 void PApplication::DeleteFont(handle_id fontHandle)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
-
-    Post<ASDeleteFont>(fontHandle);
+    if (m_ServerHandle != INVALID_HANDLE)
+    {
+        try {
+            Post<ASDeleteFont>(fontHandle);
+        }
+        PERROR_CATCH([](PErrorCode error)
+        {
+            p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Application resource release failed: {}", p_strerror(error));
+        });
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -767,11 +729,10 @@ void PApplication::PopMouseCursor(PMouseCursorToken token)
 void PApplication::Flush()
 {
     assert(!IsRunning() || GetMutex().IsLocked());
-
-    if (m_UsedSendBufferSize > 0)
+    if (m_FlushPending)
     {
-        message_port_send(p_get_appserver_port(), m_ServerHandle, PAppserverProtocol::MESSAGE_BUNDLE, m_SendBuffer, m_UsedSendBufferSize);
-        m_UsedSendBufferSize = 0;
+        SendImmediate<ASFlush>();
+        m_FlushPending = false;
     }
 }
 
@@ -782,20 +743,33 @@ void PApplication::Flush()
 void PApplication::Sync()
 {
     assert(!IsRunning() || GetMutex().IsLocked());
+    SendImmediate<ASSync>();
+    ReceiveReply(ASSyncReply::HandlerID);
+    m_FlushPending = false;
+}
 
-    Post<ASSync>(m_ReplyPort.GetHandle());
-    Flush();
-    int32_t code;
-    for (;;)
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PApplication::WaitForEvents(TimeValNanos deadline)
+{
+    if (m_PendingPointerEvents.empty())
     {
-        if (m_ReplyPort.ReceiveMessage(nullptr, &code, nullptr, 0) < 0 && get_last_error() != EINTR) break;
-        if (code == PAppserverProtocol::SYNC_REPLY) {
-            break;
-        } else {
-            p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Application::Sync() received invalid reply: {}", code);
-        }
-        
+        uint8_t readyFlags = 0;
+        GetWaitGroup().WaitDeadline(GetMutex(), deadline, &readyFlags, sizeof(readyFlags));
+        m_ServerEventsReady = (readyFlags & (0x01 << FIRST_USER_WAIT_OBJECT_INDEX)) != 0;
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PApplication::RegisterWindowManager()
+{
+    SendImmediate<ASRegisterWindowManager>();
+    ReceiveReply(ASRegisterWindowManagerReply::HandlerID);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -929,44 +903,290 @@ void PApplication::RemoveViewFromPointerState(Ptr<PView> view)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void* PApplication::AllocMessageBuffer(int32_t messageID, size_t size)
+PApplication::RegistrationReply PApplication::ConnectToServer()
 {
-    assert(!IsRunning() || GetMutex().IsLocked());
-    assert(size > 0);
-
-    size += sizeof(AppserverMessage);
-    if (size > sizeof(m_SendBuffer)) return nullptr;
-    
-    if (m_UsedSendBufferSize + size > sizeof(m_SendBuffer)) {
-        Flush();
+    const pid_t processID       = getpid();
+    PString     directoryPath   = PString::format_string("{}/{}", PAppserverTransport::DIRECTORY_PATH, processID);
+    if (mkdir(directoryPath.c_str(), S_IRWXU) < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
     }
-    AppserverMessage* buffer = reinterpret_cast<AppserverMessage*>(m_SendBuffer + m_UsedSendBufferSize);
-    m_UsedSendBufferSize += size;
-    buffer->m_Code = messageID;
-    buffer->m_Length = size;
-    return buffer + 1;
+    m_FIFODirectoryPath = std::move(directoryPath);
+    m_FIFODirectory = open(m_FIFODirectoryPath.c_str(), O_RDONLY | O_CLOEXEC);
+    if (m_FIFODirectory < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+
+    std::array<int, FIFO_NAMES.size()> keepalives;
+    keepalives.fill(-1);
+    PScopeExit closeKeepalives([&keepalives]()
+    {
+        for (int descriptor : keepalives)
+        {
+            if (descriptor >= 0) {
+                close(descriptor);
+            }
+        }
+    });
+    for (size_t i = 0; i < FIFO_NAMES.size(); ++i)
+    {
+        if (mkfifoat(m_FIFODirectory, FIFO_NAMES[i], S_IRUSR | S_IWUSR) < 0) {
+            PERROR_THROW_CODE(PErrorCode(errno));
+        }
+        ++m_CreatedFIFOCount;
+        keepalives[i] = openat(m_FIFODirectory, FIFO_NAMES[i], O_RDWR | O_NONBLOCK | O_NOSIGPIPE | O_CLOEXEC);
+        if (keepalives[i] < 0) {
+            PERROR_THROW_CODE(PErrorCode(errno));
+        }
+    }
+    m_RequestDescriptor = openat(m_FIFODirectory, PAppserverTransport::REQUEST_FIFO_NAME, O_WRONLY | O_NONBLOCK | O_NOSIGPIPE | O_CLOEXEC);
+    if (m_RequestDescriptor < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    m_ReplyDescriptor = openat(m_FIFODirectory, PAppserverTransport::REPLY_FIFO_NAME, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (m_ReplyDescriptor < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    m_EventDescriptor = openat(m_FIFODirectory, PAppserverTransport::EVENT_FIFO_NAME, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (m_EventDescriptor < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    if (!m_ReplyWaitGroup.AddFile(m_ReplyDescriptor)) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    if (!GetWaitGroup().AddFile(m_EventDescriptor)) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    m_EventWaitRegistered = true;
+    PublishRegistration(processID);
+
+    RegistrationReply reply;
+    ReceiveReply(ASRegisterApplicationReply::HandlerID, &reply);
+    if (m_ServerHandle == INVALID_HANDLE) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    const int requestFlags = fcntl(m_RequestDescriptor, F_GETFL);
+    if (requestFlags < 0 || fcntl(m_RequestDescriptor, F_SETFL, requestFlags & ~O_NONBLOCK) < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    return reply;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PApplication::ReceiveReply(int32_t expectedCode, void* reply, size_t replySize)
+void PApplication::PublishRegistration(pid_t processID)
 {
+    const size_t    argumentSize    = PAppserverInvoker<ASRegisterApplication>::GetSize(processID, GetName());
+    const size_t    messageSize     = sizeof(AppserverMessage) + argumentSize;
+    
+    if (messageSize > PIPE_BUF) {
+        PERROR_THROW_CODE(PErrorCode::OVERFLOW);
+    }
+    
+    alignas(std::max_align_t) uint8_t   buffer[messageSize];
+    AppserverMessage&                   message = *reinterpret_cast<AppserverMessage*>(buffer);
+
+    message = {uint32_t(messageSize), ASRegisterApplication::HandlerID};
+
+    PAppserverInvoker<ASRegisterApplication> invoker;
+    
+    invoker(&message + 1, argumentSize, processID, GetName());
+
+    const int descriptor = open(PAppserverTransport::REGISTRATION_PATH, O_WRONLY | O_NONBLOCK | O_NOSIGPIPE | O_CLOEXEC);
+    
+    if (descriptor < 0) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+
+    PScopeExit          closeRegistration([descriptor]() { close(descriptor); });
+    PObjectWaitGroup    waitGroup("appserver_registration");
+
+    if (!waitGroup.AddFile(descriptor, ObjectWaitMode::Write)) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    
     for (;;)
     {
-        int32_t code = 0;
-        const ssize_t length = m_ReplyPort.ReceiveMessage(nullptr, &code, reply, replySize);
-        if (length >= 0)
+        const ssize_t written = write(descriptor, buffer, sizeof(buffer));
+        if (written >= 0)
         {
-            if (code != expectedCode || size_t(length) != replySize) {
-                PERROR_THROW_CODE(PErrorCode::INVAL);
+            // One atomic write keeps registrations from concurrent clients separate.
+            assert(size_t(written) == sizeof(buffer));
+            break;
+        }
+        if (errno == EAGAIN)
+        {
+            if (!waitGroup.Wait() && errno != EINTR) {
+                PERROR_THROW_CODE(PErrorCode(errno));
             }
-            return;
         }
-        if (get_last_error() != EINTR) {
-            PERROR_THROW_CODE(PErrorCode(get_last_error()));
+        else if (errno != EINTR)
+        {
+            PERROR_THROW_CODE(PErrorCode(errno));
         }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void* PApplication::AllocMessageBuffer(int32_t messageID, size_t size)
+{
+    assert(!IsRunning() || GetMutex().IsLocked());
+    size += sizeof(AppserverMessage);
+    if (size > PAPPSERVER_MSG_BUFFER_SIZE) {
+        PERROR_THROW_CODE(PErrorCode::OVERFLOW);
+    }
+    if (m_UsedSendBufferSize + size > PAPPSERVER_MSG_BUFFER_SIZE) {
+        WriteServerMessage();
+    }
+    AppserverMessage* message = reinterpret_cast<AppserverMessage*>(m_SendBuffer + m_UsedSendBufferSize);
+    m_UsedSendBufferSize += size;
+    message->Code = messageID;
+    message->Length = uint32_t(size);
+    return message + 1;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PApplication::WriteServerMessage(std::span<const uint8_t> message)
+{
+    // A FIFO write error can hide transmitted bytes, so it terminates the stream.
+    PScopeFail connectionGuard([this]() { CloseServerConnection(); });
+
+    iovec               segments[] =
+    {
+        {m_SendBuffer, m_UsedSendBufferSize},
+        {const_cast<uint8_t*>(message.data()), message.size()}
+    };
+    std::span<iovec>    remaining(segments);
+    if (remaining.front().iov_len == 0) {
+        remaining = remaining.subspan(1);
+    }
+    if (remaining.back().iov_len == 0) {
+        remaining = remaining.first(remaining.size() - 1);
+    }
+    while (!remaining.empty())
+    {
+        const ssize_t written = writev(m_RequestDescriptor, remaining.data(), int(remaining.size()));
+        if (written > 0)
+        {
+            size_t consumed = size_t(written);
+            while (!remaining.empty() && consumed >= remaining.front().iov_len)
+            {
+                consumed -= remaining.front().iov_len;
+                remaining = remaining.subspan(1);
+            }
+            if (consumed != 0)
+            {
+                remaining.front().iov_base = static_cast<uint8_t*>(remaining.front().iov_base) + consumed;
+                remaining.front().iov_len -= consumed;
+            }
+        }
+        else if (written == 0)
+        {
+            PERROR_THROW_CODE(PErrorCode::IO);
+        }
+        else
+        {
+            PERROR_THROW_CODE(PErrorCode(errno));
+        }
+    }
+    m_UsedSendBufferSize = 0;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PApplication::ReceiveReply(int32_t expectedCode, void* reply)
+{
+    PScopeFail connectionGuard([this]() { CloseServerConnection(); });
+    while (!m_ReplyReader.ReadMessage(m_ReplyDescriptor))
+    {
+        if (!m_ReplyWaitGroup.Wait() && errno != EINTR) {
+            PERROR_THROW_CODE(PErrorCode(errno));
+        }
+    }
+    const AppserverMessage& message = m_ReplyReader.GetMessage();
+    if (message.Code != expectedCode) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    m_ReplyDestination = reply;
+    PScopeExit replyGuard([this]() { m_ReplyDestination = nullptr; });
+    m_ReplyDispatcher.Dispatch(message.Code, &message + 1, message.Length - sizeof(message), nullptr, 0);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PApplication::HandleRegistrationReply(handler_id serverHandle, const PString& style, const PString& variant)
+{
+    m_ServerHandle = serverHandle;
+    RegistrationReply& reply = *static_cast<RegistrationReply*>(m_ReplyDestination);
+    reply.Style = style;
+    reply.Variant = variant;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PApplication::CloseServerConnection()
+{
+    m_ReplyWaitGroup.Clear();
+    if (m_EventWaitRegistered)
+    {
+        GetWaitGroup().RemoveFile(m_EventDescriptor);
+        m_EventWaitRegistered = false;
+    }
+    if (m_RequestDescriptor >= 0)
+    {
+        close(m_RequestDescriptor);
+        m_RequestDescriptor = -1;
+    }
+    if (m_ReplyDescriptor >= 0)
+    {
+        close(m_ReplyDescriptor);
+        m_ReplyDescriptor = -1;
+    }
+    if (m_EventDescriptor >= 0)
+    {
+        close(m_EventDescriptor);
+        m_EventDescriptor = -1;
+    }
+    m_ServerHandle = INVALID_HANDLE;
+    m_UsedSendBufferSize = 0;
+    m_FlushPending = false;
+    m_ServerEventsReady = false;
+    m_ReplyReader.Reset();
+    m_EventReader.Reset();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PApplication::RemoveServerFIFOs()
+{
+    if (m_FIFODirectory >= 0)
+    {
+        for (size_t i = 0; i < m_CreatedFIFOCount; ++i) {
+            unlinkat(m_FIFODirectory, FIFO_NAMES[i], 0);
+        }
+        m_CreatedFIFOCount = 0;
+        close(m_FIFODirectory);
+        m_FIFODirectory = -1;
+    }
+    if (!m_FIFODirectoryPath.empty())
+    {
+        rmdir(m_FIFODirectoryPath.c_str());
+        m_FIFODirectoryPath.clear();
     }
 }
 
@@ -977,20 +1197,9 @@ void PApplication::ReceiveReply(int32_t expectedCode, void* reply, size_t replyS
 PFontTextMetrics PApplication::MeasureFontChunk(handle_id fontHandle, std::string_view text, float width, bool includeLast, uint32_t& previousGlyph)
 {
     const PString chunk(text.data(), text.size());
-    if (!p_post_to_remotesignal<ASMeasureFont>(
-        p_get_appserver_port(),
-        m_ServerHandle,
-        TimeValNanos::infinit,
-        m_ReplyPort.GetHandle(),
-        fontHandle,
-        chunk,
-        width,
-        includeLast,
-        previousGlyph)) {
-        PERROR_THROW_CODE(PErrorCode(get_last_error()));
-    }
+    SendImmediate<ASMeasureFont>(fontHandle, chunk, width, includeLast, previousGlyph);
     MsgMeasureFontReply reply;
-    ReceiveReply(PAppserverProtocol::MEASURE_FONT_REPLY, &reply, sizeof(reply));
+    ReceiveReply(ASMeasureFontReply::HandlerID, &reply);
     PERROR_ERRORCODE_THROW_ON_FAIL(reply.Error);
     previousGlyph = reply.PreviousGlyph;
     return reply.Metrics;
@@ -1007,71 +1216,53 @@ bool PApplication::CreateServerView(Ptr<PView> view, handler_id parentHandle, PV
     if (view->GetApplication() != this) {
         PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "View belongs to another application");
     }
-    PViewFullState state = view->GetFullState();
-    PRegion separateDrawingRegion;
-    PRegion separateShapeRegion;
-    bool sendDrawingRegionSeparately = false;
-    bool sendShapeRegionSeparately = false;
-    const size_t maximumMessageSize = sizeof(m_SendBuffer) - sizeof(AppserverMessage);
-    size_t createMessageSize = ASCreateView::Sender::Serializer::GetSize(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
-    if (createMessageSize > maximumMessageSize && state.HasDrawingRegion)
+    PViewFullState  state                       = view->GetFullState();
+    PRegion         separateDrawingRegion;
+    PRegion         separateShapeRegion;
+    bool            sendDrawingRegionSeparately = false;
+    bool            sendShapeRegionSeparately   = false;
+    size_t          createMessageSize           = PAppserverInvoker<ASCreateView>::GetSize(view->GetHandle(), parentHandle, dockType, index, state);
+    if (createMessageSize > PAPPSERVER_MSG_PAYLOAD_SIZE && state.HasDrawingRegion)
     {
         separateDrawingRegion.Swap(state.DrawingRegion);
         state.HasDrawingRegion = false;
         sendDrawingRegionSeparately = true;
-        createMessageSize = ASCreateView::Sender::Serializer::GetSize(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
+        createMessageSize = PAppserverInvoker<ASCreateView>::GetSize(view->GetHandle(), parentHandle, dockType, index, state);
     }
-    if (createMessageSize > maximumMessageSize && state.HasShapeRegion)
+    if (createMessageSize > PAPPSERVER_MSG_PAYLOAD_SIZE && state.HasShapeRegion)
     {
         separateShapeRegion.Swap(state.ShapeRegion);
         state.HasShapeRegion = false;
         sendShapeRegionSeparately = true;
-        createMessageSize = ASCreateView::Sender::Serializer::GetSize(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
+        createMessageSize = PAppserverInvoker<ASCreateView>::GetSize(view->GetHandle(), parentHandle, dockType, index, state);
     }
     // Check all messages before creating a view that cannot receive its state.
-    if (createMessageSize > maximumMessageSize
+    if (createMessageSize > PAPPSERVER_MSG_PAYLOAD_SIZE
         || (sendDrawingRegionSeparately
-            && ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, separateDrawingRegion) > maximumMessageSize)
+            && PAppserverInvoker<ASViewSetDrawRegion>::GetSize(INVALID_HANDLE, true, separateDrawingRegion) > PAPPSERVER_MSG_PAYLOAD_SIZE)
         || (sendShapeRegionSeparately
-            && ASViewSetShapeRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, separateShapeRegion) > maximumMessageSize)) {
+            && PAppserverInvoker<ASViewSetShapeRegion>::GetSize(INVALID_HANDLE, true, separateShapeRegion) > PAPPSERVER_MSG_PAYLOAD_SIZE)) {
         PERROR_THROW_CODE(PErrorCode::OVERFLOW);
     }
-    Post<ASCreateView>(m_ReplyPort.GetHandle(), view->GetHandle(), parentHandle, dockType, index, state);
-    Flush();
-
-    for (;;)
+    MsgCreateViewReply reply;
+    try
     {
-        MsgCreateViewReply reply;
-        int32_t            code;
-        if (m_ReplyPort.ReceiveMessage(nullptr, &code, &reply, sizeof(reply)))
+        SendImmediate<ASCreateView>(view->GetHandle(), parentHandle, dockType, index, state);
+        ReceiveReply(ASCreateViewReply::HandlerID, &reply);
+        view->SetServerHandle(reply.m_ViewHandle);
+        if (view->m_ServerHandle != INVALID_HANDLE)
         {
-            if (code == PAppserverProtocol::CREATE_VIEW_REPLY)
-            {
-                view->SetServerHandle(reply.m_ViewHandle);
-                if (view->m_ServerHandle != INVALID_HANDLE)
-                {
-                    if (sendDrawingRegionSeparately) {
-                        Post<ASViewSetDrawRegion>(view->m_ServerHandle, true, separateDrawingRegion);
-                    }
-                    if (sendShapeRegionSeparately) {
-                        Post<ASViewSetShapeRegion>(view->m_ServerHandle, true, separateShapeRegion);
-                    }
-                }
-                view->HandleScreenPositionChanged(reply.m_ScreenPosition);
-                InvalidatePointerPaths();
-                break;
+            if (sendDrawingRegionSeparately) {
+                Post<ASViewSetDrawRegion>(view->m_ServerHandle, true, separateDrawingRegion);
             }
-            else
-            {
-                p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Application::AddView() received invalid reply: {}", code);
+            if (sendShapeRegionSeparately) {
+                Post<ASViewSetShapeRegion>(view->m_ServerHandle, true, separateShapeRegion);
             }
-        }
-        else if (get_last_error() != EINTR)
-        {
-            p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Application::AddView() receive failed: {}", strerror(get_last_error()));
-            return false;
         }
     }
+    PERROR_CATCH_SET_ERRNO(false);
+    view->HandleScreenPositionChanged(reply.m_ScreenPosition);
+    InvalidatePointerPaths();
     return true;
 }
 

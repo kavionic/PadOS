@@ -14,6 +14,7 @@
 #include <App/Application.h>
 #include <Threads/Threads.h>
 
+// The test runner has its own process; each test owns its only live application.
 // These integration tests require the running appserver and bundled fonts.
 class PGUITestApplication : public PApplication
 {

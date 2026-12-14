@@ -9,20 +9,27 @@
 #pragma once
 
 #include <array>
+#include <cassert>
+#include <cstddef>
 #include <deque>
 #include <functional>
 #include <map>
 #include <set>
+#include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include <ApplicationServer/AppserverMessageReader.h>
 #include <ApplicationServer/Protocol.h>
 #include <GUI/Brush.h>
 #include <GUI/Style/GUIStyleInfo.h>
 #include <Math/Rect.h>
 #include <Ptr/Ptr.h>
+#include <RPC/RPCDispatcher.h>
 #include <Threads/EventTimer.h>
 #include <Threads/Looper.h>
+#include <Threads/ObjectWaitGroup.h>
 
 class PBitmap;
 class PGUIStyle;
@@ -49,7 +56,6 @@ public:
     const PString& GetGUIStyleVariant() const { return m_GUIStyleVariant; }
 
     virtual void Idle() override;
-    virtual bool HandleMessage(handler_id targetHandler, int32_t code, const void* data, size_t length) override;
     static PIRect    GetScreenIFrame();
     static PRect     GetScreenFrame() { return PRect(GetScreenIFrame()); }
     
@@ -126,8 +132,33 @@ public:
     PMouseCursorToken PushMouseCursor(PStandardMouseCursor cursor);
     void PopMouseCursor(PMouseCursorToken token);
 
-    template<typename SIGNAL, typename... ARGS>
-    void Post(ARGS&&... args) { SIGNAL::Sender::Emit(this, &PApplication::AllocMessageBuffer, SIGNAL::GetID(), args...); }
+    template<typename TDefinition, typename... TArgTypes>
+    void Post(TArgTypes&&... args)
+    {
+        const auto allocator = [this](size_t size) { return AllocMessageBuffer(TDefinition::HandlerID, size); };
+
+        PRPCInvoker<TDefinition::IsConst, typename TDefinition::Signature, decltype(allocator), PRPCNoTransmission> invoker({}, allocator);
+        invoker(std::forward<TArgTypes>(args)...);
+        m_FlushPending = true;
+    }
+
+    template<typename TDefinition, typename... TArgTypes>
+    void SendImmediate(TArgTypes&&... args)
+    {
+        assert(!IsRunning() || GetMutex().IsLocked());
+        const size_t    argumentSize    = PAppserverInvoker<TDefinition>::GetSize(args...);
+        const size_t    messageSize     = sizeof(AppserverMessage) + argumentSize;
+        if (messageSize > PAPPSERVER_MSG_BUFFER_SIZE) {
+            PERROR_THROW_CODE(PErrorCode::OVERFLOW);
+        }
+        alignas(std::max_align_t) uint8_t   buffer[messageSize];
+        AppserverMessage&                   message = *reinterpret_cast<AppserverMessage*>(buffer);
+        message = {uint32_t(messageSize), TDefinition::HandlerID};
+        PAppserverInvoker<TDefinition> invoker;
+        invoker(&message + 1, argumentSize, std::forward<TArgTypes>(args)...);
+        WriteServerMessage(std::span<const uint8_t>(buffer, sizeof(buffer)));
+        m_FlushPending = true;
+    }
      
     void Flush();
     void Sync();
@@ -138,6 +169,18 @@ public:
     // Emitted on this application's looper after attempting a server-selected style.
     // On failure the previous style remains installed; style and variant identify the failed selection.
     Signal<void(PErrorCode error, const PString& style, const PString& variant)> SignalGUIStyleChanged;
+
+protected:
+    virtual void WaitForEvents(TimeValNanos deadline) override;
+
+    void RegisterWindowManager();
+
+    template<typename TDefinition, typename TOwner, typename TCallback>
+    void RegisterServerHandler(TOwner* owner, TCallback callback)
+    {
+        m_EventDispatcher.AddHandler<TDefinition>(owner, callback);
+    }
+
 private:
     friend class PView;
  
@@ -165,13 +208,36 @@ private:
         PPointerCaptureID   CaptureID;
     };
     
+    struct RegistrationReply
+    {
+        PString Style;
+        PString Variant;
+    };
+
     void NotifyGUIStyleChanged(Ptr<PView> view);
     void AdvanceGUIStyleNotificationCursors(const Ptr<PView>& view);
     void DetachView(Ptr<PView> view, bool detachChildren);
     void RemoveViewFromPointerState(Ptr<PView> view);
     
-    void* AllocMessageBuffer(int32_t messageID, size_t size);
-    void ReceiveReply(int32_t expectedCode, void* reply, size_t replySize);
+    RegistrationReply   ConnectToServer();
+    void                PublishRegistration(pid_t processID);
+
+    void*   AllocMessageBuffer(int32_t messageID, size_t size);
+    void    WriteServerMessage(std::span<const uint8_t> message = {});
+    void    ReceiveReply(int32_t expectedCode, void* reply = nullptr);
+    void    HandleRegistrationReply(handler_id serverHandle, const PString& style, const PString& variant);
+    void    HandleEmptyReply() {}
+
+    template<typename TReply>
+    void HandleReply(const TReply& reply)
+    {
+        assert(m_ReplyDestination != nullptr);
+        *static_cast<TReply*>(m_ReplyDestination) = reply;
+    }
+
+    void    CloseServerConnection();
+    void    RemoveServerFIFOs();
+
     PFontTextMetrics MeasureFontChunk(handle_id fontHandle, std::string_view text, float width, bool includeLast, uint32_t& previousGlyph);
 
     bool CreateServerView(Ptr<PView> view, handler_id parentHandle, PViewDockType dockType, size_t index);
@@ -227,6 +293,12 @@ private:
 
     void LayoutViews();
 
+    static constexpr std::array<const char*, 3> FIFO_NAMES = {
+        PAppserverTransport::REQUEST_FIFO_NAME,
+        PAppserverTransport::REPLY_FIFO_NAME,
+        PAppserverTransport::EVENT_FIFO_NAME
+    };
+
     static PApplication* s_DefaultApplication;
     // Outlive members that may release published images during destruction.
     std::set<PImageID> m_AllocatedImageIDs;
@@ -235,17 +307,31 @@ private:
     PString m_GUIStyleVariant = DEFAULT_GUI_STYLE_VARIANT;
     std::array<PBrush, std::to_underlying(PStandardColorID::Count)> m_StandardBrushes;
     std::map<PNamedColors, PBrush> m_NamedBrushes;
-    PMessagePort m_ReplyPort;
+
+    PObjectWaitGroup        m_ReplyWaitGroup{"appserver_reply"};
+    PAppserverMessageReader m_ReplyReader;
+    PAppserverMessageReader m_EventReader;
+    PRPCDispatcher          m_ReplyDispatcher;
+    PRPCDispatcher          m_EventDispatcher;
+    PString                 m_FIFODirectoryPath;
+    size_t                  m_CreatedFIFOCount  = 0;
+    int                     m_FIFODirectory     = -1;
+    int                     m_RequestDescriptor = -1;
+    int                     m_ReplyDescriptor   = -1;
+    int                     m_EventDescriptor   = -1;
+    void*                   m_ReplyDestination  = nullptr;
+
     handler_id m_ServerHandle = -1;
     PMouseCursorToken m_NextMouseCursorToken = PInvalidMouseCursorToken + 1;
     PPointerCaptureRequestID m_NextPointerCaptureRequestID = PFirstPointerCaptureRequestID;
 
-    uint8_t m_SendBuffer[PAPPSERVER_MSG_BUFFER_SIZE]; 
-    int32_t m_UsedSendBufferSize = 0;
-    uint32_t m_KeyQualifiers = 0;
-    uint32_t m_NextKeyboardRequestID = 0;
-    uint32_t m_NextGUIStyleRequestID = 0;
-    PImageID m_NextImageID = INVALID_IMAGE_ID + 1;
+    alignas(std::max_align_t) uint8_t m_SendBuffer[PAPPSERVER_MSG_BUFFER_SIZE];
+
+    size_t      m_UsedSendBufferSize    = 0;
+    uint32_t    m_KeyQualifiers         = 0;
+    uint32_t    m_NextKeyboardRequestID = 0;
+    uint32_t    m_NextGUIStyleRequestID = 0;
+    PImageID    m_NextImageID           = INVALID_IMAGE_ID + 1;
 
     std::map<uint32_t, KeyboardLayoutsCallback> m_KeyboardLayoutsCallbacks;
     std::map<uint32_t, KeyboardConfigurationCallback> m_KeyboardConfigurationCallbacks;
@@ -257,20 +343,10 @@ private:
     PView*                   m_KeyboardFocusView = nullptr;
     bool                     m_PointerPathsInvalid = false;
 
-    ASPaintView              m_RSPaintView;
-    ASViewFrameChanged       m_RSViewFrameChanged;
-    ASViewScreenPositionChanged m_RSViewScreenPositionChanged;
-    ASViewFocusChanged       m_RSViewFocusChanged;
-    ASHandleKeyboardEvent    m_RSHandleKeyboardEvent;
-    ASKeyboardLayoutsReply m_RSKeyboardLayoutsReply;
-    ASKeyboardConfigurationReply m_RSKeyboardConfigurationReply;
-    ASGetGUIStylesReply m_RSGetGUIStylesReply;
-    ASGUIStyleConfigurationReply m_RSGUIStyleConfigurationReply;
-    ASGUIStyleChanged m_RSGUIStyleChanged;
-    ASHandlePointerEvent     m_RSHandlePointerEvent;
-    ASHandlePointerCaptureRequestReply m_RSHandlePointerCaptureRequestReply;
-    ASHandlePointerCaptureLost m_RSHandlePointerCaptureLost;
-    ASUpdatePointerRootView  m_RSUpdatePointerRootView;
+    bool    m_EventWaitRegistered   = false;
+    bool    m_ServerEventsReady     = false;
+    // A logical batch can remain open after its buffered bytes have been sent.
+    bool    m_FlushPending          = false;
 
     std::vector<Ptr<PView>> m_RootViews;
     std::vector<Ptr<PView>> m_GUIStyleNotificationStack;

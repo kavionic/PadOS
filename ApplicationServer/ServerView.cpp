@@ -420,15 +420,6 @@ void PServerView::SetClientHandle(handler_id handle, ServerApplication* ownerApp
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-port_id PServerView::GetClientPort() const
-{
-    return (m_OwnerApplication != nullptr) ? m_OwnerApplication->GetClientPort() : INVALID_HANDLE;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
 void PServerView::HandleAddedToParent(Ptr<PServerView> parent, size_t index)
 {
     AdvanceBackgroundGeneration();
@@ -516,8 +507,7 @@ bool PServerView::SendPointerEvent(const PPointerEvent& event, PPointerCaptureID
         return false;
     }
 
-    if (!p_post_to_remotesignal<ASHandlePointerEvent>(
-        GetClientPort(), INVALID_HANDLE, TimeValNanos::zero, m_ClientHandle, event, captureID))
+    if (!m_OwnerApplication->SendEvent<ASHandlePointerEvent>(m_ClientHandle, event, captureID))
     {
         p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "ServerView::SendPointerEvent() failed to send message: {}", strerror(get_last_error()));
         return false;
@@ -535,8 +525,7 @@ bool PServerView::SendKeyboardEvent(const PKeyEvent& event, const PString& text)
         return false;
     }
 
-    if (!p_post_to_remotesignal<ASHandleKeyboardEvent>(
-        GetClientPort(), INVALID_HANDLE, TimeValNanos::zero, m_ClientHandle, event, text))
+    if (!m_OwnerApplication->SendEvent<ASHandleKeyboardEvent>(m_ClientHandle, event, text))
     {
         p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "ServerView::SendKeyboardEvent() failed to send message: {}", strerror(get_last_error()));
         return false;
@@ -554,8 +543,7 @@ bool PServerView::SendPointerRootViewUpdate(const PPointerEvent& event, PPointer
         return false;
     }
 
-    if (!p_post_to_remotesignal<ASUpdatePointerRootView>(
-        GetClientPort(), INVALID_HANDLE, TimeValNanos::zero, m_ClientHandle, event, updateType))
+    if (!m_OwnerApplication->SendEvent<ASUpdatePointerRootView>(m_ClientHandle, event, updateType))
     {
         p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "ServerView::SendPointerRootViewUpdate() failed to send message: {}", strerror(get_last_error()));
         return false;
@@ -665,13 +653,13 @@ void PServerView::SetFrame(const PRect& rect, handler_id requestingClient)
             {
                 ApplicationServer* const server = static_cast<ApplicationServer*>(GetLooper());
                 if (server !=  nullptr) {
-                    p_post_to_window_manager<ASViewFrameChanged>(INVALID_HANDLE, m_ManagerHandle, m_Frame);
+                    server->NotifyWindowFrameChanged(m_ManagerHandle, m_Frame);
                 }                    
             }
         }
         else
         {
-            if (!p_post_to_remotesignal<ASViewFrameChanged>(GetClientPort(), INVALID_HANDLE, TimeValNanos::zero, m_ClientHandle, m_Frame)) {
+            if (!m_OwnerApplication->SendEvent<ASViewFrameChanged>(m_ClientHandle, m_Frame)) {
                 p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "ServerView::SetFrame() failed to send message: {}", strerror(get_last_error()));
             }            
         }
@@ -1316,7 +1304,7 @@ void PServerView::Paint(const PIRect& updateRect)
     if ( m_HideCount > 0 || m_IsUpdating == true || m_ClientHandle == INVALID_HANDLE) {
         return;
     }
-    if (!p_post_to_remotesignal<ASPaintView>(GetClientPort(), INVALID_HANDLE, TimeValNanos::zero, m_ClientHandle, updateRect - PIPoint(m_ScrollOffset))) {
+    if (!m_OwnerApplication->SendEvent<ASPaintView>(m_ClientHandle, updateRect - PIPoint(m_ScrollOffset))) {
         p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "ServerView::Paint() failed to send message: {}", strerror(get_last_error()));
     }
 }
@@ -4679,8 +4667,8 @@ void PServerView::UpdateClientRootState()
 
 void PServerView::NotifyScreenPositionChanged()
 {
-    if (!p_post_to_remotesignal<ASViewScreenPositionChanged>(
-        GetClientPort(), INVALID_HANDLE, TimeValNanos::zero, m_ClientHandle, m_ScreenPos)) {
+    if (!m_OwnerApplication->SendEvent<ASViewScreenPositionChanged>(m_ClientHandle, m_ScreenPos))
+    {
         p_system_log<PLogSeverity::ERROR>(
             LogCategoryAppServer,
             "ServerView::NotifyScreenPositionChanged() failed to send message: {}",

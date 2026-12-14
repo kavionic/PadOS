@@ -8,6 +8,7 @@
 #pragma once
 
 #include <sys/syslimits.h>
+#include <sys/uio.h>
 
 #include <Kernel/KConditionVariable.h>
 #include <Kernel/KMutex.h>
@@ -24,8 +25,8 @@ public:
     KFIFOInode(Ptr<KFilesystem> filesystem, Ptr<KFSVolume> volume, KFilesystemFileOps* fileOps, int permission);
 
     virtual bool    AddListener(KThreadWaitNode* waitNode, ObjectWaitMode mode) override;
-    size_t          Read(const KFileNode& file, void* buffer, size_t length);
-    size_t          Write(const KFileNode& file, const void* buffer, size_t length);
+    size_t          Read(const KFileNode& file, const iovec* segments, size_t segmentCount);
+    size_t          Write(const KFileNode& file, const iovec* segments, size_t segmentCount);
     void            ReadStat(struct stat* statBuf);
 
     static constexpr size_t PIPE_BUF_SIZE = PIPE_BUF; // Must be a power of two.

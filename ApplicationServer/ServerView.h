@@ -34,7 +34,6 @@ public:
 
     virtual ~PServerView();
     void        SetClientHandle(handler_id handle, ServerApplication* ownerApplication);
-    port_id     GetClientPort() const;
     handler_id  GetClientHandle() const { return m_ClientHandle; }
     ServerApplication* GetOwnerApplication() const { return m_OwnerApplication; }
 

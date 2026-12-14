@@ -18,28 +18,13 @@
 #include <Storage/StandardPaths.h>
 
 
-static port_id g_WindowManagerPort = -1;
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-port_id p_get_window_manager_port()
-{
-    return g_WindowManagerPort;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
 WindowManager::WindowManager() : PApplication("window_manager"), m_KeyboardAnimator(PEasingCurveFunction::EaseOut), m_TargetAnimator(PEasingCurveFunction::EaseOut)
 {
-    g_WindowManagerPort = GetPortID();
-    RSWindowManagerRegisterView.Connect(this, &WindowManager::SlotRegisterView);
-    RSWindowManagerUnregisterView.Connect(this, &WindowManager::SlotUnregisterView);
-    RSWindowManagerEnableVKeyboard.Connect(this, &WindowManager::SlotEnableVKeyboard);
-    RSWindowManagerDisableVKeyboard.Connect(this, &WindowManager::SlotDisableVKeyboard);
+    RegisterServerHandler<ASWindowManagerRegisterView>(this, &WindowManager::SlotRegisterView);
+    RegisterServerHandler<ASWindowManagerUnregisterView>(this, &WindowManager::SlotUnregisterView);
+    RegisterServerHandler<ASWindowManagerEnableVKeyboard>(this, &WindowManager::SlotEnableVKeyboard);
+    RegisterServerHandler<ASWindowManagerDisableVKeyboard>(this, &WindowManager::SlotDisableVKeyboard);
+    RegisterWindowManager();
 
     m_KeyboardAnimator.SetPeriod(0.3);
     m_TargetAnimator.SetPeriod(0.25);
@@ -80,33 +65,6 @@ void WindowManager::ThreadStarted()
 
         SlotStyleChanged();
         AddView(m_TopView, PViewDockType::RootLevelView);
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-bool WindowManager::HandleMessage(handler_id targetHandler, int32_t code, const void* data, size_t length)
-{
-    PApplication::HandleMessage(targetHandler, code, data, length);
-
-    switch (code)
-    {
-    case PAppserverProtocol::WINDOW_MANAGER_REGISTER_VIEW:
-        RSWindowManagerRegisterView.Dispatch(data, length);
-        return true;
-    case PAppserverProtocol::WINDOW_MANAGER_UNREGISTER_VIEW:
-        RSWindowManagerUnregisterView.Dispatch(data, length);
-        return true;
-    case PAppserverProtocol::WINDOW_MANAGER_ENABLE_VKEYBOARD:
-        RSWindowManagerEnableVKeyboard.Dispatch(data, length);
-        return true;
-    case PAppserverProtocol::WINDOW_MANAGER_DISABLE_VKEYBOARD:
-        RSWindowManagerDisableVKeyboard.Dispatch(data, length);
-        return true;
-    default:
-        return false;
     }
 }
 

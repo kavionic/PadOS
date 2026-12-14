@@ -6,101 +6,125 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Created: 28.03.2018 20:48:35
 
-#include "System/Platform.h"
-
+#include <cassert>
 #include <limits>
-#include <string.h>
 #include <string_view>
 
-#include "ServerApplication.h"
-#include <ApplicationServer/Fonts/ServerFontInstance.h>
+#include <string.h>
+
+#include <sys/syslimits.h>
+#include <unistd.h>
+
 #include <ApplicationServer/ApplicationServer.h>
 #include <ApplicationServer/DisplayDriver.h>
-#include <ApplicationServer/ServerBitmap.h>
+#include <ApplicationServer/Fonts/ServerFontInstance.h>
 #include <ApplicationServer/Protocol.h>
+#include <ApplicationServer/ServerBitmap.h>
 #include <System/ExceptionHandling.h>
+#include <System/Platform.h>
 #include <Utils/Utils.h>
 
-handle_id ServerApplication::s_NextFontHandle = 1;
+#include "ServerApplication.h"
 
+handle_id ServerApplication::s_NextFontHandle = 1;
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-ServerApplication::ServerApplication(ApplicationServer* server, const PString& name, port_id clientPort) : PEventHandler(name), m_Server(server), m_ClientPort(clientPort)
+ServerApplication::ServerApplication(
+    ApplicationServer* server,
+    const PString& name,
+    int requestFileDescriptor,
+    int replyFileDescriptor,
+    int eventFileDescriptor)
+    : PEventHandler(name)
+    , m_Server(server)
+    , m_RequestDescriptor(requestFileDescriptor)
+    , m_ReplyDescriptor(replyFileDescriptor)
+    , m_EventDescriptor(eventFileDescriptor)
 {
-    RegisterRemoteSignal(&RSSync,                   &ServerApplication::SlotSync);
-    RegisterRemoteSignal(&RSCreateView,             &ServerApplication::SlotCreateView);
-    RegisterRemoteSignal(&RSDeleteView,             &ServerApplication::SlotDeleteView);
-    RegisterRemoteSignal(&RSSetPointerCapture,      &ServerApplication::SlotSetPointerCapture);
-    RegisterRemoteSignal(&RSReleasePointerCapture,  &ServerApplication::SlotReleasePointerCapture);
-    RegisterRemoteSignal(&RSSetKeyboardFocus,       &ServerApplication::SlotSetKeyboardFocus);
-    RegisterRemoteSignal(&RSCreateBitmap,           &ServerApplication::SlotCreateBitmap);
-    RegisterRemoteSignal(&RSLoadBitmap,             &ServerApplication::SlotLoadBitmap);
-    RegisterRemoteSignal(&RSDeleteBitmap,           &ServerApplication::SlotDeleteBitmap);
-    RegisterRemoteSignal(&RSDefineImage,            &ServerApplication::SlotDefineImage);
-    RegisterRemoteSignal(&RSDeleteImage,            &ServerApplication::SlotDeleteImage);
-    RegisterRemoteSignal(&RSCreateFont,             &ServerApplication::SlotCreateFont);
-    RegisterRemoteSignal(&RSDeleteFont,             &ServerApplication::SlotDeleteFont);
-    RegisterRemoteSignal(&RSMeasureFont,            &ServerApplication::SlotMeasureFont);
-    RegisterRemoteSignal(&RSPushMouseCursor,        &ServerApplication::SlotPushMouseCursor);
-    RegisterRemoteSignal(&RSPopMouseCursor,         &ServerApplication::SlotPopMouseCursor);
-    RegisterRemoteSignal(&RSViewSetFrame,           &ServerApplication::SlotViewSetFrame);
-    RegisterRemoteSignal(&RSViewSetFlags,           &ServerApplication::SlotViewSetFlags);
-    RegisterRemoteSignal(&RSViewInvalidate,         &ServerApplication::SlotViewInvalidate);
-    RegisterRemoteSignal(&RSViewInvalidateFull,     &ServerApplication::SlotViewInvalidateFull);
-    RegisterRemoteSignal(&RSViewAddChild,           &ServerApplication::SlotViewAddChild);
-    RegisterRemoteSignal(&RSViewSetDrawRegion,      &ServerApplication::SlotViewSetDrawRegion);
-    RegisterRemoteSignal(&RSViewSetShapeRegion,     &ServerApplication::SlotViewSetShapeRegion);
-    RegisterRemoteSignal(&RSViewToggleDepth,        &ServerApplication::SlotViewToggleDepth);
-    RegisterRemoteSignal(&RSViewBeginUpdate,        &ServerApplication::SlotViewBeginUpdate);
-    RegisterRemoteSignal(&RSViewEndUpdate,          &ServerApplication::SlotViewEndUpdate);
+    RegisterCommand<ASUnregisterApplication, &ServerApplication::SlotUnregisterApplication>();
+    RegisterCommand<ASRegisterWindowManager, &ServerApplication::SlotRegisterWindowManager>();
+    RegisterCommand<ASVirtualKeyboardEvent, &ServerApplication::SlotVirtualKeyboardEvent>();
+    RegisterCommand<ASGetKeyboardLayouts, &ServerApplication::SlotGetKeyboardLayouts>();
+    RegisterCommand<ASGetKeyboardConfiguration, &ServerApplication::SlotGetKeyboardConfiguration>();
+    RegisterCommand<ASSetKeyboardConfiguration, &ServerApplication::SlotSetKeyboardConfiguration>();
+    RegisterCommand<ASGetGUIStyles, &ServerApplication::SlotGetGUIStyles>();
+    RegisterCommand<ASGetGUIStyleConfiguration, &ServerApplication::SlotGetGUIStyleConfiguration>();
+    RegisterCommand<ASSetGUIStyleConfiguration, &ServerApplication::SlotSetGUIStyleConfiguration>();
 
-    RegisterRemoteSignal(&RSViewShow,                   &ServerApplication::SlotViewShow);
-    RegisterRemoteSignal(&RSViewSetHitMode,             &ServerApplication::SlotViewSetHitMode);
-    RegisterRemoteSignal(&RSViewSetFgColor,             &ServerApplication::SlotViewSetFgColor);
-    RegisterRemoteSignal(&RSViewSetBrush,               &ServerApplication::SlotViewSetBrush);
-    RegisterRemoteSignal(&RSViewSetBrushOrigin,         &ServerApplication::SlotViewSetBrushOrigin);
-    RegisterRemoteSignal(&RSViewSetBackgroundBrush,     &ServerApplication::SlotViewSetBackgroundBrush);
-    RegisterRemoteSignal(&RSViewSetBackgroundBrushOrigin, &ServerApplication::SlotViewSetBackgroundBrushOrigin);
-    RegisterRemoteSignal(&RSViewSetColorTransform,       &ServerApplication::SlotViewSetColorTransform);
-    RegisterRemoteSignal(&RSViewSetDrawingBrushColorTransform, &ServerApplication::SlotViewSetDrawingBrushColorTransform);
-    RegisterRemoteSignal(&RSViewSetBackgroundColorTransform, &ServerApplication::SlotViewSetBackgroundColorTransform);
-    RegisterRemoteSignal(&RSViewEraseRect,              &ServerApplication::SlotViewEraseRect);
-    RegisterRemoteSignal(&RSViewSetFocusKeyboardMode,   &ServerApplication::SlotViewSetFocusKeyboardMode);
-    RegisterRemoteSignal(&RSViewSetDrawingMode,         &ServerApplication::SlotViewSetDrawingMode);
-    RegisterRemoteSignal(&RSViewSetFont,                &ServerApplication::SlotViewSetFont);
-    RegisterRemoteSignal(&RSViewSetPenWidth,            &ServerApplication::SlotViewSetPenWidth);
-    RegisterRemoteSignal(&RSViewSetCapStyle,            &ServerApplication::SlotViewSetCapStyle);
-    RegisterRemoteSignal(&RSViewSetJointStyle,          &ServerApplication::SlotViewSetJointStyle);
-    RegisterRemoteSignal(&RSViewSetMiterLimit,          &ServerApplication::SlotViewSetMiterLimit);
-    RegisterRemoteSignal(&RSViewSetDashPattern,         &ServerApplication::SlotViewSetDashPattern);
-    RegisterRemoteSignal(&RSViewSetDashOffset,          &ServerApplication::SlotViewSetDashOffset);
-    RegisterRemoteSignal(&RSViewBeginPolyline,          &ServerApplication::SlotViewBeginPolyline);
-    RegisterRemoteSignal(&RSViewAddPolylinePoint,       &ServerApplication::SlotViewAddPolylinePoint);
-    RegisterRemoteSignal(&RSViewEndPolyline,            &ServerApplication::SlotViewEndPolyline);
-    RegisterRemoteSignal(&RSViewMovePenTo,              &ServerApplication::SlotViewMovePenTo);
-    RegisterRemoteSignal(&RSViewDrawLine1,              &ServerApplication::SlotViewDrawLine1);
-    RegisterRemoteSignal(&RSViewDrawLine2,              &ServerApplication::SlotViewDrawLine2);
-    RegisterRemoteSignal(&RSViewDrawRect,               &ServerApplication::SlotViewDrawRect);
-    RegisterRemoteSignal(&RSViewFillRect,               &ServerApplication::SlotViewFillRect);
-    RegisterRemoteSignal(&RSViewFillRectBrush,          &ServerApplication::SlotViewFillRectBrush);
-    RegisterRemoteSignal(&RSViewFillRectBrushFrame,     &ServerApplication::SlotViewFillRectBrushFrame);
-    RegisterRemoteSignal(&RSViewFillCircle,             &ServerApplication::SlotViewFillCircle);
-    RegisterRemoteSignal(&RSViewDrawEllipse,            &ServerApplication::SlotViewDrawEllipse);
-    RegisterRemoteSignal(&RSViewDrawPie,                &ServerApplication::SlotViewDrawPie);
-    RegisterRemoteSignal(&RSViewFillTriangle,           &ServerApplication::SlotViewFillTriangle);
-    RegisterRemoteSignal(&RSViewBeginTriangles,         &ServerApplication::SlotViewBeginTriangles);
-    RegisterRemoteSignal(&RSViewAddTriangle,            &ServerApplication::SlotViewAddTriangle);
-    RegisterRemoteSignal(&RSViewEndTriangles,           &ServerApplication::SlotViewEndTriangles);
-    RegisterRemoteSignal(&RSViewDrawString,             &ServerApplication::SlotViewDrawString);
-    RegisterRemoteSignal(&RSViewDrawStringWidth,        &ServerApplication::SlotViewDrawStringWidth);
-    RegisterRemoteSignal(&RSViewScrollBy,               &ServerApplication::SlotViewScrollBy);
-    RegisterRemoteSignal(&RSViewCopyRect,               &ServerApplication::SlotViewCopyRect);
-    RegisterRemoteSignal(&RSViewDrawBitmap,             &ServerApplication::SlotViewDrawBitmap);
-    RegisterRemoteSignal(&RSViewDrawScaledBitmap,       &ServerApplication::SlotViewDrawScaledBitmap);
-    RegisterRemoteSignal(&RSViewDebugDraw,              &ServerApplication::SlotViewDebugDraw);
+    RegisterCommand<ASFlush, &ServerApplication::SlotFlush>();
+    RegisterCommand<ASSync, &ServerApplication::SlotSync>();
+    RegisterCommand<ASCreateView, &ServerApplication::SlotCreateView>();
+    RegisterCommand<ASDeleteView, &ServerApplication::SlotDeleteView>();
+    RegisterCommand<ASSetPointerCapture, &ServerApplication::SlotSetPointerCapture>();
+    RegisterCommand<ASReleasePointerCapture, &ServerApplication::SlotReleasePointerCapture>();
+    RegisterCommand<ASSetKeyboardFocus, &ServerApplication::SlotSetKeyboardFocus>();
+    RegisterCommand<ASCreateBitmap, &ServerApplication::SlotCreateBitmap>();
+    RegisterCommand<ASLoadBitmap, &ServerApplication::SlotLoadBitmap>();
+    RegisterCommand<ASDeleteBitmap, &ServerApplication::SlotDeleteBitmap>();
+    RegisterCommand<ASDefineImage, &ServerApplication::SlotDefineImage>();
+    RegisterCommand<ASDeleteImage, &ServerApplication::SlotDeleteImage>();
+    RegisterCommand<ASCreateFont, &ServerApplication::SlotCreateFont>();
+    RegisterCommand<ASDeleteFont, &ServerApplication::SlotDeleteFont>();
+    RegisterCommand<ASMeasureFont, &ServerApplication::SlotMeasureFont>();
+    RegisterCommand<ASPushMouseCursor, &ServerApplication::SlotPushMouseCursor>();
+    RegisterCommand<ASPopMouseCursor, &ServerApplication::SlotPopMouseCursor>();
+    RegisterCommand<ASViewSetFrame, &ServerApplication::SlotViewSetFrame>();
+    RegisterCommand<ASViewSetFlags, &ServerApplication::SlotViewSetFlags>();
+    RegisterCommand<ASViewInvalidate, &ServerApplication::SlotViewInvalidate>();
+    RegisterCommand<ASViewInvalidateFull, &ServerApplication::SlotViewInvalidateFull>();
+    RegisterCommand<ASViewAddChild, &ServerApplication::SlotViewAddChild>();
+    RegisterCommand<ASViewSetDrawRegion, &ServerApplication::SlotViewSetDrawRegion>();
+    RegisterCommand<ASViewSetShapeRegion, &ServerApplication::SlotViewSetShapeRegion>();
+    RegisterCommand<ASViewToggleDepth, &ServerApplication::SlotViewToggleDepth>();
+    RegisterCommand<ASViewBeginUpdate, &ServerApplication::SlotViewBeginUpdate>();
+    RegisterCommand<ASViewEndUpdate, &ServerApplication::SlotViewEndUpdate>();
+    RegisterCommand<ASViewShow, &ServerApplication::SlotViewShow>();
+    RegisterCommand<ASViewSetHitMode, &ServerApplication::SlotViewSetHitMode>();
+    RegisterCommand<ASViewSetFgColor, &ServerApplication::SlotViewSetFgColor>();
+    RegisterCommand<ASViewSetBrush, &ServerApplication::SlotViewSetBrush>();
+    RegisterCommand<ASViewSetBrushOrigin, &ServerApplication::SlotViewSetBrushOrigin>();
+    RegisterCommand<ASViewSetBackgroundBrush, &ServerApplication::SlotViewSetBackgroundBrush>();
+    RegisterCommand<ASViewSetBackgroundBrushOrigin, &ServerApplication::SlotViewSetBackgroundBrushOrigin>();
+    RegisterCommand<ASViewSetColorTransform, &ServerApplication::SlotViewSetColorTransform>();
+    RegisterCommand<ASViewSetDrawingBrushColorTransform, &ServerApplication::SlotViewSetDrawingBrushColorTransform>();
+    RegisterCommand<ASViewSetBackgroundColorTransform, &ServerApplication::SlotViewSetBackgroundColorTransform>();
+    RegisterCommand<ASViewEraseRect, &ServerApplication::SlotViewEraseRect>();
+    RegisterCommand<ASViewSetFocusKeyboardMode, &ServerApplication::SlotViewSetFocusKeyboardMode>();
+    RegisterCommand<ASViewSetDrawingMode, &ServerApplication::SlotViewSetDrawingMode>();
+    RegisterCommand<ASViewSetFont, &ServerApplication::SlotViewSetFont>();
+    RegisterCommand<ASViewSetPenWidth, &ServerApplication::SlotViewSetPenWidth>();
+    RegisterCommand<ASViewSetCapStyle, &ServerApplication::SlotViewSetCapStyle>();
+    RegisterCommand<ASViewSetJointStyle, &ServerApplication::SlotViewSetJointStyle>();
+    RegisterCommand<ASViewSetMiterLimit, &ServerApplication::SlotViewSetMiterLimit>();
+    RegisterCommand<ASViewSetDashPattern, &ServerApplication::SlotViewSetDashPattern>();
+    RegisterCommand<ASViewSetDashOffset, &ServerApplication::SlotViewSetDashOffset>();
+    RegisterCommand<ASViewBeginPolyline, &ServerApplication::SlotViewBeginPolyline>();
+    RegisterCommand<ASViewAddPolylinePoint, &ServerApplication::SlotViewAddPolylinePoint>();
+    RegisterCommand<ASViewEndPolyline, &ServerApplication::SlotViewEndPolyline>();
+    RegisterCommand<ASViewMovePenTo, &ServerApplication::SlotViewMovePenTo>();
+    RegisterCommand<ASViewDrawLine1, &ServerApplication::SlotViewDrawLine1>();
+    RegisterCommand<ASViewDrawLine2, &ServerApplication::SlotViewDrawLine2>();
+    RegisterCommand<ASViewDrawRect, &ServerApplication::SlotViewDrawRect>();
+    RegisterCommand<ASViewFillRect, &ServerApplication::SlotViewFillRect>();
+    RegisterCommand<ASViewFillRectBrush, &ServerApplication::SlotViewFillRectBrush>();
+    RegisterCommand<ASViewFillRectBrushFrame, &ServerApplication::SlotViewFillRectBrushFrame>();
+    RegisterCommand<ASViewFillCircle, &ServerApplication::SlotViewFillCircle>();
+    RegisterCommand<ASViewDrawEllipse, &ServerApplication::SlotViewDrawEllipse>();
+    RegisterCommand<ASViewDrawPie, &ServerApplication::SlotViewDrawPie>();
+    RegisterCommand<ASViewFillTriangle, &ServerApplication::SlotViewFillTriangle>();
+    RegisterCommand<ASViewBeginTriangles, &ServerApplication::SlotViewBeginTriangles>();
+    RegisterCommand<ASViewAddTriangle, &ServerApplication::SlotViewAddTriangle>();
+    RegisterCommand<ASViewEndTriangles, &ServerApplication::SlotViewEndTriangles>();
+    RegisterCommand<ASViewDrawString, &ServerApplication::SlotViewDrawString>();
+    RegisterCommand<ASViewDrawStringWidth, &ServerApplication::SlotViewDrawStringWidth>();
+    RegisterCommand<ASViewScrollBy, &ServerApplication::SlotViewScrollBy>();
+    RegisterCommand<ASViewCopyRect, &ServerApplication::SlotViewCopyRect>();
+    RegisterCommand<ASViewDrawBitmap, &ServerApplication::SlotViewDrawBitmap>();
+    RegisterCommand<ASViewDrawScaledBitmap, &ServerApplication::SlotViewDrawScaledBitmap>();
+    RegisterCommand<ASViewDebugDraw, &ServerApplication::SlotViewDebugDraw>();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -109,8 +133,22 @@ ServerApplication::ServerApplication(ApplicationServer* server, const PString& n
 
 ServerApplication::~ServerApplication()
 {
-    if (m_Server != nullptr) {
-        m_Server->ServerApplicationDestructed(this);
+    m_Server->ServerApplicationDestructed(this);
+    close(m_RequestDescriptor);
+    close(m_ReplyDescriptor);
+    close(m_EventDescriptor);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::MarkStreamReady(ObjectWaitMode mode)
+{
+    if (mode == ObjectWaitMode::Read) {
+        m_RequestStreamReadReady = true;
+    } else {
+        m_EventStreamWriteReady = true;
     }
 }
 
@@ -118,104 +156,27 @@ ServerApplication::~ServerApplication()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool ServerApplication::HandleMessage(int32_t code, const void* data, size_t length)
+void ServerApplication::ProcessIO()
 {
-    bool wasHandled = false;
-    switch(code)
+    if (m_Terminal) {
+        return;
+    }
+    if (m_EventStreamWriteReady)
     {
-        case PAppserverProtocol::MESSAGE_BUNDLE:
+        m_EventStreamWriteReady = false;
+        try
         {
-            for (size_t i = 0; i < length;)
-            {
-                const AppserverMessage* const message = reinterpret_cast<const AppserverMessage*>(reinterpret_cast<const uint8_t*>(data) + i);
-
-                if (message->m_Length < sizeof(AppserverMessage) || (i + message->m_Length) > length)
-                {
-                    p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: Message {} has invalid length {} ({})", __PRETTY_FUNCTION__, message->m_Code, message->m_Length, length);
-                    break;
-                }
-
-                ProcessMessage(message->m_Code, message + 1, message->m_Length - sizeof(AppserverMessage));
-
-                i += message->m_Length;
+            FlushEvents();
+            if (m_PendingEvents.empty()) {
+                m_Server->RemoveEventStreamWriteWait(this);
             }
-            wasHandled = true;
-            break;
         }
-        default:
-            return PEventHandler::HandleMessage(code, data, length);
+        PERROR_CATCH([this](PErrorCode error) { HandleTransportError(error); });
     }
-    try
+    if (!m_Terminal && m_RequestStreamReadReady)
     {
-        if (m_HaveInvalidRegions) {
-            UpdateRegions();
-        }
-        m_Server->GetDisplayDriver()->Flush();
-    }
-    PERROR_CATCH([this](PErrorCode error) { m_Server->HandleDisplayDriverError(error); });
-    return wasHandled;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-handle_id ServerApplication::AllocateBitmapHandle()
-{
-    const handle_id firstHandle = m_NextBitmapHandle;
-    do
-    {
-        const handle_id handle = m_NextBitmapHandle;
-        m_NextBitmapHandle = (handle == std::numeric_limits<handle_id>::max()) ? 1 : handle + 1;
-        if (!m_BitmapMap.contains(handle)) {
-            return handle;
-        }
-    } while (m_NextBitmapHandle != firstHandle);
-    PERROR_THROW_CODE(PErrorCode::OVERFLOW);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-handle_id ServerApplication::AllocateFontHandle()
-{
-    const handle_id firstHandle = s_NextFontHandle;
-    do
-    {
-        const handle_id handle = s_NextFontHandle;
-        s_NextFontHandle = (handle == std::numeric_limits<handle_id>::max()) ? 1 : handle + 1;
-        if (!m_FontMap.contains(handle)) {
-            return handle;
-        }
-    } while (s_NextFontHandle != firstHandle);
-    PERROR_THROW_CODE(PErrorCode::OVERFLOW);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void ServerApplication::ProcessMessage(int32_t code, const void* data, size_t length)
-{
-    if (m_HaveInvalidRegions && !CanDeferRegionUpdate(code))
-    {
-        try
-        {
-            UpdateRegions();
-        }
-        PERROR_CATCH([this](PErrorCode error) { m_Server->HandleDisplayDriverError(error); });
-    }
-
-    PRemoteSignalRXBase* const handler = GetSignalForMessage(code);
-    if (handler != nullptr)
-    {
-        try
-        {
-            handler->Dispatch(data, length);
-        }
-        // Recover per message so later EndUpdate and Sync messages in the bundle still run.
-        PERROR_CATCH([this](PErrorCode error) { m_Server->HandleDisplayDriverError(error); });
+        m_RequestStreamReadReady = false;
+        ProcessRequests();
     }
 }
 
@@ -223,23 +184,10 @@ void ServerApplication::ProcessMessage(int32_t code, const void* data, size_t le
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool ServerApplication::CanDeferRegionUpdate(int32_t messageCode) const
+void ServerApplication::Disconnect() noexcept
 {
-    switch (messageCode)
-    {
-        case PAppserverProtocol::CREATE_VIEW:
-        case PAppserverProtocol::DELETE_FONT:
-        case PAppserverProtocol::VIEW_SET_FRAME:
-        case PAppserverProtocol::VIEW_INVALIDATE:
-        case PAppserverProtocol::VIEW_INVALIDATE_FULL:
-        case PAppserverProtocol::VIEW_ADD_CHILD:
-        case PAppserverProtocol::VIEW_SHOW:
-        case PAppserverProtocol::VIEW_SET_DRAW_REGION:
-        case PAppserverProtocol::VIEW_SET_SHAPE_REGION:
-            return true;
-        default:
-            return false;
-    }
+    m_Terminal = true;
+    m_Server->WakeupLooper();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -324,15 +272,7 @@ void ServerApplication::HandlePointerCaptureRequestReply(
     const PPointerEvent& pointerEvent)
 {
     const handler_id rootViewHandle = (rootView != nullptr) ? rootView->GetClientHandle() : INVALID_HANDLE;
-    if (!p_post_to_remotesignal<ASHandlePointerCaptureRequestReply>(
-        m_ClientPort,
-        INVALID_HANDLE,
-        TimeValNanos::zero,
-        pointerID,
-        requestID,
-        rootViewHandle,
-        captureID,
-        pointerEvent))
+    if (!SendEvent<ASHandlePointerCaptureRequestReply>(pointerID, requestID, rootViewHandle, captureID, pointerEvent))
     {
         p_system_log<PLogSeverity::ERROR>(
             LogCategoryAppServer,
@@ -348,74 +288,74 @@ void ServerApplication::HandlePointerCaptureRequestReply(
 void ServerApplication::HandlePointerCaptureLost(
     PPointerID pointerID, PPointerCaptureID captureID, PPointerCaptureLostReason reason)
 {
-    if (!p_post_to_remotesignal<ASHandlePointerCaptureLost>(m_ClientPort, INVALID_HANDLE, TimeValNanos::zero, pointerID, captureID, reason)) {
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "ServerApplication::HandlePointerCaptureLost() failed to send message: {}", strerror(get_last_error()));
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void ServerApplication::UpdateRegions()
-{
-    Ptr<PServerView> updateView = (m_LowestInvalidView != nullptr) ? m_LowestInvalidView : m_Server->GetTopView();
-    if (updateView != nullptr) {
-        updateView->UpdateRegions();
-    }
-    m_LowestInvalidView = nullptr;
-    m_HaveInvalidRegions = false;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// Find the deepest common ancestor for two views with pending region changes.
-///
-/// m_LowestInvalidView is the root used for a deferred UpdateRegions() call.
-/// When another view changes, the update root must be high enough to contain
-/// both the previously dirty subtree and the new one, because visible/full
-/// regions are computed from parent and sibling relationships. A nullptr input
-/// means there is no current candidate yet. If the views are unexpectedly
-/// disconnected, fall back to the top view so the next update rebuilds from a
-/// known common root.
-/// 
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-Ptr<PServerView> ServerApplication::GetCommonInvalidView(Ptr<PServerView> currentInvalidRoot, Ptr<PServerView> newInvalidView) const
-{
-    if (currentInvalidRoot == nullptr) {
-        return newInvalidView;
-    }
-    if (newInvalidView == nullptr) {
-        return currentInvalidRoot;
-    }
-    while (currentInvalidRoot != nullptr && currentInvalidRoot->m_Level > newInvalidView->m_Level) {
-        currentInvalidRoot = currentInvalidRoot->GetParent();
-    }
-    while (currentInvalidRoot != nullptr && newInvalidView != nullptr && newInvalidView->m_Level > currentInvalidRoot->m_Level) {
-        newInvalidView = newInvalidView->GetParent();
-    }
-    while (currentInvalidRoot != nullptr && newInvalidView != nullptr && currentInvalidRoot != newInvalidView)
+    if (!SendEvent<ASHandlePointerCaptureLost>(pointerID, captureID, reason))
     {
-        currentInvalidRoot = currentInvalidRoot->GetParent();
-        newInvalidView = newInvalidView->GetParent();
+        p_system_log<PLogSeverity::ERROR>(
+            LogCategoryAppServer,
+            "ServerApplication::HandlePointerCaptureLost() failed to send message: {}",
+            strerror(get_last_error()));
     }
-    if (currentInvalidRoot != nullptr) {
-        return currentInvalidRoot;
-    }
-    return m_Server->GetTopView();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::UpdateLowestInvalidView(Ptr<PServerView> view)
+bool ServerApplication::SendEventMessage(std::span<const uint8_t> message)
 {
-    if (view != nullptr)
+    if (!m_IsWindowManager && m_PendingEvents.size() >= MAX_PENDING_EVENTS)
     {
-        m_HaveInvalidRegions = true;
-        m_LowestInvalidView = GetCommonInvalidView(m_LowestInvalidView, view);
+        set_last_error(EAGAIN);
+        return false;
+    }
+    const bool wasEmpty = m_PendingEvents.empty();
+    if (wasEmpty && message.size() <= PIPE_BUF)
+    {
+        PScopeFail disconnectOnFailure([this]() { Disconnect(); });
+        ssize_t written;
+        do {
+            written = write(m_EventDescriptor, message.data(), message.size());
+        } while (written < 0 && errno == EINTR);
+        if (written >= 0)
+        {
+            assert(size_t(written) == message.size());
+            return true;
+        }
+        if (errno != EAGAIN) {
+            PERROR_THROW_CODE(PErrorCode(errno));
+        }
+    }
+    // Reserve the complete event before a write that could transmit only a prefix.
+    m_PendingEvents.emplace_back(message.begin(), message.end());
+    PScopeFail disconnectOnFailure([this]() { Disconnect(); });
+    if (wasEmpty)
+    {
+        FlushEvents();
+        if (!m_PendingEvents.empty()) {
+            m_Server->AddEventStreamWriteWait(this);
+        }
+    }
+    return true;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SendReplyMessage(std::span<const uint8_t> message)
+{
+    // A FIFO write error can hide transmitted bytes, so it terminates the stream.
+    size_t offset = 0;
+    while (offset < message.size())
+    {
+        const ssize_t written = write(m_ReplyDescriptor, message.data() + offset, message.size() - offset);
+        if (written > 0) {
+            offset += size_t(written);
+        } else if (written == 0) {
+            PERROR_THROW_CODE(PErrorCode::IO);
+        } else {
+            PERROR_THROW_CODE(PErrorCode(errno));
+        }
     }
 }
 
@@ -423,14 +363,259 @@ void ServerApplication::UpdateLowestInvalidView(Ptr<PServerView> view)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotCreateView(
-    port_id replyPort,
-    handler_id replyTarget,
-    handler_id parentHandle,
-    PViewDockType dockType,
-    size_t index,
-    const PViewFullState& state)
+void ServerApplication::FlushEvents()
 {
+    while (!m_PendingEvents.empty())
+    {
+        const std::vector<uint8_t>& message = m_PendingEvents.front();
+        const ssize_t written = write(m_EventDescriptor, message.data() + m_EventOffset, message.size() - m_EventOffset);
+        if (written > 0)
+        {
+            m_EventOffset += size_t(written);
+            if (m_EventOffset == message.size())
+            {
+                m_PendingEvents.pop_front();
+                m_EventOffset = 0;
+            }
+        }
+        else if (written == 0)
+        {
+            PERROR_THROW_CODE(PErrorCode::IO);
+        }
+        else if (errno == EAGAIN)
+        {
+            return;
+        }
+        else if (errno != EINTR)
+        {
+            PERROR_THROW_CODE(PErrorCode(errno));
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::HandleTransportError(PErrorCode error)
+{
+    p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Application transport failed: {}", p_strerror(error));
+    Disconnect();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::ProcessRequests()
+{
+    bool readMore = true;
+    while (!m_Terminal)
+    {
+        bool haveMessage = false;
+        try {
+            haveMessage = m_RequestReader.ReadMessage(m_RequestDescriptor, readMore);
+        }
+        PERROR_CATCH([this](PErrorCode error) { HandleTransportError(error); });
+        if (!haveMessage) {
+            return;
+        }
+        readMore = false;
+        const AppserverMessage& message = m_RequestReader.GetMessage();
+        ProcessMessage(message.Code, &message + 1, message.Length - sizeof(message));
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotFlush()
+{
+    m_Server->UpdateRegions();
+    m_Server->GetDisplayDriver()->Flush();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+handle_id ServerApplication::AllocateBitmapHandle()
+{
+    const handle_id firstHandle = m_NextBitmapHandle;
+    do
+    {
+        const handle_id handle = m_NextBitmapHandle;
+        m_NextBitmapHandle = (handle == std::numeric_limits<handle_id>::max()) ? 1 : handle + 1;
+        if (!m_BitmapMap.contains(handle)) {
+            return handle;
+        }
+    } while (m_NextBitmapHandle != firstHandle);
+    PERROR_THROW_CODE(PErrorCode::OVERFLOW);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+handle_id ServerApplication::AllocateFontHandle()
+{
+    const handle_id firstHandle = s_NextFontHandle;
+    do
+    {
+        const handle_id handle = s_NextFontHandle;
+        s_NextFontHandle = (handle == std::numeric_limits<handle_id>::max()) ? 1 : handle + 1;
+        if (!m_FontMap.contains(handle)) {
+            return handle;
+        }
+    } while (s_NextFontHandle != firstHandle);
+    PERROR_THROW_CODE(PErrorCode::OVERFLOW);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::ProcessMessage(int32_t code, const void* data, size_t length)
+{
+    if (!CanDeferRegionUpdate(code))
+    {
+        try {
+            m_Server->UpdateRegions();
+        }
+        PERROR_CATCH([this](PErrorCode error) { m_Server->HandleDisplayDriverError(error); });
+    }
+    m_CommandError = PErrorCode::Success;
+    try
+    {
+        m_Dispatcher.Dispatch(code, data, length, nullptr, 0);
+    }
+    PERROR_CATCH([this](PErrorCode error) { HandleTransportError(error); });
+    if (m_CommandError != PErrorCode::Success) {
+        m_Server->HandleDisplayDriverError(m_CommandError);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+bool ServerApplication::CanDeferRegionUpdate(int32_t messageCode) const
+{
+    switch (messageCode)
+    {
+        case PAppserverProtocol::FLUSH:
+        case PAppserverProtocol::SYNC:
+        case PAppserverProtocol::CREATE_VIEW:
+        case PAppserverProtocol::CREATE_BITMAP:
+        case PAppserverProtocol::LOAD_BITMAP:
+        case PAppserverProtocol::CREATE_FONT:
+        case PAppserverProtocol::DELETE_FONT:
+        case PAppserverProtocol::MEASURE_FONT:
+        case PAppserverProtocol::VIEW_SET_FRAME:
+        case PAppserverProtocol::VIEW_INVALIDATE:
+        case PAppserverProtocol::VIEW_INVALIDATE_FULL:
+        case PAppserverProtocol::VIEW_ADD_CHILD:
+        case PAppserverProtocol::VIEW_SHOW:
+        case PAppserverProtocol::VIEW_SET_DRAW_REGION:
+        case PAppserverProtocol::VIEW_SET_SHAPE_REGION:
+            return true;
+        default:
+            return false;
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotUnregisterApplication()
+{
+    Disconnect();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotRegisterWindowManager()
+{
+    m_Server->RegisterWindowManager(this);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotVirtualKeyboardEvent(const PKeyEvent& keyEvent, const PString& text)
+{
+    m_Server->SlotVirtualKeyboardEvent(keyEvent, text);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotGetKeyboardLayouts(uint32_t requestID, uint32_t firstIndex)
+{
+    m_Server->GetKeyboardLayouts(this, requestID, firstIndex);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotGetKeyboardConfiguration(uint32_t requestID)
+{
+    m_Server->GetKeyboardConfiguration(this, requestID);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotSetKeyboardConfiguration(uint32_t requestID, const PString& layout, const PString& variant, const PString& options)
+{
+    m_Server->SetKeyboardConfiguration(this, requestID, layout, variant, options);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotGetGUIStyles(uint32_t requestID, size_t firstIndex)
+{
+    m_Server->GetGUIStyles(this, requestID, firstIndex);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotGetGUIStyleConfiguration(uint32_t requestID)
+{
+    m_Server->GetGUIStyleConfiguration(this, requestID);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotSetGUIStyleConfiguration(uint32_t requestID, const PString& style, const PString& variant)
+{
+    m_Server->SetGUIStyleConfiguration(this, requestID, style, variant);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotCreateView(handler_id replyTarget, handler_id parentHandle, PViewDockType dockType, size_t index, const PViewFullState& state)
+{
+    MsgCreateViewReply reply{};
+    reply.m_ViewHandle = INVALID_HANDLE;
+    PScopeExit sendReply([this, &reply] { SendReply<ASCreateViewReply>(reply); });
+
     Ptr<PServerFontInstance> font = GetFont(state.FontHandle);
     PServerBrush background;
     PServerBrush drawing;
@@ -451,23 +636,6 @@ void ServerApplication::SlotCreateView(
     if (font == nullptr || (dockType == PViewDockType::ChildView && parent == nullptr) || brushError != PErrorCode::Success
         || !state.ColorTransform.IsFinite() || !state.DrawingBrushColorTransform.IsFinite() || !state.BackgroundColorTransform.IsFinite())
     {
-        MsgCreateViewReply reply{};
-        reply.m_ViewHandle = INVALID_HANDLE;
-        const PErrorCode result = message_port_send_timeout_ns(
-            replyPort,
-            INVALID_HANDLE,
-            PAppserverProtocol::CREATE_VIEW_REPLY,
-            &reply,
-            sizeof(reply),
-            0);
-        if (result != PErrorCode::Success)
-        {
-            p_system_log<PLogSeverity::ERROR>(
-                LogCategoryAppServer,
-                "{}: failed to send message: {}",
-                __PRETTY_FUNCTION__,
-                strerror(std::to_underlying(result)));
-        }
         return;
     }
 
@@ -477,24 +645,19 @@ void ServerApplication::SlotCreateView(
         parent->AddChild(view, index);
     } else {
         view->SetIsWindowManagerControlled(true);
-        p_post_to_window_manager<ASWindowManagerRegisterView>(INVALID_HANDLE, view->GetHandle(), dockType, view->GetName(), state.Frame);
+        m_Server->RegisterViewWithWindowManager(view->GetHandle(), dockType, view->GetName(), state.Frame);
     }
     view->SetClientHandle(replyTarget, this);
         
-    MsgCreateViewReply reply;
     reply.m_ViewHandle = view->GetHandle();
     reply.m_ScreenPosition = view->m_ScreenPos;
-    const PErrorCode result = message_port_send_timeout_ns(replyPort, INVALID_HANDLE, PAppserverProtocol::CREATE_VIEW_REPLY, &reply, sizeof(reply), 0);
-    if (result != PErrorCode::Success) {
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: failed to send message: {}", __PRETTY_FUNCTION__, strerror(std::to_underlying(result)));
-    }
     view->Invalidate(true);
     if (parent != nullptr)
     {
         PIRect modifiedFrame = view->GetFrame();
         const Ptr<PServerView> opacParent = PServerView::GetOpacParent(parent, &modifiedFrame);
         opacParent->MarkModified(modifiedFrame);
-        UpdateLowestInvalidView(opacParent);
+        m_Server->UpdateLowestInvalidView(opacParent);
     }
 }
 
@@ -514,7 +677,7 @@ void ServerApplication::SlotDeleteView(handler_id clientHandle)
         const Ptr<PServerView> opacParent = PServerView::GetOpacParent(parent, &modifiedFrame);
 
         if (view->IsWindowManagerControlled()) {
-            p_post_to_window_manager<ASWindowManagerUnregisterView>(INVALID_HANDLE, view->GetHandle());
+            m_Server->UnregisterViewFromWindowManager(view->GetHandle());
         }
         view->RemoveThis();
         m_Server->RemoveHandler(view);
@@ -522,7 +685,7 @@ void ServerApplication::SlotDeleteView(handler_id clientHandle)
         if (opacParent != nullptr)
         {
             opacParent->MarkModified(modifiedFrame);
-            UpdateLowestInvalidView(opacParent);
+            m_Server->UpdateLowestInvalidView(opacParent);
         }
     }
     else
@@ -600,7 +763,7 @@ void ServerApplication::SlotSetKeyboardFocus(handler_id clientHandle, bool focus
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotCreateBitmap(port_id replyPort, int width, int height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags)
+void ServerApplication::SlotCreateBitmap(int width, int height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags)
 {
     MsgCreateBitmapReply reply;
     try
@@ -615,8 +778,7 @@ void ServerApplication::SlotCreateBitmap(port_id replyPort, int width, int heigh
         reply.m_BytesPerRow = bitmap->m_BytesPerLine;
     }
     PERROR_CATCH([](PErrorCode error) { p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Creating bitmap failed: {}", p_strerror(error)); });
-    if (!PMessagePort(replyPort).SendMessageTimeout(
-        INVALID_HANDLE, PAppserverProtocol::CREATE_BITMAP_REPLY, &reply, sizeof(reply), TimeValNanos::zero)) {
+    if (!SendReply<ASCreateBitmapReply>(reply)) {
         m_BitmapMap.erase(reply.m_BitmapHandle);
     }
 }
@@ -625,7 +787,7 @@ void ServerApplication::SlotCreateBitmap(port_id replyPort, int width, int heigh
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotLoadBitmap(port_id replyPort, const PString& path)
+void ServerApplication::SlotLoadBitmap(const PString& path)
 {
     MsgLoadBitmapReply reply;
     try
@@ -640,7 +802,7 @@ void ServerApplication::SlotLoadBitmap(port_id replyPort, const PString& path)
         reply.ColorSpace = bitmap->m_ColorSpace;
     }
     PERROR_CATCH([&reply](PErrorCode error) { reply.Error = error; });
-    if (!PMessagePort(replyPort).SendMessageTimeout(INVALID_HANDLE, PAppserverProtocol::LOAD_BITMAP_REPLY, &reply, sizeof(reply), TimeValNanos::zero)) {
+    if (!SendReply<ASLoadBitmapReply>(reply)) {
         m_BitmapMap.erase(reply.BitmapHandle);
     }
 }
@@ -684,7 +846,7 @@ void ServerApplication::SlotDeleteImage(PImageID imageID)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotCreateFont(port_id replyPort, const PFontDescription& description)
+void ServerApplication::SlotCreateFont(const PFontDescription& description)
 {
     MsgCreateFontReply reply;
     try
@@ -696,12 +858,7 @@ void ServerApplication::SlotCreateFont(port_id replyPort, const PFontDescription
         reply.Height = font->GetHeight();
     }
     PERROR_CATCH([&reply](PErrorCode error) { reply.Error = error; });
-    if (!PMessagePort(replyPort).SendMessageTimeout(
-        INVALID_HANDLE,
-        PAppserverProtocol::CREATE_FONT_REPLY,
-        &reply,
-        sizeof(reply),
-        TimeValNanos::zero)) {
+    if (!SendReply<ASCreateFontReply>(reply)) {
         m_FontMap.erase(reply.FontHandle);
     }
 }
@@ -719,13 +876,7 @@ void ServerApplication::SlotDeleteFont(handle_id fontHandle)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotMeasureFont(
-    port_id replyPort,
-    handle_id fontHandle,
-    const PString& text,
-    float width,
-    bool includeLast,
-    uint32_t previousGlyph)
+void ServerApplication::SlotMeasureFont(handle_id fontHandle, const PString& text, float width, bool includeLast, uint32_t previousGlyph)
 {
     MsgMeasureFontReply reply;
     reply.PreviousGlyph = previousGlyph;
@@ -742,12 +893,7 @@ void ServerApplication::SlotMeasureFont(
             reply.PreviousGlyph);
     }
     PERROR_CATCH([&reply](PErrorCode error) { reply.Error = error; });
-    PMessagePort(replyPort).SendMessageTimeout(
-        INVALID_HANDLE,
-        PAppserverProtocol::MEASURE_FONT_REPLY,
-        &reply,
-        sizeof(reply),
-        TimeValNanos::zero);
+    SendReply<ASMeasureFontReply>(reply);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -784,7 +930,7 @@ void ServerApplication::SlotViewSetFrame(handler_id clientHandle, const PRect& f
         if (opacParent != nullptr)
         {
             opacParent->MarkModified(modifiedFrame);
-            UpdateLowestInvalidView(opacParent);
+            m_Server->UpdateLowestInvalidView(opacParent);
         }
     }
     else
@@ -822,7 +968,7 @@ void ServerApplication::SlotViewSetFlags(handler_id viewHandle, PViewFlags flags
         const Ptr<PServerView> updateRoot = (opaqueParent != nullptr) ? opaqueParent : view->GetRoot();
         updateRoot->SetDirtyRegFlags();
         view->Invalidate(true);
-        UpdateLowestInvalidView(updateRoot);
+        m_Server->UpdateLowestInvalidView(updateRoot);
     }
 }
 
@@ -843,7 +989,7 @@ void ServerApplication::SlotViewInvalidate(handler_id clientHandle, const PIRect
         if (opaqueParent != view) {
             opaqueParent->Invalidate(invalidFrame);
         }
-        UpdateLowestInvalidView(opaqueParent);
+        m_Server->UpdateLowestInvalidView(opaqueParent);
     }
     else
     {
@@ -868,7 +1014,7 @@ void ServerApplication::SlotViewInvalidateFull(handler_id viewHandle, bool recur
         if (opaqueParent != view) {
             opaqueParent->Invalidate(invalidFrame);
         }
-        UpdateLowestInvalidView(opaqueParent);
+        m_Server->UpdateLowestInvalidView(opaqueParent);
     }
     else
     {
@@ -896,7 +1042,7 @@ void ServerApplication::SlotViewAddChild(size_t index, handler_id viewHandle, ha
             if (opacParent != nullptr)
             {
                 opacParent->MarkModified(modifiedFrame);
-                UpdateLowestInvalidView(opacParent);
+                m_Server->UpdateLowestInvalidView(opacParent);
             }
         }
     }
@@ -905,7 +1051,6 @@ void ServerApplication::SlotViewAddChild(size_t index, handler_id viewHandle, ha
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
-
 
 void ServerApplication::SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const PRegion& region)
 {
@@ -923,7 +1068,7 @@ void ServerApplication::SlotViewSetShapeRegion(handler_id viewHandle, bool enabl
     {
         view->SetShapeRegion(enabled ? ptr_new<PRegion>(region) : nullptr);
         const Ptr<PServerView> opaqueParent = PServerView::GetOpacParent(view->GetParent());
-        UpdateLowestInvalidView(opaqueParent);
+        m_Server->UpdateLowestInvalidView(opaqueParent);
     }
     else
     {
@@ -935,14 +1080,11 @@ void ServerApplication::SlotViewSetShapeRegion(handler_id viewHandle, bool enabl
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotSync(port_id replyPort)
+void ServerApplication::SlotSync()
 {
     // Failed submissions also release client raster references. Always unblock the waiting client.
-    PScopeExit sendReply([replyPort]
-    {
-        p_post_to_remotesignal<ASSyncReply>(PMessagePort(replyPort), INVALID_HANDLE, TimeValNanos::zero);
-    });
-    m_Server->GetDisplayDriver()->Flush();
+    PScopeExit sendReply([this] { SendReply<ASSyncReply>(); });
+    SlotFlush();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -963,7 +1105,7 @@ void ServerApplication::SlotViewShow(handler_id viewHandle, bool show)
             if (opacParent != nullptr)
             {
                 opacParent->MarkModified(modifiedFrame);
-                UpdateLowestInvalidView(opacParent);
+                m_Server->UpdateLowestInvalidView(opacParent);
             }
         }
     }

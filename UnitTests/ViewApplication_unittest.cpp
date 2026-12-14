@@ -144,33 +144,27 @@ TEST(ViewApplication, DetachedViewsUseTheCurrentApplicationForStylesAndBrushes)
     });
 }
 
-TEST(ViewApplication, OwnAndAncestorLoopersTakePrecedenceOverTheCurrentApplication)
+TEST(ViewApplication, RegisteredViewsAndChildrenUseTheirApplicationsStyles)
 {
     RunGUITest([](PApplication& application)
     {
-        Ptr<PApplication> otherApplication = ptr_new<PApplication>("other_view_application");
-        EXPECT_EQ(otherApplication->GetGUIStyle()->GetBrush(PGUIColorID::Background).GetApplication(), otherApplication);
-        otherApplication->SetGUIStyle(nullptr);
-        EXPECT_EQ(otherApplication->GetGUIStyle()->GetBrush(PGUIColorID::Background).GetApplication(), otherApplication);
-        Ptr<PView> parent = ptr_new<PView>("parent");
-        Ptr<PViewApplicationTestView> child = ptr_new<PViewApplicationTestView>("child");
-        ASSERT_TRUE(otherApplication->AddHandler(parent));
-        PScopeExit removeParent([&otherApplication, &parent] { otherApplication->RemoveHandler(parent); });
+        Ptr<PView>                      parent  = ptr_new<PView>("parent");
+        Ptr<PViewApplicationTestView>   child   = ptr_new<PViewApplicationTestView>("child");
+        ASSERT_TRUE(application.AddHandler(parent));
+        PScopeExit removeParent([&application, &parent]() { application.RemoveHandler(parent); });
         parent->AddChild(child);
-        EXPECT_EQ(parent->GetApplication(), otherApplication);
-        EXPECT_EQ(child->GetApplication(), otherApplication);
-        EXPECT_EQ(child->GetStyle(), otherApplication->GetGUIStyle());
-        EXPECT_EQ(child->GetStyle()->GetBrush(PGUIColorID::Background).GetApplication(), otherApplication);
-        EXPECT_EQ(child->GetStandardBrush(PNamedColors::white), otherApplication->GetStandardBrush(PNamedColors::white));
-        EXPECT_EQ(
-            child->GetStandardBrush(PStandardColorID::DefaultBackground),
-            otherApplication->GetStandardBrush(PStandardColorID::DefaultBackground));
+        EXPECT_EQ(parent->GetApplication(), &application);
+        EXPECT_EQ(child->GetApplication(), &application);
+        EXPECT_EQ(child->GetStyle(), application.GetGUIStyle());
+        EXPECT_EQ(child->GetStyle()->GetBrush(PGUIColorID::Background).GetApplication(), &application);
+        EXPECT_EQ(child->GetStandardBrush(PNamedColors::white), application.GetStandardBrush(PNamedColors::white));
+        EXPECT_EQ(child->GetStandardBrush(PStandardColorID::DefaultBackground), application.GetStandardBrush(PStandardColorID::DefaultBackground));
         ASSERT_TRUE(application.AddHandler(child));
-        PScopeExit removeChild([&application, &child] { application.RemoveHandler(child); });
+        PScopeExit removeChild([&application, &child]() { application.RemoveHandler(child); });
         EXPECT_EQ(child->GetApplication(), &application);
         application.RemoveHandler(child);
         removeChild.release();
-        EXPECT_EQ(child->GetApplication(), otherApplication);
+        EXPECT_EQ(child->GetApplication(), &application);
         parent->RemoveChild(child);
         EXPECT_EQ(child->GetApplication(), &application);
         EXPECT_EQ(child->m_DetachCount, 0u);
@@ -635,11 +629,11 @@ TEST(ViewApplication, FullStateCreationFallsBackToSeparateRegions)
 {
     RunGUITest([](PApplication& application)
     {
-        constexpr size_t MAXIMUM_MESSAGE_SIZE = PAPPSERVER_MSG_BUFFER_SIZE - sizeof(AppserverMessage);
         PRegion region;
-        const size_t drawingOverhead = ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, region);
-        const size_t shapeOverhead = ASViewSetShapeRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, region);
-        const size_t rectangleCount = (MAXIMUM_MESSAGE_SIZE - std::max(drawingOverhead, shapeOverhead)) / sizeof(PIRect);
+
+        const size_t    drawingOverhead = PAppserverInvoker<ASViewSetDrawRegion>::GetSize(INVALID_HANDLE, true, region);
+        const size_t    shapeOverhead   = PAppserverInvoker<ASViewSetShapeRegion>::GetSize(INVALID_HANDLE, true, region);
+        const size_t    rectangleCount  = (PAPPSERVER_MSG_PAYLOAD_SIZE - std::max(drawingOverhead, shapeOverhead)) / sizeof(PIRect);
         region.m_Rects.reserve(rectangleCount);
         for (size_t index = 0; index < rectangleCount; ++index)
         {
@@ -666,22 +660,16 @@ TEST(ViewApplication, FullStateCreationFallsBackToSeparateRegions)
                 PViewFullState state = view->GetFullState();
                 const auto createSize = [&state]()
                 {
-                    return ASCreateView::Sender::Serializer::GetSize(
-                        INVALID_HANDLE,
-                        INVALID_HANDLE,
-                        INVALID_HANDLE,
-                        PViewDockType::TopLevelView,
-                        INVALID_INDEX,
-                        state);
+                    return PAppserverInvoker<ASCreateView>::GetSize(INVALID_HANDLE, INVALID_HANDLE, PViewDockType::TopLevelView, INVALID_INDEX, state);
                 };
-                ASSERT_GT(createSize(), MAXIMUM_MESSAGE_SIZE);
-                ASSERT_LE(ASViewSetDrawRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, state.DrawingRegion), MAXIMUM_MESSAGE_SIZE);
-                ASSERT_LE(ASViewSetShapeRegion::Sender::Serializer::GetSize(INVALID_HANDLE, true, state.ShapeRegion), MAXIMUM_MESSAGE_SIZE);
+                ASSERT_GT(createSize(), PAPPSERVER_MSG_PAYLOAD_SIZE);
+                ASSERT_LE(PAppserverInvoker<ASViewSetDrawRegion>::GetSize(INVALID_HANDLE, true, state.DrawingRegion), PAPPSERVER_MSG_PAYLOAD_SIZE);
+                ASSERT_LE(PAppserverInvoker<ASViewSetShapeRegion>::GetSize(INVALID_HANDLE, true, state.ShapeRegion), PAPPSERVER_MSG_PAYLOAD_SIZE);
                 state.DrawingRegion.Clear();
                 state.HasDrawingRegion = false;
                 state.ShapeRegion.Clear();
                 state.HasShapeRegion = false;
-                ASSERT_LE(createSize(), MAXIMUM_MESSAGE_SIZE);
+                ASSERT_LE(createSize(), PAPPSERVER_MSG_PAYLOAD_SIZE);
                 PScopeExit removeView([&application, &view] { application.RemoveView(view); });
                 ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
                 ASSERT_NE(view->GetServerHandle(), INVALID_HANDLE);

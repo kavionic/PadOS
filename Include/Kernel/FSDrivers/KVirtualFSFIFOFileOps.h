@@ -19,8 +19,8 @@ class KVirtualFSFIFOFileOps : public KFilesystemFileOps
 public:
     virtual Ptr<KFileNode>  OpenFile(Ptr<KFSVolume> volume, Ptr<KInode> inode, int openFlags, bool newlyCreated) override;
     virtual void            CloseFile(Ptr<KFSVolume> volume, KFileNode* file) override;
-    virtual size_t          Read(Ptr<KFileNode> file, void* buffer, size_t length, off64_t position) override;
-    virtual size_t          Write(Ptr<KFileNode> file, const void* buffer, size_t length, off64_t position) override;
+    virtual size_t          Read(Ptr<KFileNode> file, const iovec_t* segments, size_t segmentCount, off64_t position) override;
+    virtual size_t          Write(Ptr<KFileNode> file, const iovec_t* segments, size_t segmentCount, off64_t position) override;
     virtual void            ReadStat(Ptr<KFSVolume> volume, Ptr<KInode> inode, struct stat* statBuf) override;
 
 private:

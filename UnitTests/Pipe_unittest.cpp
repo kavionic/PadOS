@@ -16,6 +16,7 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 
 #include <array>
 #include <atomic>
@@ -142,6 +143,31 @@ TEST_F(PipeTest, BasicPipeReadWrite)
 
     close(fds[0]);
     close(fds[1]);
+}
+
+TEST_F(PipeTest, NonblockingVectoredReadReturnsAvailablePrefix)
+{
+    int descriptors[2];
+    ASSERT_EQ(pipe(descriptors), 0);
+    PFSNode reader(descriptors[0], true);
+    PFSNode writer(descriptors[1], true);
+
+    const int flags = fcntl(descriptors[0], F_GETFL);
+    ASSERT_NE(flags, -1);
+    ASSERT_EQ(fcntl(descriptors[0], F_SETFL, flags | O_NONBLOCK), 0);
+    ASSERT_EQ(write(descriptors[1], "pipe", 4), 4);
+
+    std::array<char, 8>         received{};
+    const std::array<iovec, 2>  segments = {{{received.data(), 4}, {received.data() + 4, received.size() - 4}}};
+    EXPECT_EQ(readv(descriptors[0], segments.data(), int(segments.size())), 4);
+    EXPECT_EQ(memcmp(received.data(), "pipe", 4), 0);
+    for (size_t i = 4; i < received.size(); ++i) {
+        EXPECT_EQ(received[i], 0);
+    }
+    EXPECT_EQ(readv(descriptors[0], segments.data(), int(segments.size())), -1);
+    EXPECT_EQ(errno, EAGAIN);
+    writer.Close();
+    EXPECT_EQ(readv(descriptors[0], segments.data(), int(segments.size())), 0);
 }
 
 TEST_F(PipeTest, PipeEOFOnWriteEndClose)
@@ -308,15 +334,23 @@ TEST_F(PipeTest, NonblockingPipeBufWriteIsAllOrNothing)
     std::array<char, PIPE_BUF>  received;
 
     payload.fill('a');
-    ASSERT_EQ(write(descriptors[1], "x", 1), 1);
-    EXPECT_EQ(write(descriptors[1], payload.data(), payload.size()), -1);
-    EXPECT_EQ(errno, EAGAIN);
-    ASSERT_EQ(read(descriptors[0], received.data(), received.size()), 1);
-    EXPECT_EQ(received[0], 'x');
+    const std::array<iovec, 2> segments = {{{payload.data(), PIPE_BUF / 2}, {payload.data() + PIPE_BUF / 2, PIPE_BUF / 2}}};
+    for (const bool vectored : {false, true})
+    {
+        ASSERT_EQ(write(descriptors[1], "x", 1), 1);
+        const ssize_t rejected =
+            vectored ? writev(descriptors[1], segments.data(), int(segments.size())) : write(descriptors[1], payload.data(), payload.size());
+        EXPECT_EQ(rejected, -1);
+        EXPECT_EQ(errno, EAGAIN);
+        ASSERT_EQ(read(descriptors[0], received.data(), received.size()), 1);
+        EXPECT_EQ(received[0], 'x');
 
-    ASSERT_EQ(write(descriptors[1], payload.data(), payload.size()), static_cast<ssize_t>(payload.size()));
-    ASSERT_EQ(read(descriptors[0], received.data(), received.size()), static_cast<ssize_t>(received.size()));
-    EXPECT_EQ(received, payload);
+        const ssize_t written =
+            vectored ? writev(descriptors[1], segments.data(), int(segments.size())) : write(descriptors[1], payload.data(), payload.size());
+        ASSERT_EQ(written, static_cast<ssize_t>(payload.size()));
+        ASSERT_EQ(read(descriptors[0], received.data(), received.size()), static_cast<ssize_t>(received.size()));
+        EXPECT_EQ(received, payload);
+    }
 }
 
 TEST_F(PipeTest, PipeLseekFails)

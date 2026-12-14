@@ -8,22 +8,25 @@
 
 #pragma once
 
-#include <inttypes.h>
+#include <cstdint>
 #include <vector>
 
-#include <Signals/RemoteSignal.h>
-#include <Utils/MessagePort.h>
-#include <GUI/GUIEvent.h>
+#include <sys/pados_types.h>
+
+#include <ApplicationServer/FontProtocol.h>
+#include <ApplicationServer/GUIStyleProtocol.h>
+#include <ApplicationServer/KeyboardProtocol.h>
+#include <ApplicationServer/RegionProtocol.h>
+#include <ApplicationServer/TransportProtocol.h>
+#include <ApplicationServer/ViewProtocol.h>
+#include <GUI/BrushTypes.h>
 #include <GUI/Color.h>
 #include <GUI/ColorTransform.h>
 #include <GUI/GUIDefines.h>
+#include <GUI/GUIEvent.h>
 #include <GUI/MouseCursor.h>
-#include <ApplicationServer/KeyboardProtocol.h>
-#include <ApplicationServer/FontProtocol.h>
-#include <ApplicationServer/GUIStyleProtocol.h>
-#include <ApplicationServer/RegionProtocol.h>
-#include <ApplicationServer/ViewProtocol.h>
-#include <GUI/BrushTypes.h>
+#include <RPC/RPCDefinition.h>
+#include <RPC/RPCInvoker.h>
 
 class PString;
 
@@ -38,16 +41,10 @@ enum class PPointerRootViewUpdateType : uint8_t
     Exited
 };
 
-port_id p_get_appserver_port();
-port_id p_get_window_manager_port();
-
 typedef int32_t app_handle;
 
-template<typename SIGNAL, typename... ARGS>
-bool p_post_to_window_manager(handler_id targetHandler, ARGS&&... args)
-{
-    return p_post_to_remotesignal<SIGNAL>(p_get_window_manager_port(), targetHandler, TimeValNanos::infinit, args...);
-}
+template<typename TDefinition>
+using PAppserverInvoker = PRPCInvoker<TDefinition::IsConst, typename TDefinition::Signature, PRPCStackAllocator, PRPCNoTransmission>;
 
 namespace PAppserverProtocol
 {
@@ -55,7 +52,7 @@ namespace PAppserverProtocol
     {
         NONE,
         // Appserver messages:
-        MESSAGE_BUNDLE,
+        FLUSH,
         REGISTER_APPLICATION,
         UNREGISTER_APPLICATION,
         VIRTUAL_KEYBOARD_EVENT,
@@ -171,17 +168,10 @@ namespace PAppserverProtocol
         GET_GUI_STYLES_REPLY,
         GUI_STYLE_CONFIGURATION_REPLY,
         GUI_STYLE_CHANGED,
+        REGISTER_WINDOW_MANAGER,
+        REGISTER_WINDOW_MANAGER_REPLY,
     };
 }
-
-static const int PAPPSERVER_MSG_BUFFER_SIZE = 1024 * 8;
-
-struct AppserverMessage
-{
-    int32_t    m_Length;
-    handler_id m_TargetHandler;
-    int32_t    m_Code;
-};
 
 struct MsgCreateViewReply
 {
@@ -206,219 +196,328 @@ struct MsgLoadBitmapReply
     PErrorCode      Error       = PErrorCode::Success;
 };
 
-using ASRegisterApplication = PRemoteSignal<PAppserverProtocol::REGISTER_APPLICATION, void(port_id replyPort, port_id clientPort, const PString& name)>;
-using ASRegisterApplicationReply = PRemoteSignal<PAppserverProtocol::REGISTER_APPLICATION_REPLY,
-    void(handler_id serverHandle, const PString& style, const PString& variant)>;
-using ASUnregisterApplication = PRemoteSignal<PAppserverProtocol::UNREGISTER_APPLICATION, void(handler_id applicationHandle)>;
-using ASVirtualKeyboardEvent = PRemoteSignal<PAppserverProtocol::VIRTUAL_KEYBOARD_EVENT,
-    void(const PKeyEvent& keyEvent, const PString& text)>;
-using ASSync                = PRemoteSignal<PAppserverProtocol::SYNC,                 void(port_id replyPort)>;
-
-using ASCreateView = PRemoteSignal<PAppserverProtocol::CREATE_VIEW,
+using ASRegisterApplication = PRPCDefinition<PAppserverProtocol::REGISTER_APPLICATION, false, void(pid_t processID, const PString& name)>;
+using ASRegisterApplicationReply = PRPCDefinition<PAppserverProtocol::REGISTER_APPLICATION_REPLY, false,
     void(
-        port_id replyPort,
+        handler_id serverHandle,
+        const PString& style,
+        const PString& variant
+    )>;
+using ASUnregisterApplication = PRPCDefinition<PAppserverProtocol::UNREGISTER_APPLICATION, false, void()>;
+using ASVirtualKeyboardEvent = PRPCDefinition<PAppserverProtocol::VIRTUAL_KEYBOARD_EVENT, false, void(const PKeyEvent& keyEvent, const PString& text)>;
+using ASFlush = PRPCDefinition<PAppserverProtocol::FLUSH, false, void()>;
+using ASSync = PRPCDefinition<PAppserverProtocol::SYNC, false, void()>;
+
+using ASCreateView = PRPCDefinition<PAppserverProtocol::CREATE_VIEW, false,
+    void(
         handler_id replyTarget,
         handler_id parent,
         PViewDockType dockType,
         size_t index,
         const PViewFullState& state
-    )
->;
+    )>;
 
-using ASDeleteView = PRemoteSignal<PAppserverProtocol::DELETE_VIEW, void(handler_id viewHandle)>;
+using ASDeleteView = PRPCDefinition<PAppserverProtocol::DELETE_VIEW, false, void(handler_id viewHandle)>;
 
-using ASSetPointerCapture = PRemoteSignal<PAppserverProtocol::SET_POINTER_CAPTURE,
+using ASSetPointerCapture = PRPCDefinition<PAppserverProtocol::SET_POINTER_CAPTURE, false,
     void(
-        handler_id                 rootViewHandle,
-        PPointerID                 pointerID,
-        PPointerCaptureID          captureID,
-        PPointerCaptureRequestID   requestID,
-        PPointerCaptureMode        mode
-        )
->;
-using ASReleasePointerCapture = PRemoteSignal<PAppserverProtocol::RELEASE_POINTER_CAPTURE, void(PPointerID pointerID, PPointerCaptureID captureID)>;
+        handler_id rootViewHandle,
+        PPointerID pointerID,
+        PPointerCaptureID captureID,
+        PPointerCaptureRequestID requestID,
+        PPointerCaptureMode mode
+    )>;
+using ASReleasePointerCapture = PRPCDefinition<PAppserverProtocol::RELEASE_POINTER_CAPTURE, false, void(PPointerID pointerID, PPointerCaptureID captureID)>;
 
-using ASSetKeyboardFocus = PRemoteSignal<PAppserverProtocol::SET_KEYBOARD_FOCUS,
+using ASSetKeyboardFocus = PRPCDefinition<PAppserverProtocol::SET_KEYBOARD_FOCUS, false, void(handler_id viewHandle, bool focus)>;
+
+using ASCreateBitmap = PRPCDefinition<PAppserverProtocol::CREATE_BITMAP, false,
+    void(
+        int32_t width,
+        int32_t height,
+        PEColorSpace colorSpace,
+        void* raster,
+        size_t bytesPerRow,
+        uint32_t flags
+    )>;
+
+using ASLoadBitmap = PRPCDefinition<PAppserverProtocol::LOAD_BITMAP, false, void(const PString& path)>;
+
+using ASDeleteBitmap = PRPCDefinition<PAppserverProtocol::DELETE_BITMAP, false, void(handler_id handle)>;
+using ASPushMouseCursor = PRPCDefinition<PAppserverProtocol::PUSH_MOUSE_CURSOR, false, void(PMouseCursorToken token, PMouseCursorID cursorID)>;
+using ASPopMouseCursor = PRPCDefinition<PAppserverProtocol::POP_MOUSE_CURSOR, false, void(PMouseCursorToken token)>;
+using ASDefineImage = PRPCDefinition<PAppserverProtocol::DEFINE_IMAGE, false,
+    void(
+        PImageID imageID,
+        handle_id bitmapHandle,
+        const PImageDescription& description
+    )>;
+using ASDeleteImage = PRPCDefinition<PAppserverProtocol::DELETE_IMAGE, false, void(PImageID imageID)>;
+using ASViewSetBrush = PRPCDefinition<PAppserverProtocol::VIEW_SET_BRUSH, false, void(handler_id viewHandle, const PBrushData& brush)>;
+using ASViewSetBrushOrigin = PRPCDefinition<PAppserverProtocol::VIEW_SET_BRUSH_ORIGIN, false, void(handler_id viewHandle, const PPoint& origin)>;
+using ASViewSetBackgroundBrush = PRPCDefinition<PAppserverProtocol::VIEW_SET_BACKGROUND_BRUSH, false, void(handler_id viewHandle, const PBrushData& brush)>;
+using ASViewSetBackgroundBrushOrigin = PRPCDefinition<PAppserverProtocol::VIEW_SET_BACKGROUND_BRUSH_ORIGIN, false,
     void(
         handler_id viewHandle,
-        bool focus // 'true' for set, 'false' for clear focus.
-        )
->; 
-
-using ASCreateBitmap = PRemoteSignal<PAppserverProtocol::CREATE_BITMAP,
+        const PPoint& origin
+    )>;
+using ASViewSetColorTransform = PRPCDefinition<PAppserverProtocol::VIEW_SET_COLOR_TRANSFORM, false,
     void(
-        port_id     replyPort,
-        int32_t     width,
-        int32_t     height,
-        PEColorSpace colorSpace,
-        void*       raster,
-        size_t      bytesPerRow,
-        uint32_t    flags
-        )
->;
+        handler_id viewHandle,
+        const PColorTransform& transform
+    )>;
+using ASViewSetDrawingBrushColorTransform = PRPCDefinition<PAppserverProtocol::VIEW_SET_DRAWING_BRUSH_COLOR_TRANSFORM, false,
+    void(
+        handler_id viewHandle,
+        const PColorTransform& transform
+    )>;
+using ASViewSetBackgroundColorTransform = PRPCDefinition<PAppserverProtocol::VIEW_SET_BACKGROUND_COLOR_TRANSFORM, false,
+    void(
+        handler_id viewHandle,
+        const PColorTransform& transform
+    )>;
+using ASViewEraseRect = PRPCDefinition<PAppserverProtocol::VIEW_ERASE_RECT, false, void(handler_id viewHandle, const PRect& rect)>;
 
-using ASLoadBitmap = PRemoteSignal<PAppserverProtocol::LOAD_BITMAP, void(port_id replyPort, const PString& path)>;
+using ASViewSetFrame = PRPCDefinition<PAppserverProtocol::VIEW_SET_FRAME, false, void(handler_id viewHandle, const PRect& frame, handler_id requestingClient)>;
+using ASViewSetFlags = PRPCDefinition<PAppserverProtocol::VIEW_SET_FLAGS, false, void(handler_id viewHandle, PViewFlags flags)>;
+using ASViewInvalidate = PRPCDefinition<PAppserverProtocol::VIEW_INVALIDATE, false, void(handler_id viewHandle, const PIRect& frame)>;
+using ASViewInvalidateFull = PRPCDefinition<PAppserverProtocol::VIEW_INVALIDATE_FULL, false, void(handler_id viewHandle, bool recursive)>;
+using ASViewAddChild = PRPCDefinition<PAppserverProtocol::VIEW_ADD_CHILD, false,
+    void(
+        size_t index,
+        handler_id viewHandle,
+        handler_id childHandle,
+        handler_id managerHandle
+    )>;
+using ASViewSetDrawRegion = PRPCDefinition<PAppserverProtocol::VIEW_SET_DRAW_REGION, false, void(handler_id viewHandle, bool enabled, const PRegion& region)>;
+using ASViewSetShapeRegion = PRPCDefinition<PAppserverProtocol::VIEW_SET_SHAPE_REGION, false, void(handler_id viewHandle, bool enabled, const PRegion& region)>;
+using ASViewToggleDepth = PRPCDefinition<PAppserverProtocol::VIEW_TOGGLE_DEPTH, false, void(handler_id viewHandle)>;
+using ASViewBeginUpdate = PRPCDefinition<PAppserverProtocol::VIEW_BEGIN_UPDATE, false, void(handler_id viewHandle)>;
+using ASViewEndUpdate = PRPCDefinition<PAppserverProtocol::VIEW_END_UPDATE, false, void(handler_id viewHandle)>;
+using ASViewShow = PRPCDefinition<PAppserverProtocol::VIEW_SHOW, false, void(handler_id viewHandle, bool show)>;
+using ASViewSetHitMode = PRPCDefinition<PAppserverProtocol::VIEW_SET_HIT_MODE, false, void(handler_id viewHandle, PViewHitMode mode)>;
+using ASViewSetFocusKeyboardMode = PRPCDefinition<PAppserverProtocol::VIEW_SET_FOCUS_KEYBOARD_MODE, false,
+    void(
+        handler_id viewHandle,
+        PFocusKeyboardMode mode
+    )>;
+using ASViewSetDrawingMode = PRPCDefinition<PAppserverProtocol::VIEW_SET_DRAWING_MODE, false, void(handler_id viewHandle, PDrawingMode Mode)>;
+using ASViewSetFgColor = PRPCDefinition<PAppserverProtocol::VIEW_SET_FG_COLOR, false, void(handler_id viewHandle, PColor color)>;
+using ASViewSetFont = PRPCDefinition<PAppserverProtocol::VIEW_SET_FONT, false, void(handler_id viewHandle, handle_id fontHandle)>;
+using ASViewMovePenTo = PRPCDefinition<PAppserverProtocol::VIEW_MOVE_PEN_TO, false, void(handler_id viewHandle, const PPoint pos)>;
+using ASViewSetPenWidth = PRPCDefinition<PAppserverProtocol::VIEW_SET_PEN_WIDTH, false, void(handler_id viewHandle, float width)>;
 
-using ASDeleteBitmap        = PRemoteSignal<PAppserverProtocol::DELETE_BITMAP,        void(handler_id handle)>;
-using ASPushMouseCursor     = PRemoteSignal<PAppserverProtocol::PUSH_MOUSE_CURSOR,    void(PMouseCursorToken token, PMouseCursorID cursorID)>;
-using ASPopMouseCursor      = PRemoteSignal<PAppserverProtocol::POP_MOUSE_CURSOR,     void(PMouseCursorToken token)>;
-using ASDefineImage = PRemoteSignal<PAppserverProtocol::DEFINE_IMAGE,
-    void(PImageID imageID, handle_id bitmapHandle, const PImageDescription& description)>;
-using ASDeleteImage = PRemoteSignal<PAppserverProtocol::DELETE_IMAGE, void(PImageID imageID)>;
-using ASViewSetBrush = PRemoteSignal<PAppserverProtocol::VIEW_SET_BRUSH, void(handler_id viewHandle, const PBrushData& brush)>;
-using ASViewSetBrushOrigin = PRemoteSignal<PAppserverProtocol::VIEW_SET_BRUSH_ORIGIN, void(handler_id viewHandle, const PPoint& origin)>;
-using ASViewSetBackgroundBrush = PRemoteSignal<PAppserverProtocol::VIEW_SET_BACKGROUND_BRUSH, void(handler_id viewHandle, const PBrushData& brush)>;
-using ASViewSetBackgroundBrushOrigin = PRemoteSignal<PAppserverProtocol::VIEW_SET_BACKGROUND_BRUSH_ORIGIN,
-    void(handler_id viewHandle, const PPoint& origin)>;
-using ASViewSetColorTransform = PRemoteSignal<PAppserverProtocol::VIEW_SET_COLOR_TRANSFORM, void(handler_id viewHandle, const PColorTransform& transform)>;
-using ASViewSetDrawingBrushColorTransform = PRemoteSignal<PAppserverProtocol::VIEW_SET_DRAWING_BRUSH_COLOR_TRANSFORM,
-    void(handler_id viewHandle, const PColorTransform& transform)>;
-using ASViewSetBackgroundColorTransform = PRemoteSignal<PAppserverProtocol::VIEW_SET_BACKGROUND_COLOR_TRANSFORM,
-    void(handler_id viewHandle, const PColorTransform& transform)>;
-using ASViewEraseRect = PRemoteSignal<PAppserverProtocol::VIEW_ERASE_RECT, void(handler_id viewHandle, const PRect& rect)>;
-
-using ASViewSetFrame        = PRemoteSignal<PAppserverProtocol::VIEW_SET_FRAME,       void(handler_id viewHandle, const PRect& frame, handler_id requestingClient)>;
-using ASViewSetFlags = PRemoteSignal<PAppserverProtocol::VIEW_SET_FLAGS, void(handler_id viewHandle, PViewFlags flags)>;
-using ASViewInvalidate      = PRemoteSignal<PAppserverProtocol::VIEW_INVALIDATE,      void(handler_id viewHandle, const PIRect& frame)>;
-using ASViewInvalidateFull  = PRemoteSignal<PAppserverProtocol::VIEW_INVALIDATE_FULL, void(handler_id viewHandle, bool recursive)>;
-using ASViewAddChild        = PRemoteSignal<PAppserverProtocol::VIEW_ADD_CHILD,       void(size_t index, handler_id viewHandle, handler_id childHandle, handler_id managerHandle)>;
-using ASViewSetDrawRegion = PRemoteSignal<PAppserverProtocol::VIEW_SET_DRAW_REGION,
-    void(handler_id viewHandle, bool enabled, const PRegion& region)>;
-using ASViewSetShapeRegion = PRemoteSignal<PAppserverProtocol::VIEW_SET_SHAPE_REGION,
-    void(handler_id viewHandle, bool enabled, const PRegion& region)>;
-using ASViewToggleDepth     = PRemoteSignal<PAppserverProtocol::VIEW_TOGGLE_DEPTH,    void(handler_id viewHandle)>;
-using ASViewBeginUpdate     = PRemoteSignal<PAppserverProtocol::VIEW_BEGIN_UPDATE,    void(handler_id viewHandle)>;
-using ASViewEndUpdate       = PRemoteSignal<PAppserverProtocol::VIEW_END_UPDATE,      void(handler_id viewHandle)>;
-using ASViewShow            = PRemoteSignal<PAppserverProtocol::VIEW_SHOW,            void(handler_id viewHandle, bool show)>;
-using ASViewSetHitMode      = PRemoteSignal<PAppserverProtocol::VIEW_SET_HIT_MODE,    void(handler_id viewHandle, PViewHitMode mode)>;
-using ASViewSetFocusKeyboardMode= PRemoteSignal<PAppserverProtocol::VIEW_SET_FOCUS_KEYBOARD_MODE, void(handler_id viewHandle, PFocusKeyboardMode mode)>;
-using ASViewSetDrawingMode  = PRemoteSignal<PAppserverProtocol::VIEW_SET_DRAWING_MODE,    void(handler_id viewHandle, PDrawingMode Mode)>;
-using ASViewSetFgColor      = PRemoteSignal<PAppserverProtocol::VIEW_SET_FG_COLOR,        void(handler_id viewHandle, PColor color)>;
-using ASViewSetFont         = PRemoteSignal<PAppserverProtocol::VIEW_SET_FONT, void(handler_id viewHandle, handle_id fontHandle)>;
-using ASViewMovePenTo       = PRemoteSignal<PAppserverProtocol::VIEW_MOVE_PEN_TO,         void(handler_id viewHandle, const PPoint pos)>;
-using ASViewSetPenWidth     = PRemoteSignal<PAppserverProtocol::VIEW_SET_PEN_WIDTH,       void(handler_id viewHandle, float width)>;
-
-using ASViewDrawLine1       = PRemoteSignal<PAppserverProtocol::VIEW_DRAW_LINE1,          void(handler_id viewHandle, const PPoint& position)>;
-using ASViewDrawLine2       = PRemoteSignal<PAppserverProtocol::VIEW_DRAW_LINE2,          void(handler_id viewHandle, const PPoint& pos1, const PPoint& pos2)>;
-using ASViewDrawRect = PRemoteSignal<PAppserverProtocol::VIEW_DRAW_RECT, void(handler_id viewHandle, const PRect& rect)>;
-using ASViewFillRect        = PRemoteSignal<PAppserverProtocol::VIEW_FILL_RECT,           void(handler_id viewHandle, const PRect& rect, PColor color)>;
-using ASViewFillRectBrush = PRemoteSignal<PAppserverProtocol::VIEW_FILL_RECT_BRUSH,
+using ASViewDrawLine1 = PRPCDefinition<PAppserverProtocol::VIEW_DRAW_LINE1, false, void(handler_id viewHandle, const PPoint& position)>;
+using ASViewDrawLine2 = PRPCDefinition<PAppserverProtocol::VIEW_DRAW_LINE2, false, void(handler_id viewHandle, const PPoint& pos1, const PPoint& pos2)>;
+using ASViewDrawRect = PRPCDefinition<PAppserverProtocol::VIEW_DRAW_RECT, false, void(handler_id viewHandle, const PRect& rect)>;
+using ASViewFillRect = PRPCDefinition<PAppserverProtocol::VIEW_FILL_RECT, false, void(handler_id viewHandle, const PRect& rect, PColor color)>;
+using ASViewFillRectBrush = PRPCDefinition<PAppserverProtocol::VIEW_FILL_RECT_BRUSH, false,
     void(
         handler_id viewHandle,
         const PRect& rect,
-        const PBrushData& brush)>;
-using ASViewFillRectBrushFrame = PRemoteSignal<PAppserverProtocol::VIEW_FILL_RECT_BRUSH_FRAME,
+        const PBrushData& brush
+    )>;
+using ASViewFillRectBrushFrame = PRPCDefinition<PAppserverProtocol::VIEW_FILL_RECT_BRUSH_FRAME, false,
     void(
         handler_id viewHandle,
         const PRect& rect,
         const PBrushData& brush,
-        const PRect& brushFrame)>;
-using ASViewFillCircle      = PRemoteSignal<PAppserverProtocol::VIEW_FILL_CIRCLE,         void(handler_id viewHandle, const PPoint& position, float radius)>;
-using ASViewDrawEllipse     = PRemoteSignal<PAppserverProtocol::VIEW_DRAW_ELLIPSE,        void(handler_id viewHandle, const PRect& rect)>;
-using ASViewDrawPie         = PRemoteSignal<PAppserverProtocol::VIEW_DRAW_PIE,            void(handler_id viewHandle, const PRect& rect, float startAngle, float spanAngle)>;
-using ASViewFillTriangle    = PRemoteSignal<PAppserverProtocol::VIEW_FILL_TRIANGLE,       void(handler_id viewHandle, const PPoint& pos1, const PPoint& pos2, const PPoint& pos3)>;
-using ASViewBeginTriangles  = PRemoteSignal<PAppserverProtocol::VIEW_BEGIN_TRIANGLES,     void(handler_id viewHandle, PTriangleMode mode, size_t countHint)>;
-using ASViewAddTriangle     = PRemoteSignal<PAppserverProtocol::VIEW_ADD_TRIANGLE,        void(handler_id viewHandle, const PPoint& position)>;
-using ASViewEndTriangles    = PRemoteSignal<PAppserverProtocol::VIEW_END_TRIANGLES,       void(handler_id viewHandle)>;
-using ASViewDrawString = PRemoteSignal<PAppserverProtocol::VIEW_DRAW_STRING,
-    void(handler_id viewHandle, const PBrushData& backgroundBrush, const PString& string)>;
-using ASViewDrawStringWidth = PRemoteSignal<PAppserverProtocol::VIEW_DRAW_STRING_WIDTH,
-    void(handler_id viewHandle, const PBrushData& backgroundBrush, const PString& string, float width, bool allowPartialCharacter)>;
-using ASViewScrollBy        = PRemoteSignal<PAppserverProtocol::VIEW_SCROLL_BY,           void(handler_id viewHandle, const PPoint& delta)>;
-using ASViewCopyRect        = PRemoteSignal<PAppserverProtocol::VIEW_COPY_RECT,           void(handler_id viewHandle, const PRect& srcRect, const PPoint& dstPos)>;
-using ASViewDrawBitmap      = PRemoteSignal<PAppserverProtocol::VIEW_DRAW_BITMAP,         void(handler_id viewHandle, handle_id bitmapHandle, const PRect& srcRect, const PPoint& dstPos)>;
-using ASViewDrawScaledBitmap= PRemoteSignal<PAppserverProtocol::VIEW_DRAW_SCALED_BITMAP,  void (handler_id viewHandle, handle_id bitmapHandle, const PRect& srcRect, const PRect& dstRect)>;
-using ASViewDebugDraw       = PRemoteSignal<PAppserverProtocol::VIEW_DEBUG_DRAW,          void(handler_id viewHandle, PColor renderColor, uint32_t drawFlags)>;
-using ASPaintView           = PRemoteSignal<PAppserverProtocol::PAINT_VIEW,               void(handler_id viewHandle, const PRect& updateRect)>;
-using ASViewFrameChanged    = PRemoteSignal<PAppserverProtocol::VIEW_FRAME_CHANGED,       void(handler_id viewHandle, const PRect& frame)>;
-using ASViewScreenPositionChanged = PRemoteSignal<PAppserverProtocol::VIEW_SCREEN_POSITION_CHANGED, void(handler_id viewHandle, const PPoint& screenPosition)>;
-using ASViewFocusChanged    = PRemoteSignal<PAppserverProtocol::VIEW_FOCUS_CHANGED,       void(handler_id viewHandle, bool hasFocus)>;
+        const PRect& brushFrame
+    )>;
+using ASViewFillCircle = PRPCDefinition<PAppserverProtocol::VIEW_FILL_CIRCLE, false, void(handler_id viewHandle, const PPoint& position, float radius)>;
+using ASViewDrawEllipse = PRPCDefinition<PAppserverProtocol::VIEW_DRAW_ELLIPSE, false, void(handler_id viewHandle, const PRect& rect)>;
+using ASViewDrawPie = PRPCDefinition<PAppserverProtocol::VIEW_DRAW_PIE, false,
+    void(
+        handler_id viewHandle,
+        const PRect& rect,
+        float startAngle,
+        float spanAngle
+    )>;
+using ASViewFillTriangle = PRPCDefinition<PAppserverProtocol::VIEW_FILL_TRIANGLE, false,
+    void(
+        handler_id viewHandle,
+        const PPoint& pos1,
+        const PPoint& pos2,
+        const PPoint& pos3
+    )>;
+using ASViewBeginTriangles = PRPCDefinition<PAppserverProtocol::VIEW_BEGIN_TRIANGLES, false, void(handler_id viewHandle, PTriangleMode mode, size_t countHint)>;
+using ASViewAddTriangle = PRPCDefinition<PAppserverProtocol::VIEW_ADD_TRIANGLE, false, void(handler_id viewHandle, const PPoint& position)>;
+using ASViewEndTriangles = PRPCDefinition<PAppserverProtocol::VIEW_END_TRIANGLES, false, void(handler_id viewHandle)>;
+using ASViewDrawString = PRPCDefinition<PAppserverProtocol::VIEW_DRAW_STRING, false,
+    void(
+        handler_id viewHandle,
+        const PBrushData& backgroundBrush,
+        const PString& string
+    )>;
+using ASViewDrawStringWidth = PRPCDefinition<PAppserverProtocol::VIEW_DRAW_STRING_WIDTH, false,
+    void(
+        handler_id viewHandle,
+        const PBrushData& backgroundBrush,
+        const PString& string,
+        float width,
+        bool allowPartialCharacter
+    )>;
+using ASViewScrollBy = PRPCDefinition<PAppserverProtocol::VIEW_SCROLL_BY, false, void(handler_id viewHandle, const PPoint& delta)>;
+using ASViewCopyRect = PRPCDefinition<PAppserverProtocol::VIEW_COPY_RECT, false, void(handler_id viewHandle, const PRect& srcRect, const PPoint& dstPos)>;
+using ASViewDrawBitmap = PRPCDefinition<PAppserverProtocol::VIEW_DRAW_BITMAP, false,
+    void(
+        handler_id viewHandle,
+        handle_id bitmapHandle,
+        const PRect& srcRect,
+        const PPoint& dstPos
+    )>;
+using ASViewDrawScaledBitmap = PRPCDefinition<PAppserverProtocol::VIEW_DRAW_SCALED_BITMAP, false,
+    void(
+        handler_id viewHandle,
+        handle_id bitmapHandle,
+        const PRect& srcRect,
+        const PRect& dstRect
+    )>;
+using ASViewDebugDraw = PRPCDefinition<PAppserverProtocol::VIEW_DEBUG_DRAW, false, void(handler_id viewHandle, PColor renderColor, uint32_t drawFlags)>;
+using ASPaintView = PRPCDefinition<PAppserverProtocol::PAINT_VIEW, false, void(handler_id viewHandle, const PRect& updateRect)>;
+using ASViewFrameChanged = PRPCDefinition<PAppserverProtocol::VIEW_FRAME_CHANGED, false, void(handler_id viewHandle, const PRect& frame)>;
+using ASViewScreenPositionChanged = PRPCDefinition<PAppserverProtocol::VIEW_SCREEN_POSITION_CHANGED, false,
+    void(
+        handler_id viewHandle,
+        const PPoint& screenPosition
+    )>;
+using ASViewFocusChanged = PRPCDefinition<PAppserverProtocol::VIEW_FOCUS_CHANGED, false, void(handler_id viewHandle, bool hasFocus)>;
 
 
-using ASWindowManagerRegisterView       = PRemoteSignal<PAppserverProtocol::WINDOW_MANAGER_REGISTER_VIEW,     void(handler_id viewHandle, PViewDockType dockType, const PString& name, const PRect& frame)>;
-using ASWindowManagerUnregisterView     = PRemoteSignal<PAppserverProtocol::WINDOW_MANAGER_UNREGISTER_VIEW,   void(handler_id viewHandle)>;
-using ASWindowManagerEnableVKeyboard    = PRemoteSignal<PAppserverProtocol::WINDOW_MANAGER_ENABLE_VKEYBOARD,  void(const PRect& focusViewEditArea, bool numerical)>;
-using ASWindowManagerDisableVKeyboard   = PRemoteSignal<PAppserverProtocol::WINDOW_MANAGER_DISABLE_VKEYBOARD>;
+using ASWindowManagerRegisterView = PRPCDefinition<PAppserverProtocol::WINDOW_MANAGER_REGISTER_VIEW, false,
+    void(
+        handler_id viewHandle,
+        PViewDockType dockType,
+        const PString& name,
+        const PRect& frame
+    )>;
+using ASWindowManagerUnregisterView = PRPCDefinition<PAppserverProtocol::WINDOW_MANAGER_UNREGISTER_VIEW, false, void(handler_id viewHandle)>;
+using ASWindowManagerEnableVKeyboard = PRPCDefinition<PAppserverProtocol::WINDOW_MANAGER_ENABLE_VKEYBOARD, false,
+    void(
+        const PRect& focusViewEditArea,
+        bool numerical
+    )>;
+using ASWindowManagerDisableVKeyboard = PRPCDefinition<PAppserverProtocol::WINDOW_MANAGER_DISABLE_VKEYBOARD, false, void()>;
 
-using ASSyncReply = PRemoteSignal<PAppserverProtocol::SYNC_REPLY>;
+using ASSyncReply = PRPCDefinition<PAppserverProtocol::SYNC_REPLY, false, void()>;
                                         
-using ASHandlePointerEvent = PRemoteSignal<PAppserverProtocol::HANDLE_POINTER_EVENT, void(handler_id viewHandle, const PPointerEvent& pointerEvent, PPointerCaptureID captureID)>;
-using ASHandlePointerCaptureRequestReply = PRemoteSignal<PAppserverProtocol::HANDLE_POINTER_CAPTURE_REQUEST_REPLY, void(PPointerID pointerID, PPointerCaptureRequestID requestID, handler_id rootViewHandle, PPointerCaptureID captureID, const PPointerEvent& pointerEvent)>;
-using ASHandlePointerCaptureLost = PRemoteSignal<PAppserverProtocol::HANDLE_POINTER_CAPTURE_LOST, void(PPointerID pointerID, PPointerCaptureID captureID, PPointerCaptureLostReason reason)>;
-using ASUpdatePointerRootView = PRemoteSignal<PAppserverProtocol::UPDATE_POINTER_ROOT_VIEW, void(handler_id rootViewHandle, const PPointerEvent& pointerEvent, PPointerRootViewUpdateType updateType)>;
+using ASHandlePointerEvent = PRPCDefinition<PAppserverProtocol::HANDLE_POINTER_EVENT, false,
+    void(
+        handler_id viewHandle,
+        const PPointerEvent& pointerEvent,
+        PPointerCaptureID captureID
+    )>;
+using ASHandlePointerCaptureRequestReply = PRPCDefinition<PAppserverProtocol::HANDLE_POINTER_CAPTURE_REQUEST_REPLY, false,
+    void(
+        PPointerID pointerID,
+        PPointerCaptureRequestID requestID,
+        handler_id rootViewHandle,
+        PPointerCaptureID captureID,
+        const PPointerEvent& pointerEvent
+    )>;
+using ASHandlePointerCaptureLost = PRPCDefinition<PAppserverProtocol::HANDLE_POINTER_CAPTURE_LOST, false,
+    void(
+        PPointerID pointerID,
+        PPointerCaptureID captureID,
+        PPointerCaptureLostReason reason
+    )>;
+using ASUpdatePointerRootView = PRPCDefinition<PAppserverProtocol::UPDATE_POINTER_ROOT_VIEW, false,
+    void(
+        handler_id rootViewHandle,
+        const PPointerEvent& pointerEvent,
+        PPointerRootViewUpdateType updateType
+    )>;
 
-using ASHandleKeyboardEvent = PRemoteSignal<PAppserverProtocol::HANDLE_KEYBOARD_EVENT,
+using ASHandleKeyboardEvent = PRPCDefinition<PAppserverProtocol::HANDLE_KEYBOARD_EVENT, false,
     void(
         handler_id viewHandle,
         const PKeyEvent& keyEvent,
         const PString& text
-        )
->;
+    )>;
 
-using ASViewSetCapStyle      = PRemoteSignal<PAppserverProtocol::VIEW_SET_CAP_STYLE,        void(handler_id viewHandle, PCapStyle style)>;
-using ASViewSetJointStyle    = PRemoteSignal<PAppserverProtocol::VIEW_SET_JOINT_STYLE,      void(handler_id viewHandle, PJointStyle style)>;
-using ASViewSetMiterLimit    = PRemoteSignal<PAppserverProtocol::VIEW_SET_MITER_LIMIT,      void(handler_id viewHandle, float limit)>;
-using ASViewSetDashPattern   = PRemoteSignal<PAppserverProtocol::VIEW_SET_DASH_PATTERN,     void(handler_id viewHandle, const std::vector<float>& pattern)>;
-using ASViewSetDashOffset    = PRemoteSignal<PAppserverProtocol::VIEW_SET_DASH_OFFSET,      void(handler_id viewHandle, float offset)>;
-using ASViewBeginPolyline    = PRemoteSignal<PAppserverProtocol::VIEW_BEGIN_POLYLINE,       void(handler_id viewHandle)>;
-using ASViewAddPolylinePoint = PRemoteSignal<PAppserverProtocol::VIEW_ADD_POLYLINE_POINT,   void(handler_id viewHandle, const PPoint& point)>;
-using ASViewEndPolyline      = PRemoteSignal<PAppserverProtocol::VIEW_END_POLYLINE,         void(handler_id viewHandle)>;
+using ASViewSetCapStyle = PRPCDefinition<PAppserverProtocol::VIEW_SET_CAP_STYLE, false, void(handler_id viewHandle, PCapStyle style)>;
+using ASViewSetJointStyle = PRPCDefinition<PAppserverProtocol::VIEW_SET_JOINT_STYLE, false, void(handler_id viewHandle, PJointStyle style)>;
+using ASViewSetMiterLimit = PRPCDefinition<PAppserverProtocol::VIEW_SET_MITER_LIMIT, false, void(handler_id viewHandle, float limit)>;
+using ASViewSetDashPattern = PRPCDefinition<PAppserverProtocol::VIEW_SET_DASH_PATTERN, false, void(handler_id viewHandle, const std::vector<float>& pattern)>;
+using ASViewSetDashOffset = PRPCDefinition<PAppserverProtocol::VIEW_SET_DASH_OFFSET, false, void(handler_id viewHandle, float offset)>;
+using ASViewBeginPolyline = PRPCDefinition<PAppserverProtocol::VIEW_BEGIN_POLYLINE, false, void(handler_id viewHandle)>;
+using ASViewAddPolylinePoint = PRPCDefinition<PAppserverProtocol::VIEW_ADD_POLYLINE_POINT, false, void(handler_id viewHandle, const PPoint& point)>;
+using ASViewEndPolyline = PRPCDefinition<PAppserverProtocol::VIEW_END_POLYLINE, false, void(handler_id viewHandle)>;
 
 // Catalog requests return one bounded page; request the next page using firstIndex + layouts.size().
 static constexpr size_t KEYBOARD_LAYOUT_PAGE_SIZE = 16;
 
-using ASGetKeyboardLayouts = PRemoteSignal<PAppserverProtocol::GET_KEYBOARD_LAYOUTS, void(port_id replyPort, uint32_t requestID, uint32_t firstIndex)>;
+using ASGetKeyboardLayouts = PRPCDefinition<PAppserverProtocol::GET_KEYBOARD_LAYOUTS, false, void(uint32_t requestID, uint32_t firstIndex)>;
 
-using ASGetKeyboardConfiguration = PRemoteSignal<PAppserverProtocol::GET_KEYBOARD_CONFIGURATION,
-    void(
-        port_id replyPort,
-        uint32_t requestID
-        )
->;
+using ASGetKeyboardConfiguration = PRPCDefinition<PAppserverProtocol::GET_KEYBOARD_CONFIGURATION, false, void(uint32_t requestID)>;
 
-using ASSetKeyboardConfiguration = PRemoteSignal<PAppserverProtocol::SET_KEYBOARD_CONFIGURATION,
+using ASSetKeyboardConfiguration = PRPCDefinition<PAppserverProtocol::SET_KEYBOARD_CONFIGURATION, false,
     void(
-        port_id replyPort,
         uint32_t requestID,
         const PString& layout,
         const PString& variant,
         const PString& options
-        )
->;
-using ASKeyboardLayoutsReply = PRemoteSignal<PAppserverProtocol::KEYBOARD_LAYOUTS_REPLY,
+    )>;
+using ASKeyboardLayoutsReply = PRPCDefinition<PAppserverProtocol::KEYBOARD_LAYOUTS_REPLY, false,
     void(
         uint32_t requestID,
         PErrorCode error,
         uint32_t firstIndex,
         uint32_t totalCount,
         const std::vector<PKeyboardLayoutInfo>& layouts
-        )
->;
-using ASKeyboardConfigurationReply = PRemoteSignal<PAppserverProtocol::KEYBOARD_CONFIGURATION_REPLY,
+    )>;
+using ASKeyboardConfigurationReply = PRPCDefinition<PAppserverProtocol::KEYBOARD_CONFIGURATION_REPLY, false,
     void(
         uint32_t requestID,
         PErrorCode error,
         const PString& layout,
         const PString& variant,
         const PString& options
-        )
->;
+    )>;
 
 // Style catalog replies fit within the application message buffer.
 static constexpr size_t GUI_STYLE_PAGE_SIZE = 16;
 
-using ASGetGUIStyles = PRemoteSignal<PAppserverProtocol::GET_GUI_STYLES, void(port_id replyPort, uint32_t requestID, size_t firstIndex)>;
-using ASGetGUIStyleConfiguration = PRemoteSignal<PAppserverProtocol::GET_GUI_STYLE_CONFIGURATION, void(port_id replyPort, uint32_t requestID)>;
-using ASSetGUIStyleConfiguration = PRemoteSignal<PAppserverProtocol::SET_GUI_STYLE_CONFIGURATION,
-    void(port_id replyPort, uint32_t requestID, const PString& style, const PString& variant)>;
-using ASGetGUIStylesReply = PRemoteSignal<PAppserverProtocol::GET_GUI_STYLES_REPLY,
-    void(uint32_t requestID, PErrorCode error, size_t firstIndex, size_t totalCount, const std::vector<PGUIStyleInfo>& styles)>;
-using ASGUIStyleConfigurationReply = PRemoteSignal<PAppserverProtocol::GUI_STYLE_CONFIGURATION_REPLY,
-    void(uint32_t requestID, PErrorCode error, const PString& style, const PString& variant)>;
-using ASGUIStyleChanged = PRemoteSignal<PAppserverProtocol::GUI_STYLE_CHANGED, void(const PString& style, const PString& variant)>;
+using ASGetGUIStyles = PRPCDefinition<PAppserverProtocol::GET_GUI_STYLES, false, void(uint32_t requestID, size_t firstIndex)>;
+using ASGetGUIStyleConfiguration = PRPCDefinition<PAppserverProtocol::GET_GUI_STYLE_CONFIGURATION, false, void(uint32_t requestID)>;
+using ASSetGUIStyleConfiguration = PRPCDefinition<PAppserverProtocol::SET_GUI_STYLE_CONFIGURATION, false,
+    void(
+        uint32_t requestID,
+        const PString& style,
+        const PString& variant
+    )>;
+using ASGetGUIStylesReply = PRPCDefinition<PAppserverProtocol::GET_GUI_STYLES_REPLY, false,
+    void(
+        uint32_t requestID,
+        PErrorCode error,
+        size_t firstIndex,
+        size_t totalCount,
+        const std::vector<PGUIStyleInfo>& styles
+    )>;
+using ASGUIStyleConfigurationReply = PRPCDefinition<PAppserverProtocol::GUI_STYLE_CONFIGURATION_REPLY, false,
+    void(
+        uint32_t requestID,
+        PErrorCode error,
+        const PString& style,
+        const PString& variant
+    )>;
+using ASGUIStyleChanged = PRPCDefinition<PAppserverProtocol::GUI_STYLE_CHANGED, false, void(const PString& style, const PString& variant)>;
 
-using ASCreateFont = PRemoteSignal<PAppserverProtocol::CREATE_FONT,
-    void(port_id replyPort, const PFontDescription& description)>;
-using ASDeleteFont = PRemoteSignal<PAppserverProtocol::DELETE_FONT, void(handle_id fontHandle)>;
-using ASMeasureFont = PRemoteSignal<PAppserverProtocol::MEASURE_FONT,
-    void(port_id replyPort, handle_id fontHandle, const PString& text, float width, bool includeLast, uint32_t previousGlyph)>;
+using ASCreateFont = PRPCDefinition<PAppserverProtocol::CREATE_FONT, false, void(const PFontDescription& description)>;
+using ASDeleteFont = PRPCDefinition<PAppserverProtocol::DELETE_FONT, false, void(handle_id fontHandle)>;
+using ASMeasureFont = PRPCDefinition<PAppserverProtocol::MEASURE_FONT, false,
+    void(
+        handle_id fontHandle,
+        const PString& text,
+        float width,
+        bool includeLast,
+        uint32_t previousGlyph
+    )>;
+
+using ASCreateViewReply = PRPCDefinition<PAppserverProtocol::CREATE_VIEW_REPLY, false, void(const MsgCreateViewReply& reply)>;
+using ASCreateBitmapReply = PRPCDefinition<PAppserverProtocol::CREATE_BITMAP_REPLY, false, void(const MsgCreateBitmapReply& reply)>;
+using ASLoadBitmapReply = PRPCDefinition<PAppserverProtocol::LOAD_BITMAP_REPLY, false, void(const MsgLoadBitmapReply& reply)>;
+using ASCreateFontReply = PRPCDefinition<PAppserverProtocol::CREATE_FONT_REPLY, false, void(const MsgCreateFontReply& reply)>;
+using ASMeasureFontReply = PRPCDefinition<PAppserverProtocol::MEASURE_FONT_REPLY, false, void(const MsgMeasureFontReply& reply)>;
+using ASRegisterWindowManager = PRPCDefinition<PAppserverProtocol::REGISTER_WINDOW_MANAGER, false, void()>;
+using ASRegisterWindowManagerReply = PRPCDefinition<PAppserverProtocol::REGISTER_WINDOW_MANAGER_REPLY, false, void()>;

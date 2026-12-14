@@ -6,6 +6,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include <algorithm>
+#include <limits>
 
 #include <fcntl.h>
 #include <signal.h>
@@ -73,8 +74,16 @@ bool KFIFOInode::AddListener(KThreadWaitNode* waitNode, ObjectWaitMode mode)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-size_t KFIFOInode::Read(const KFileNode& file, void* buffer, size_t length)
+size_t KFIFOInode::Read(const KFileNode& file, const iovec* segments, size_t segmentCount)
 {
+    size_t length = 0;
+    for (size_t i = 0; i < segmentCount; ++i)
+    {
+        if (segments[i].iov_len > std::numeric_limits<size_t>::max() - length) {
+            PERROR_THROW_CODE(PErrorCode::OVERFLOW);
+        }
+        length += segments[i].iov_len;
+    }
     if (length == 0) {
         return 0;
     }
@@ -95,16 +104,25 @@ size_t KFIFOInode::Read(const KFileNode& file, void* buffer, size_t length)
         }
     }
 
-    size_t          bytesRead   = 0;
-    const size_t    toRead      = std::min(length, m_BytesAvailable);
+    size_t          bytesRead       = 0;
+    size_t          segmentIndex    = 0;
+    size_t          segmentOffset   = 0;
+    const size_t    toRead          = std::min(length, m_BytesAvailable);
 
-    // Copy from ring buffer, handling wrap-around.
+    // Return the available data without waiting again at segment boundaries.
     while (bytesRead < toRead)
     {
-        const size_t contiguous = std::min(toRead - bytesRead, PIPE_BUF_SIZE - m_ReadPos);
-        memcpy(static_cast<uint8_t*>(buffer) + bytesRead, m_Buffer + m_ReadPos, contiguous);
+        while (segmentOffset == segments[segmentIndex].iov_len)
+        {
+            ++segmentIndex;
+            segmentOffset = 0;
+        }
+        const iovec&    segment     = segments[segmentIndex];
+        const size_t    contiguous  = std::min({toRead - bytesRead, segment.iov_len - segmentOffset, PIPE_BUF_SIZE - m_ReadPos});
+        memcpy(static_cast<uint8_t*>(segment.iov_base) + segmentOffset, m_Buffer + m_ReadPos, contiguous);
         m_ReadPos = (m_ReadPos + contiguous) & (PIPE_BUF_SIZE - 1);
         bytesRead += contiguous;
+        segmentOffset += contiguous;
     }
     m_BytesAvailable -= bytesRead;
 
@@ -120,18 +138,27 @@ size_t KFIFOInode::Read(const KFileNode& file, void* buffer, size_t length)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-size_t KFIFOInode::Write(const KFileNode& file, const void* buffer, size_t length)
+size_t KFIFOInode::Write(const KFileNode& file, const iovec* segments, size_t segmentCount)
 {
+    size_t length = 0;
+    for (size_t i = 0; i < segmentCount; ++i)
+    {
+        if (segments[i].iov_len > std::numeric_limits<size_t>::max() - length) {
+            PERROR_THROW_CODE(PErrorCode::OVERFLOW);
+        }
+        length += segments[i].iov_len;
+    }
     if (length == 0) {
         return 0;
     }
 
     KScopedLock lock(m_Mutex);
 
-    // For writes <= PIPE_BUF_SIZE, POSIX requires atomicity: wait until the entire
-    // write fits before copying anything, so it is never interleaved with other writes.
-    const bool  atomic  = (length <= PIPE_BUF_SIZE);
-    size_t      written = 0;
+    // Atomicity applies to the combined length of all segments.
+    const bool  atomic          = (length <= PIPE_BUF_SIZE);
+    size_t      written         = 0;
+    size_t      segmentIndex    = 0;
+    size_t      segmentOffset   = 0;
 
     while (written < length)
     {
@@ -172,14 +199,21 @@ size_t KFIFOInode::Write(const KFileNode& file, const void* buffer, size_t lengt
         const size_t    currentFree = PIPE_BUF_SIZE - m_BytesAvailable;
         const size_t    toCopy      = std::min(length - written, currentFree);
 
-        // Copy into ring buffer, handling wrap-around.
+        // Fill the available chunk across segment boundaries before waking readers.
         size_t copied = 0;
         while (copied < toCopy)
         {
-            const size_t contiguous = std::min(toCopy - copied, PIPE_BUF_SIZE - m_WritePos);
-            memcpy(m_Buffer + m_WritePos, static_cast<const uint8_t*>(buffer) + written + copied, contiguous);
+            while (segmentOffset == segments[segmentIndex].iov_len)
+            {
+                ++segmentIndex;
+                segmentOffset = 0;
+            }
+            const iovec&    segment     = segments[segmentIndex];
+            const size_t    contiguous  = std::min({toCopy - copied, segment.iov_len - segmentOffset, PIPE_BUF_SIZE - m_WritePos});
+            memcpy(m_Buffer + m_WritePos, static_cast<const uint8_t*>(segment.iov_base) + segmentOffset, contiguous);
             m_WritePos = (m_WritePos + contiguous) & (PIPE_BUF_SIZE - 1);
             copied += contiguous;
+            segmentOffset += contiguous;
         }
         m_BytesAvailable += toCopy;
         written += toCopy;

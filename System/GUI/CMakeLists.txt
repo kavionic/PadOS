@@ -26,6 +26,7 @@ target_sources(PadOS_GUI PRIVATE
 )
 
 target_sources(PadOS_System PRIVATE
+	AppserverMessageReader.cpp
 	ColorTransform.cpp
 )
 

@@ -61,18 +61,10 @@ void PVirtualKeyboardView::SlotKeyPressed(PKeyCodes keyCode, const PString& text
     event.KeyCode = keyCode;
     event.KeySymbol = GetKeySymbol(keyCode, text);
 
-    p_post_to_remotesignal<ASVirtualKeyboardEvent>(
-        p_get_appserver_port(),
-        INVALID_HANDLE,
-        TimeValNanos::infinit,
-        event, text);
+    GetApplication()->SendImmediate<ASVirtualKeyboardEvent>(event, text);
 
     event.EventID = PInputEventID::KeyUp;
-    p_post_to_remotesignal<ASVirtualKeyboardEvent>(
-        p_get_appserver_port(),
-        INVALID_HANDLE,
-        TimeValNanos::infinit,
-        event, PString::zero);
+    GetApplication()->SendImmediate<ASVirtualKeyboardEvent>(event, PString::zero);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

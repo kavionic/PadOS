@@ -157,7 +157,7 @@ USBHost::~USBHost()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBHost::Setup(USBDriver* driver)
+bool USBHost::Setup(USBDriver* driver, int threadPriority)
 {
     if (m_Driver != nullptr) return true;
 
@@ -180,7 +180,7 @@ bool USBHost::Setup(USBDriver* driver)
         return false;
     }
     SetDeleteOnExit(false);
-    Start_trw(KSpawnThreadFlag::None, PThreadDetachState_Detached);
+    Start_trw(KSpawnThreadFlag::None, PThreadDetachState_Detached, threadPriority);
 
     return true;
 }

@@ -178,7 +178,7 @@ void USBHIDMouseDriver::EmitButtonEvent(PMouseButton button, PPointerButtonMask 
     event.Position = PPoint(0.0f);
 
     try {
-        kernel_log<PLogSeverity::INFO_LOW_VOL>(
+        kernel_log<PLogSeverity::INFO_FLOODING>(
             LogCategoryUSBHost,
             "HID mouse button event: source={} button={} {}.",
             event.SourceID,
@@ -209,7 +209,7 @@ void USBHIDMouseDriver::EmitMoveEvent(int deltaPositionX, int deltaPositionY, PP
     event.Position = PPoint(float(deltaPositionX), float(deltaPositionY));
 
     try {
-        kernel_log<PLogSeverity::INFO_LOW_VOL>(
+        kernel_log<PLogSeverity::INFO_FLOODING>(
             LogCategoryUSBHost,
             "HID mouse move event: source={} dx={} dy={}.",
             event.SourceID,
@@ -240,7 +240,7 @@ void USBHIDMouseDriver::EmitWheelEvent(int deltaWheel, PPointerButtonMask button
     event.Position = PPoint(0.0f, float(deltaWheel));
 
     try {
-        kernel_log<PLogSeverity::INFO_LOW_VOL>(
+        kernel_log<PLogSeverity::INFO_FLOODING>(
             LogCategoryUSBHost,
             "HID mouse wheel event: source={} wheel={}.",
             event.SourceID,
@@ -555,22 +555,25 @@ USBHIDMouseDriver::MouseReportLayout& USBHIDMouseDriver::GetOrCreateReportLayout
 
 void USBHIDMouseDriver::LogReport(const uint8_t* report, size_t length)
 {
-    PString reportText;
-
-    for (size_t reportIndex = 0; reportIndex < length; ++reportIndex)
+    if constexpr (PLogSeverity::INFO_FLOODING <= PLogSeverity_Minimum)
     {
-        if (!reportText.empty()) {
-            reportText += " ";
-        }
-        reportText += PString::format_string("{:02x}", int(report[reportIndex]));
-    }
+        PString reportText;
 
-    kernel_log<PLogSeverity::INFO_LOW_VOL>(
-        LogCategoryUSBHost,
-        "HID mouse report ({} bytes): {}",
-        length,
-        reportText.c_str()
-    );
+        for (size_t reportIndex = 0; reportIndex < length; ++reportIndex)
+        {
+            if (!reportText.empty()) {
+                reportText += " ";
+            }
+            reportText += PString::format_string("{:02x}", int(report[reportIndex]));
+        }
+
+        kernel_log<PLogSeverity::INFO_FLOODING>(
+            LogCategoryUSBHost,
+            "HID mouse report ({} bytes): {}",
+            length,
+            reportText.c_str()
+        );
+    }
 }
 
 } // namespace kernel

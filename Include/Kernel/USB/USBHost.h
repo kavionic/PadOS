@@ -147,7 +147,7 @@ public:
     // From Thread:
     virtual void* Run() override;
 
-    bool Setup(USBDriver* driver);
+    bool Setup(USBDriver* driver, int threadPriority);
     void Shutdown();
 
     USBHostControl& GetControlHandler();

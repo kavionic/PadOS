@@ -24,6 +24,7 @@
 #include <System/Platform.h>
 #include <Utils/Utils.h>
 
+#include "RenderTarget.h"
 #include "ServerApplication.h"
 
 handle_id ServerApplication::s_NextFontHandle = 1;
@@ -188,6 +189,17 @@ void ServerApplication::Disconnect() noexcept
 {
     m_Terminal = true;
     m_Server->WakeupLooper();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::ResetRenderTargets()
+{
+    for (const auto& [handle, target] : m_BitmapTargets) {
+        target->HandleDisplayDriverReset();
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -646,8 +658,14 @@ void ServerApplication::SlotCreateView(handler_id replyTarget, handler_id parent
         return;
     }
 
-    Ptr<PServerView> view = ptr_new<PServerView>(ApplicationServer::GetScreenBitmap(), dockType, state, std::move(font), background, drawing);
-    m_Server->RegisterView(view);
+    PRenderTarget& target = (parent != nullptr) ? parent->GetRenderTarget() : m_Server->GetTopView()->GetRenderTarget();
+    if (parent != nullptr && !parent->IsOnScreen() && parent->GetOwnerApplication() != this) {
+        return;
+    }
+    Ptr<PServerView> view = ptr_new<PServerView>(target, state, std::move(font), background, drawing);
+    if (!m_Server->RegisterView(view)) {
+        return;
+    }
     if (parent != nullptr) {
         parent->AddChild(view, index);
     } else {
@@ -713,7 +731,7 @@ void ServerApplication::SlotSetPointerCapture(
     PPointerCaptureMode mode)
 {
     const Ptr<PServerView> rootView = m_Server->FindView(rootViewHandle);
-    if (rootView != nullptr && rootView->GetOwnerApplication() == this)
+    if (rootView != nullptr && rootView->GetOwnerApplication() == this && rootView->IsOnScreen())
     {
         SetPointerCapture(pointerID, rootView, captureID, requestID, mode);
     }
@@ -722,7 +740,7 @@ void ServerApplication::SlotSetPointerCapture(
         if (rootView == nullptr) {
             p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, rootViewHandle);
         } else {
-            p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: application attempted to capture root view {} owned by another application", __PRETTY_FUNCTION__, rootViewHandle);
+            p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: invalid pointer capture root {}", __PRETTY_FUNCTION__, rootViewHandle);
         }
 
         if (requestID != PInvalidPointerCaptureRequestID)
@@ -760,8 +778,7 @@ void ServerApplication::SlotReleasePointerCapture(
 void ServerApplication::SlotSetKeyboardFocus(handler_id clientHandle, bool focus)
 {
     const Ptr<PServerView> view = m_Server->FindView(clientHandle);
-    if (view != nullptr)
-    {
+    if (view != nullptr && view->IsOnScreen()) {
         m_Server->SetKeyboardFocus(view, focus);
     }
 }
@@ -775,18 +792,30 @@ void ServerApplication::SlotCreateBitmap(int32_t width, int32_t height, PEColorS
     MsgCreateBitmapReply reply;
     try
     {
-        const Ptr<PSrvBitmap> bitmap = ptr_new<PSrvBitmap>(
-            PIPoint(width, height), colorSpace, static_cast<uint8_t*>(raster), bytesPerRow, (flags & PBitmap::READ_ONLY) != 0);
+        const bool  acceptViews = (flags & PBitmap::ACCEPT_VIEWS) != 0;
+        const bool  readOnly    = (flags & PBitmap::READ_ONLY) != 0;
+
+        if (acceptViews && readOnly) {
+            PERROR_THROW_CODE(PErrorCode::INVAL);
+        }
+        const Ptr<PSrvBitmap> bitmap = ptr_new<PSrvBitmap>(PIPoint(width, height), colorSpace, static_cast<uint8_t*>(raster), bytesPerRow, readOnly);
         m_Server->GetDisplayDriver()->RegisterBitmap(ptr_raw_pointer_cast(bitmap));
         const handle_id handle = AllocateBitmapHandle();
         m_BitmapMap.emplace(handle, bitmap);
+        if (acceptViews)
+        {
+            PScopeFail rollback([this, handle]() { m_BitmapMap.erase(handle); });
+            const Ptr<PRenderTarget> target = ptr_new<PRenderTarget>(*m_Server, bitmap, this);
+            m_BitmapTargets.emplace(handle, target);
+            reply.m_RootViewHandle = target->GetRootView()->GetHandle();
+        }
         reply.m_BitmapHandle = handle;
         reply.m_Framebuffer = bitmap->m_Raster;
         reply.m_BytesPerRow = bitmap->m_BytesPerLine;
     }
     PERROR_CATCH([](PErrorCode error) { p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Creating bitmap failed: {}", p_strerror(error)); });
     if (!SendReply<ASCreateBitmapReply>(reply)) {
-        m_BitmapMap.erase(reply.m_BitmapHandle);
+        SlotDeleteBitmap(reply.m_BitmapHandle);
     }
 }
 
@@ -820,6 +849,7 @@ void ServerApplication::SlotLoadBitmap(const PString& path)
 
 void ServerApplication::SlotDeleteBitmap(handle_id bitmapHandle)
 {
+    m_BitmapTargets.erase(bitmapHandle);
     m_BitmapMap.erase(bitmapHandle);
 }
 
@@ -1039,7 +1069,7 @@ void ServerApplication::SlotViewAddChild(size_t index, handler_id viewHandle, ha
     if (view != nullptr)
     {
         Ptr<PServerView> child = m_Server->FindView(childHandle);
-        if (child != nullptr)
+        if (child != nullptr && child->IsOnScreen() && view->IsOnScreen())
         {
             child->SetManagerHandle(managerHandle);
             view->AddChild(child, index);

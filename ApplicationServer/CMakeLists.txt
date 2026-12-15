@@ -11,6 +11,8 @@ target_sources(PadOS_ApplicationServer PRIVATE
 	CachedSrvBitmap.h
 	DisplayDriver.cpp
 	KeyboardManager.cpp
+	RenderTarget.cpp
+	RenderTarget.h
 	ServerApplication.cpp
 	ServerApplication.h
 	ServerBitmap.cpp

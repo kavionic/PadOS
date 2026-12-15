@@ -253,7 +253,8 @@ bool PApplication::RemoveView(Ptr<PView> view)
 
     const handle_id serverHandle = view->m_ServerHandle;
     DetachView(view, serverHandle != INVALID_HANDLE);
-    if (serverHandle != INVALID_HANDLE && !view->HasFlags(PViewFlag::Eavesdropper)) {
+    // The server releases a bitmap's structural root with the bitmap.
+    if (serverHandle != INVALID_HANDLE && !view->m_IsBitmapRoot && !view->HasFlags(PViewFlag::Eavesdropper)) {
         Post<ASDeleteView>(serverHandle);
     }
     view->HandleDetachedFromScreen();
@@ -289,7 +290,7 @@ void PApplication::SetKeyboardFocus(Ptr<PView> view, bool focus, bool notifyServ
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
-    if (!focus && view != m_KeyboardFocusView) {
+    if ((!focus && view != m_KeyboardFocusView) || (focus && view != nullptr && view->GetRoot()->m_IsBitmapRoot)) {
         return;
     }
 
@@ -481,7 +482,8 @@ bool PApplication::CreateBitmap(
     uint32_t flags,
     handle_id& outHandle,
     uint8_t*& inOutFramebuffer,
-    size_t& inOutBytesPerRow)
+    size_t& inOutBytesPerRow,
+    Ptr<PView>& outRootView)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
     try
@@ -497,6 +499,32 @@ bool PApplication::CreateBitmap(
         ReceiveReply(ASCreateBitmapReply::HandlerID, &reply);
         if (reply.m_BitmapHandle == INVALID_HANDLE) {
             return false;
+        }
+        if (reply.m_RootViewHandle != INVALID_HANDLE)
+        {
+            PScopeFail releaseBitmap([this, &reply]() { DeleteBitmap(reply.m_BitmapHandle); });
+            Ptr<PView> root = ptr_new<PView>("::bitmap::", PViewFlag::WillDraw);
+            root->SetFrame(PRect(0.0f, 0.0f, float(width), float(height)));
+            root->m_IsBitmapRoot = true;
+            root->SetHitMode(PViewHitMode::IgnoreRecursive);
+
+            // The server already created this structural root with the bitmap.
+            m_RootViews.push_back(root);
+            PScopeFail detachRoot([this, &root]()
+            {
+                std::erase(m_RootViews, root);
+                if (root->GetLooper() != nullptr) {
+                    RemoveHandler(root);
+                }
+            });
+            root->HandlePreAttachToScreen(this);
+            if (root->GetLooper() == nullptr) {
+                PERROR_THROW_CODE(PErrorCode::NOMEM);
+            }
+            root->SetServerHandle(reply.m_RootViewHandle);
+            root->HandleAttachedToScreen(this);
+            detachRoot.release();
+            outRootView = std::move(root);
         }
         outHandle = reply.m_BitmapHandle;
         inOutFramebuffer = reply.m_Framebuffer;
@@ -1461,7 +1489,7 @@ bool PApplication::SetPointerCapture(PPointerID pointerID, Ptr<PView> view, PPoi
     }
 
     Ptr<PView> rootView = view->GetRoot();
-    if (rootView == nullptr || rootView->m_ServerHandle == INVALID_HANDLE) {
+    if (rootView == nullptr || rootView->m_IsBitmapRoot || rootView->m_ServerHandle == INVALID_HANDLE) {
         return false;
     }
 

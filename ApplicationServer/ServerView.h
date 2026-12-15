@@ -17,6 +17,7 @@
 #include <ApplicationServer/ServerBrush.h>
 
 
+class PRenderTarget;
 class PSrvBitmap;
 class ServerApplication;
 class PServerFontInstance;
@@ -25,8 +26,7 @@ class PServerView : public PViewBase<PServerView>
 {
 public:
     PServerView(
-        PSrvBitmap* bitmap,
-        PViewDockType dockType,
+        PRenderTarget& target,
         const PViewFullState& state,
         Ptr<PServerFontInstance> font,
         const PServerBrush& backgroundBrush,
@@ -37,7 +37,9 @@ public:
     handler_id  GetClientHandle() const { return m_ClientHandle; }
     ServerApplication* GetOwnerApplication() const { return m_OwnerApplication; }
 
-    PViewDockType   GetDockType() const { return m_DockType; }
+    PRenderTarget&  GetRenderTarget() const { return m_RenderTarget; }
+    int             GetLevel() const { return m_Level; }
+    bool            IsOnScreen() const;
 
     void SetIsWindowManagerControlled(bool value)   { m_IsWindowManagerControlled = value; }
     bool IsWindowManagerControlled() const          { return m_IsWindowManagerControlled; }
@@ -296,13 +298,12 @@ private:
     std::vector<PServerBrushLayer>  m_PreviousBackgroundLayers;
     PColor                          m_PreviousBackgroundColor;
 
-    PSrvBitmap*         m_Bitmap        = nullptr;
+    PRenderTarget&      m_RenderTarget;
+    PSrvBitmap* const   m_Bitmap;
     ServerApplication*  m_OwnerApplication = nullptr;
     handler_id          m_ClientHandle  = INVALID_HANDLE;
     handler_id          m_ManagerHandle = INVALID_HANDLE;
     
-    PViewDockType       m_DockType;
-
     Ptr<PServerFontInstance>    m_Font;
     std::vector<PIRect>         m_TextClipRects;
     

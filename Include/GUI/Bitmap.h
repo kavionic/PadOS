@@ -12,10 +12,9 @@
 
 #include <GUI/GUIDefines.h>
 #include <Math/Rect.h>
-#include <Ptr/PtrTarget.h>
+#include <Ptr/Ptr.h>
 
 class PApplication;
-class PWindow;
 class PView;
 
 
@@ -60,25 +59,12 @@ using PBitmapRasterRO = PBitmapRaster<const uint8_t>;
 /// Container for bitmap-image data.
 /// \ingroup gui
 /// \par Description:
-///     The Bitmap class make it possible to render bitmap graphics
-///     into view's and to make view's render into an offscreen buffer
-///     to implement things like double-buffering.
+///     ACCEPT_VIEWS gives a writable bitmap its own view hierarchy. Its
+///     children use the owning application's looper and command stream.
+///     Invalidation schedules OnPaint asynchronously, as it does on screen.
+///     Sync completes submitted drawing commands, not pending callbacks.
+///     Hold the application mutex when changing the tree or drawing.
 ///
-///     The bitmap class have two different ways to communicate with
-///     the application server. If the \b SHARE_FRAMEBUFFER flag is
-///     set the bitmaps raster memory is created in a memory-area
-///     shared between the application and the appserver. This makes
-///     it possible for the appserver to blit graphics written
-///     directly to the bitmaps raster buffer by the application into
-///     views on the screen (or inside other bitmaps). If the
-///     \b ACCEPT_VIEWS flag is set the bitmap will accept views to be
-///     added much like a os::Window object. All rendering performed
-///     by the views will then go into the bitmap's offscreen buffer
-///     rather than the screen. The rendered image can then be read
-///     out by the application (requires the \b SHARE_FRAMEBUFFER flag
-///     to be set as well) or it can be blited into other views.
-///
-/// \sa View, Window
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -96,18 +82,19 @@ public:
     virtual ~PBitmap();
 
     bool            IsValid() const;
-    PApplication* GetApplication() const noexcept { return m_Application; }
-    handle_id GetHandle() const noexcept { return m_Handle; }
+    PApplication*   GetApplication() const noexcept { return m_Application; }
+    handle_id       GetHandle() const noexcept { return m_Handle; }
 
     PEColorSpace    GetColorSpace() const;
-    PIRect          GetBounds() const;
+    const PIRect&   GetBounds() const;
     int             GetBytesPerRow() const;
-    virtual void    AddChild(PView* view);
-    virtual bool    RemoveChild(PView* view);
-    PView*          FindView(const char* name) const;
 
-    void            Sync();
-    void            Flush();
+    virtual void    AddChild(Ptr<PView> view);
+    virtual bool    RemoveChild(Ptr<PView> view);
+    Ptr<PView>      FindView(const PString& name) const;
+
+    void    Flush();
+    void    Sync();
 
     // Keep the returned handle alive for the duration of raster access.
     [[nodiscard]] PBitmapRasterRW LockRaster() { return PBitmapRasterRW(m_Raster); }
@@ -117,15 +104,14 @@ private:
     void Initialize(int width, int height, PEColorSpace colorSpace, uint8_t* raster, size_t bytesPerRow, uint32_t flags, PApplication* application);
 
     friend class PView;
-    friend class PWindow;
     friend class Sprite;
 
-    PApplication*    m_Application   = nullptr;
-    PWindow*         m_Window        = nullptr;
+    PApplication*   m_Application   = nullptr;
+    Ptr<PView>      m_RootView;
     handle_id       m_Handle        = INVALID_HANDLE;
-    PEColorSpace     m_ColorSpace    = PEColorSpace::NO_COLOR_SPACE;
+    PEColorSpace    m_ColorSpace    = PEColorSpace::NO_COLOR_SPACE;
     size_t          m_BytesPerRow   = 0;
-    PIRect           m_Bounds;
+    PIRect          m_Bounds;
     uint8_t*        m_Raster        = nullptr;
 };
 

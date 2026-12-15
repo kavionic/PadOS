@@ -112,7 +112,15 @@ public:
     // The returned bitmap owns an application-local handle. Failures throw.
     Ptr<const PBitmap> LoadBitmap(const PPath& path);
 
-    bool CreateBitmap(int width, int height, PEColorSpace colorSpace, uint32_t flags, handle_id& outHandle, uint8_t*& inOutFramebuffer, size_t& inOutBytesPerRow);
+    bool CreateBitmap(
+        int width,
+        int height,
+        PEColorSpace colorSpace,
+        uint32_t flags,
+        handle_id& outHandle,
+        uint8_t*& inOutFramebuffer,
+        size_t& inOutBytesPerRow,
+        Ptr<PView>& outRootView);
     void DeleteBitmap(handle_id bitmapHandle);
 
     // Return a brush snapshot while holding this application's mutex.

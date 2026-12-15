@@ -26,6 +26,7 @@
 #include <System/ExceptionHandling.h>
 #include <Threads/EventHandler.h>
 
+#include "RenderTarget.h"
 #include "ServerView.h"
 
 class ServerApplication : public PEventHandler
@@ -42,6 +43,7 @@ public:
     bool    IsTerminal() const noexcept { return m_Terminal; }
     void    Disconnect() noexcept;
     void    SetWindowManager() { m_IsWindowManager = true; }
+    void    ResetRenderTargets();
 
     template<typename TDefinition, typename... TArgs>
     bool SendEvent(TArgs&&... args) noexcept
@@ -277,6 +279,7 @@ private:
     std::deque<std::vector<uint8_t>>    m_PendingEvents;
 
     std::map<handle_id, Ptr<PSrvBitmap>>            m_BitmapMap;
+    std::map<handle_id, Ptr<PRenderTarget>>         m_BitmapTargets;
     std::map<PImageID, Ptr<PServerImage>>           m_ImageMap;
     std::map<handle_id, Ptr<PServerFontInstance>>   m_FontMap;
 

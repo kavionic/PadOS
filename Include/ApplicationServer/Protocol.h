@@ -181,9 +181,10 @@ struct MsgCreateViewReply
 
 struct MsgCreateBitmapReply
 {
-    handler_id  m_BitmapHandle = INVALID_HANDLE;
-    uint8_t*    m_Framebuffer = nullptr;
-    size_t      m_BytesPerRow = 0;
+    handle_id   m_BitmapHandle      = INVALID_HANDLE;
+    handler_id  m_RootViewHandle    = INVALID_HANDLE;
+    uint8_t*    m_Framebuffer       = nullptr;
+    size_t      m_BytesPerRow       = 0;
 };
 
 struct MsgLoadBitmapReply

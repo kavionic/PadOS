@@ -22,8 +22,9 @@
 #include <System/ExceptionHandling.h>
 #include <Utils/Utils.h>
 
-#include "ServerView.h"
+#include "RenderTarget.h"
 #include "ServerApplication.h"
+#include "ServerView.h"
 
 
 uint32_t PServerView::s_BackgroundGeneration = 1;
@@ -226,6 +227,10 @@ PIPoint RoundAndClampTrianglePoint(const PPoint& point, const PIRect& clipRect)
     return PIPoint(x, y);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 int GetEllipseSegmentCount(float radiusX, float radiusY, float spanAngle)
 {
     const float largestRadius = std::max(std::abs(radiusX), std::abs(radiusY));
@@ -239,6 +244,10 @@ int GetEllipseSegmentCount(float radiusX, float radiusY, float spanAngle)
     segmentCount = std::clamp(segmentCount, 8, 256);
     return segmentCount;
 }
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
 void AppendEllipseArcPoints(std::vector<PPoint>& points, const PPoint& center, float radiusX, float radiusY, float startAngle, float spanAngle, int segmentCount)
 {
@@ -258,6 +267,10 @@ void AppendEllipseArcPoints(std::vector<PPoint>& points, const PPoint& center, f
     }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 PPoint GetNormalizedPoint(const PPoint& point)
 {
     const float lengthSquared = point.LengthSqr();
@@ -268,15 +281,27 @@ PPoint GetNormalizedPoint(const PPoint& point)
     return point / length;
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 float GetDotProduct(const PPoint& lhs, const PPoint& rhs)
 {
     return lhs.x * rhs.x + lhs.y * rhs.y;
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 float GetEllipseAngleForDirection(const PPoint& direction, float radiusX, float radiusY)
 {
     return std::atan2f(direction.y / radiusY, direction.x / radiusX);
 }
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
 void AppendCircularArcPoints(std::vector<PPoint>& points,
                              const PPoint& center,
@@ -317,6 +342,10 @@ void AppendCircularArcPoints(std::vector<PPoint>& points,
     }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 bool GetLineIntersectionPoint(const PPoint& firstLinePoint,
                               const PPoint& firstLineDirection,
                               const PPoint& secondLinePoint,
@@ -340,8 +369,7 @@ bool GetLineIntersectionPoint(const PPoint& firstLinePoint,
 ///////////////////////////////////////////////////////////////////////////////
 
 PServerView::PServerView(
-    PSrvBitmap* bitmap,
-    PViewDockType dockType,
+    PRenderTarget& target,
     const PViewFullState& state,
     Ptr<PServerFontInstance> font,
     const PServerBrush& backgroundBrush,
@@ -359,8 +387,8 @@ PServerView::PServerView(
         state.MiterLimit,
         state.DashPattern,
         state.DashOffset)
-    , m_Bitmap(bitmap)
-    , m_DockType(dockType)
+    , m_RenderTarget(target)
+    , m_Bitmap(target.GetBitmap())
     , m_Font(std::move(font))
     , m_FocusKeyboardMode(state.FocusKeyboardMode)
     , m_DrawingMode(state.DrawingMode)
@@ -420,6 +448,15 @@ void PServerView::SetClientHandle(handler_id handle, ServerApplication* ownerApp
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+bool PServerView::IsOnScreen() const
+{
+    return m_Bitmap == ApplicationServer::GetScreenBitmap();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PServerView::HandleAddedToParent(Ptr<PServerView> parent, size_t index)
 {
     AdvanceBackgroundGeneration();
@@ -435,7 +472,7 @@ void PServerView::HandleAddedToParent(Ptr<PServerView> parent, size_t index)
         Show(false);
     }
     ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr) {
+    if (server != nullptr && IsOnScreen()) {
         server->InvalidatePointerRoutes();
     }
 }
@@ -453,8 +490,7 @@ void PServerView::HandleRemovedFromParent(Ptr<PServerView> parent)
 
     UpdateClientRootState();
     ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr)
-    {
+    if (server != nullptr && IsOnScreen()) {
         server->ViewDetached(this);
     }
     if (!parent->IsVisible()) {
@@ -670,7 +706,7 @@ void PServerView::SetFrame(const PRect& rect, handler_id requestingClient)
     }
 
     ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr) {
+    if (server != nullptr && IsOnScreen()) {
         server->InvalidatePointerRoutes();
     }
 }
@@ -712,7 +748,7 @@ void PServerView::SetShapeRegion(Ptr<PRegion> region)
         }
     }
     ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr) {
+    if (server != nullptr && IsOnScreen()) {
         server->InvalidatePointerRoutes();
     }
 }
@@ -1153,10 +1189,11 @@ void PServerView::UpdateRegions(bool requestPaint)
 
 void PServerView::FlushPendingDamage()
 {
-    ApplicationServer* const server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr && server->GetTopView() == this /*m_pcBitmap != nullptr*/ && m_DamageReg != nullptr)
+    // Structural roots have no paint recipient. Only the screen owns a
+    // background to erase when children expose part of their parent.
+    if (m_DamageReg != nullptr && m_RenderTarget.GetRootView() == this)
     {
-        if (m_Bitmap == ApplicationServer::GetScreenBitmap()) {
+        if (IsOnScreen()) {
             EraseDamage(*m_DamageReg);
         }
         m_DamageReg = nullptr;
@@ -1432,7 +1469,7 @@ void PServerView::Show(bool doShow)
         }
         Invalidate(true);
         ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-        if (server != nullptr) {
+        if (server != nullptr && IsOnScreen()) {
             server->InvalidatePointerRoutes();
         }
     }
@@ -1465,7 +1502,7 @@ void PServerView::SetHitMode(PViewHitMode mode)
     {
         m_HitMode = mode;
         ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-        if (server != nullptr) {
+        if (server != nullptr && IsOnScreen()) {
             server->InvalidatePointerRoutes();
         }
     }
@@ -1672,9 +1709,9 @@ void PServerView::DrawThinLine(const PPoint& fromPnt, const PPoint& toPnt )
         fromPntScr += screenPos;
         toPntScr   += screenPos;
         
-        const PIRect screenFrame = ApplicationServer::GetScreenIFrame();
+        const PIRect targetFrame(PIPoint(0), m_Bitmap->m_Size);
 
-        if (PRegion::ClipLine(screenFrame, &fromPntScr, &toPntScr))
+        if (PRegion::ClipLine(targetFrame, &fromPntScr, &toPntScr))
         {
             for (const PIRect& clip : region->m_Rects)
             {
@@ -2074,7 +2111,7 @@ void PServerView::FillTriangle(const PPoint& pos1, const PPoint& pos2, const PPo
     const PPoint screenPoint1 = pos1 + screenOffset;
     const PPoint screenPoint2 = pos2 + screenOffset;
     const PPoint screenPoint3 = pos3 + screenOffset;
-    const PIRect screenFrame = ApplicationServer::GetScreenIFrame();
+    const PIRect targetFrame(PIPoint(0), m_Bitmap->m_Size);
 
     const float minX = std::min({ screenPoint1.x, screenPoint2.x, screenPoint3.x });
     const float minY = std::min({ screenPoint1.y, screenPoint2.y, screenPoint3.y });
@@ -2082,7 +2119,7 @@ void PServerView::FillTriangle(const PPoint& pos1, const PPoint& pos2, const PPo
     const float maxY = std::max({ screenPoint1.y, screenPoint2.y, screenPoint3.y });
     const PIRect boundingBox(PRect(std::floor(minX), std::floor(minY), std::ceil(maxX) + 1.0f, std::ceil(maxY) + 1.0f));
 
-    if (!screenFrame.DoIntersect(boundingBox)) {
+    if (!targetFrame.DoIntersect(boundingBox)) {
         return;
     }
 
@@ -2093,7 +2130,7 @@ void PServerView::FillTriangle(const PPoint& pos1, const PPoint& pos2, const PPo
             screenPoint3
         };
 
-    const size_t clippedPointCount = ClipTrianglePolygon(clippedPoints, 3, screenFrame);
+    const size_t clippedPointCount = ClipTrianglePolygon(clippedPoints, 3, targetFrame);
 
     if (clippedPointCount < 3) {
         return;
@@ -2103,7 +2140,7 @@ void PServerView::FillTriangle(const PPoint& pos1, const PPoint& pos2, const PPo
     PIRect clippedBoundingBox;
     for (size_t pointIndex = 0; pointIndex < clippedPointCount; ++pointIndex)
     {
-        integerPoints[pointIndex] = RoundAndClampTrianglePoint(clippedPoints[pointIndex], screenFrame);
+        integerPoints[pointIndex] = RoundAndClampTrianglePoint(clippedPoints[pointIndex], targetFrame);
         clippedBoundingBox |= integerPoints[pointIndex];
     }
     ++clippedBoundingBox.right;
@@ -3983,7 +4020,7 @@ void PServerView::ScrollBy(const PPoint& offset)
     }
     UpdateScreenPos();
     ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr) {
+    if (server != nullptr && IsOnScreen()) {
         server->InvalidatePointerRoutes();
     }
     const PIPoint intOffset(newOffset - oldOffset);

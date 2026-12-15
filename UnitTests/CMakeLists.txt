@@ -9,6 +9,7 @@ target_sources(PadOS_UnitTests PRIVATE
 	AppserverTransport_unittest.cpp
 	GUITestProcess.cpp
 	BitmapCache_unittest.cpp
+	BitmapDrawing_unittest.cpp
 	ViewRendererTest.h
 	SkinnableGUIStyleTest.h
 	FontGlyphCache_unittest.cpp

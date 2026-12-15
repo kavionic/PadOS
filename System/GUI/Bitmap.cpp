@@ -5,8 +5,9 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
-#include <GUI/Bitmap.h>
 #include <App/Application.h>
+#include <GUI/Bitmap.h>
+#include <GUI/View.h>
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -68,16 +69,10 @@ void PBitmap::Initialize(int width, int height, PEColorSpace colorSpace, uint8_t
     }
     if (application != nullptr)
     {
-        if (application->CreateBitmap(width, height, colorSpace, flags, m_Handle, m_Raster, m_BytesPerRow)) {
+        if (application->CreateBitmap(width, height, colorSpace, flags, m_Handle, m_Raster, m_BytesPerRow, m_RootView)) {
             m_Application = application;
         }
     }
-//    if (flags & ACCEPT_VIEWS) {
-//        m_pcWindow = new Window(this);
-//        m_pcWindow->Unlock();
-//    } else {
-//        m_pcWindow = NULL;
-//    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -86,10 +81,17 @@ void PBitmap::Initialize(int width, int height, PEColorSpace colorSpace, uint8_t
 
 PBitmap::~PBitmap()
 {
+    if (m_RootView != nullptr) {
+        m_Application->RemoveView(m_RootView);
+    }
     if (m_Application != nullptr) {
         m_Application->DeleteBitmap(m_Handle);
     }
 }
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
 bool PBitmap::IsValid() const
 {
@@ -109,67 +111,7 @@ PEColorSpace PBitmap::GetColorSpace() const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PBitmap::AddChild(PView* pcView)
-{
-//    if (NULL != m_pcWindow) {
-//        m_pcWindow->AddChild(pcView);
-//    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-bool PBitmap::RemoveChild(PView* pcView)
-{
-//    if (NULL != m_pcWindow) {
-//        m_pcWindow->RemoveChild(pcView);
-//        return true;
-//    } else {
-        return false;
-//    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-PView* PBitmap::FindView(const char* pzName) const
-{
-//    if (NULL != m_pcWindow) {
-//        return m_pcWindow->FindView(pzName);
-//    } else {
-        return nullptr;
-//    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void PBitmap::Flush()
-{
-//    if (NULL != m_pcWindow) {
-//        m_pcWindow->Flush();
-//    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void PBitmap::Sync()
-{
-//    if (NULL != m_pcWindow) {
-//        m_pcWindow->Sync();
-//    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-PIRect PBitmap::GetBounds() const
+const PIRect& PBitmap::GetBounds() const
 {
     return m_Bounds;
 }
@@ -181,4 +123,60 @@ PIRect PBitmap::GetBounds() const
 int PBitmap::GetBytesPerRow() const
 {
     return m_BytesPerRow;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PBitmap::AddChild(Ptr<PView> view)
+{
+    if (m_RootView != nullptr) {
+        m_RootView->AddChild(std::move(view));
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+bool PBitmap::RemoveChild(Ptr<PView> view)
+{
+    if (m_RootView != nullptr && view->GetParent() == m_RootView)
+    {
+        m_RootView->RemoveChild(std::move(view));
+        return true;
+    }
+    return false;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+Ptr<PView> PBitmap::FindView(const PString& name) const
+{
+    return (m_RootView != nullptr) ? m_RootView->FindChild(name) : nullptr;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PBitmap::Flush()
+{
+    if (m_Application != nullptr) {
+        m_Application->Flush();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PBitmap::Sync()
+{
+    if (m_Application != nullptr) {
+        m_Application->Sync();
+    }
 }

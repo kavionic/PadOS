@@ -42,6 +42,7 @@
 #include <Utils/Utils.h>
 
 #include "CachedSrvBitmap.h"
+#include "RenderTarget.h"
 #include "ServerApplication.h"
 #include "ServerBitmapLoader.h"
 
@@ -484,15 +485,7 @@ ApplicationServer::ApplicationServer(Ptr<PDisplayDriver> displayDriver)
         PERROR_THROW_CODE(PErrorCode::NODEV);
     }
     s_ScreenBitmap = s_DisplayDriver->GetScreenBitmap();
-    const PServerBrush rootBackground{PBrushData()};
-    PViewFullState state;
-    state.Name = "::topview::";
-    state.Frame = GetScreenFrame();
-    state.CapStyle = PCapStyle::Square;
-    state.FgColor = PColor(0);
-    m_TopView = ptr_new<PServerView>(ptr_raw_pointer_cast(s_ScreenBitmap), PViewDockType::TopLevelView, state, nullptr, rootBackground, rootBackground);
-
-    AddHandler(m_TopView);
+    m_ScreenTarget = ptr_new<PRenderTarget>(*this, s_ScreenBitmap, nullptr);
 
     LoadGUIStyleConfiguration();
 
@@ -615,10 +608,10 @@ void ApplicationServer::RecoverDisplayDriver()
             m_CurrentMouseCursorID = PInvalidMouseCursorID;
             UpdateMouseCursor();
             s_DisplayDriver->SetMousePos(PIPoint(m_MousePosition));
-            m_TopView->HandleDisplayDriverReset();
-            m_TopView->UpdateRegions(false);
-            m_TopView->Invalidate(true);
-            m_TopView->FlushPendingDamage();
+            m_ScreenTarget->HandleDisplayDriverReset();
+            for (const Ptr<ServerApplication>& application : m_Applications) {
+                application->ResetRenderTargets();
+            }
             s_DisplayDriver->Flush();
         }
         PERROR_CATCH([](PErrorCode restoreError)
@@ -638,7 +631,7 @@ void ApplicationServer::RecoverDisplayDriver()
 
 PRect ApplicationServer::GetScreenFrame()
 {
-    return PRect(PPoint(0.0f), PPoint(s_DisplayDriver->GetResolution()));
+    return PRect(GetScreenIFrame());
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -647,7 +640,7 @@ PRect ApplicationServer::GetScreenFrame()
 
 PIRect ApplicationServer::GetScreenIFrame()
 {
-    return PIRect(PIPoint(0), s_DisplayDriver->GetResolution());
+    return PIRect(PIPoint(0), s_ScreenBitmap->m_Size);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -665,7 +658,7 @@ PDisplayDriver* ApplicationServer::GetDisplayDriver()
 
 Ptr<PServerView> ApplicationServer::GetTopView()
 {
-    return m_TopView;
+    return m_ScreenTarget->GetRootView();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -819,10 +812,11 @@ void ApplicationServer::InvalidatePointerRoutes()
 
 void ApplicationServer::UpdateRegions()
 {
-    if (m_LowestInvalidView != nullptr)
+    while (!m_PendingTargets.IsEmpty())
     {
-        m_LowestInvalidView->UpdateRegions();
-        m_LowestInvalidView = nullptr;
+        PRenderTarget* target = m_PendingTargets.GetFirst();
+        target->UpdateRegions();
+        m_PendingTargets.Remove(target);
     }
 }
 
@@ -832,8 +826,13 @@ void ApplicationServer::UpdateRegions()
 
 void ApplicationServer::UpdateLowestInvalidView(Ptr<PServerView> view)
 {
-    if (view != nullptr) {
-        m_LowestInvalidView = GetCommonInvalidView(m_LowestInvalidView, view);
+    if (view != nullptr)
+    {
+        PRenderTarget& target = view->GetRenderTarget();
+        target.UpdateLowestInvalidView(std::move(view));
+        if (!target.IsListMember()) {
+            m_PendingTargets.Append(&target);
+        }
     }
 }
 
@@ -1438,45 +1437,6 @@ void ApplicationServer::RemoveApplication(ServerApplication* application, bool r
     if (m_WindowManager == application) {
         m_WindowManager = nullptr;
     }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// Find the deepest common ancestor for two views with pending region changes.
-///
-/// m_LowestInvalidView is the root used for a deferred UpdateRegions() call.
-/// When another view changes, the update root must be high enough to contain
-/// both the previously dirty subtree and the new one, because visible/full
-/// regions are computed from parent and sibling relationships. A nullptr input
-/// means there is no current candidate yet. If the views are unexpectedly
-/// disconnected, fall back to the top view so the next update rebuilds from a
-/// known common root.
-///
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-Ptr<PServerView> ApplicationServer::GetCommonInvalidView(Ptr<PServerView> currentInvalidRoot, Ptr<PServerView> newInvalidView) const
-{
-    if (currentInvalidRoot == nullptr) {
-        return newInvalidView;
-    }
-    if (newInvalidView == nullptr) {
-        return currentInvalidRoot;
-    }
-    while (currentInvalidRoot != nullptr && currentInvalidRoot->m_Level > newInvalidView->m_Level) {
-        currentInvalidRoot = currentInvalidRoot->GetParent();
-    }
-    while (currentInvalidRoot != nullptr && newInvalidView != nullptr && newInvalidView->m_Level > currentInvalidRoot->m_Level) {
-        newInvalidView = newInvalidView->GetParent();
-    }
-    while (currentInvalidRoot != nullptr && newInvalidView != nullptr && currentInvalidRoot != newInvalidView)
-    {
-        currentInvalidRoot = currentInvalidRoot->GetParent();
-        newInvalidView = newInvalidView->GetParent();
-    }
-    if (currentInvalidRoot != nullptr) {
-        return currentInvalidRoot;
-    }
-    return m_TopView;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -2264,7 +2224,7 @@ void ApplicationServer::HandleHoverPointerEvent(
     const PointerCaptureState captureState = pointerState.Capture;
     const Ptr<PServerView> rootView = (captureState.RootView != nullptr)
         ? ptr_tmp_cast(captureState.RootView)
-        : m_TopView->FindPointerEventRootView(event.ScreenPosition);
+        : m_ScreenTarget->GetRootView()->FindPointerEventRootView(event.ScreenPosition);
     DeliverPointerEvent(pointerState, rootView, event, captureState.CaptureID);
 
     if (event.EventType == PPointerEventType::Up
@@ -2289,7 +2249,7 @@ void ApplicationServer::HandleNonHoverPointerEvent(
     if (event.EventType == PPointerEventType::Down)
     {
         const Ptr<PServerView> rootView =
-            m_TopView->FindPointerEventRootView(event.ScreenPosition);
+            m_ScreenTarget->GetRootView()->FindPointerEventRootView(event.ScreenPosition);
         BeginImplicitPointerCapture(pointerState, rootView);
         DeliverPointerEvent(
             pointerState, rootView, event, pointerState.Capture.CaptureID);
@@ -2369,7 +2329,7 @@ void ApplicationServer::ReevaluatePointerRoute(PointerRouteState& pointerState)
     const PPointerEvent& event = pointerState.LastEvent;
     const Ptr<PServerView> rootView = (pointerState.Capture.RootView != nullptr)
         ? ptr_tmp_cast(pointerState.Capture.RootView)
-        : m_TopView->FindPointerEventRootView(event.ScreenPosition);
+        : m_ScreenTarget->GetRootView()->FindPointerEventRootView(event.ScreenPosition);
 
     if (rootView != pointerState.DeliveredRootView) {
         NotifyPointerExitedRootView(pointerState, event);

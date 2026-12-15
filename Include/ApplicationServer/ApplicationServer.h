@@ -35,6 +35,7 @@
 PDEFINE_LOG_CATEGORY(LogCategoryAppServer, "APPSERV", PLogSeverity::INFO_HIGH_VOL);
 
 class CachedSrvBitmap;
+class PRenderTarget;
 class PServerView;
 class PDisplayDriver;
 class ServerApplication;
@@ -117,7 +118,6 @@ private:
     void    ProcessApplications();
     void    RemoveApplication(ServerApplication* application, bool removeHandler = true);
 
-    Ptr<PServerView> GetCommonInvalidView(Ptr<PServerView> currentInvalidRoot, Ptr<PServerView> newInvalidView) const;
 
     bool    TrimBitmapCache(const CachedSrvBitmap* releasingBitmap = nullptr) noexcept;
     void    RemoveCachedBitmap(CachedSrvBitmap* bitmap) noexcept;
@@ -246,8 +246,8 @@ private:
     PKeyboardManager    m_KeyboardManager;
     Ptr<PFontManager>   m_FontManager;
    
-    Ptr<PServerView>    m_TopView;
-    Ptr<PServerView>    m_LowestInvalidView;
+    PIntrusiveList<PRenderTarget>   m_PendingTargets;
+    Ptr<PRenderTarget>              m_ScreenTarget;
 
     std::map<PPointerID, PointerRouteState> m_PointerRouteMap;
     PPointerCaptureID                       m_NextPointerCaptureID          = PFirstPointerCaptureID;

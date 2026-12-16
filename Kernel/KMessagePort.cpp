@@ -211,27 +211,47 @@ ssize_t KMessagePort::ReceiveMessage_trw(handler_id* targetHandler, int32_t* cod
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-ssize_t KMessagePort::ReceiveMessageTimeout_trw(handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize, TimeValNanos timeout)
+PErrorCode KMessagePort::ReceiveMessageTimeout(
+    handler_id* targetHandler,
+    int32_t* code,
+    void* buffer,
+    size_t bufferSize,
+    TimeValNanos timeout,
+    ssize_t& outLength)
 {
-    return ReceiveMessageDeadline_trw(targetHandler, code, buffer, bufferSize, (!timeout.IsInfinit()) ? (kget_monotonic_time() + timeout) : TimeValNanos::infinit);
+    TimeValNanos deadline = timeout;
+    if (timeout != TimeValNanos::zero && !timeout.IsInfinit()) {
+        deadline = kget_monotonic_time() + timeout;
+    }
+    return ReceiveMessageDeadline(targetHandler, code, buffer, bufferSize, deadline, outLength);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-ssize_t KMessagePort::ReceiveMessageDeadline_trw(handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize, TimeValNanos deadline)
+PErrorCode KMessagePort::ReceiveMessageDeadline(
+    handler_id* targetHandler,
+    int32_t* code,
+    void* buffer,
+    size_t bufferSize,
+    TimeValNanos deadline,
+    ssize_t& outLength)
 {
     CRITICAL_SCOPE(m_Mutex);
 
     while (m_MessageCount == 0)
     {
+        if (deadline == TimeValNanos::zero) {
+            return PErrorCode::TIMEDOUT;
+        }
         const PErrorCode result = m_ReceiveCondition.WaitDeadline(m_Mutex, deadline);
         if (result != PErrorCode::Success && result != PErrorCode::INTR) {
-            PERROR_THROW_CODE(result);
+            return result;
         }
     }
-    return DetachMessage_trw(targetHandler, code, buffer, bufferSize);
+    outLength = DetachMessage_trw(targetHandler, code, buffer, bufferSize);
+    return PErrorCode::Success;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -337,20 +357,50 @@ ssize_t kmessage_port_receive_trw(port_id handle, handler_id* targetHandler, int
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-ssize_t kmessage_port_receive_timeout_ns_trw(port_id handle, handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize, bigtime_t timeout)
+PErrorCode kmessage_port_receive_timeout_ns(
+    port_id handle,
+    handler_id* targetHandler,
+    int32_t* code,
+    void* buffer,
+    size_t bufferSize,
+    bigtime_t timeout,
+    ssize_t& outLength)
 {
-    Ptr<KMessagePort> port = KNamedObject::GetObject_trw<KMessagePort>(handle);
-    return port->ReceiveMessageTimeout_trw(targetHandler, code, buffer, bufferSize, TimeValNanos::FromNanoseconds(timeout));
+    return KNamedObject::ForwardToHandle<KMessagePort>(
+        handle,
+        PErrorCode::INVAL,
+        &KMessagePort::ReceiveMessageTimeout,
+        targetHandler,
+        code,
+        buffer,
+        bufferSize,
+        TimeValNanos::FromNanoseconds(timeout),
+        outLength);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-ssize_t kmessage_port_receive_deadline_ns_trw(port_id handle, handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize, bigtime_t deadline)
+PErrorCode kmessage_port_receive_deadline_ns(
+    port_id handle,
+    handler_id* targetHandler,
+    int32_t* code,
+    void* buffer,
+    size_t bufferSize,
+    bigtime_t deadline,
+    ssize_t& outLength)
 {
-    Ptr<KMessagePort> port = KNamedObject::GetObject_trw<KMessagePort>(handle);
-    return port->ReceiveMessageDeadline_trw(targetHandler, code, buffer, bufferSize, TimeValNanos::FromNanoseconds(deadline));
+    return KNamedObject::ForwardToHandle<KMessagePort>(
+        handle,
+        PErrorCode::INVAL,
+        &KMessagePort::ReceiveMessageDeadline,
+        targetHandler,
+        code,
+        buffer,
+        bufferSize,
+        TimeValNanos::FromNanoseconds(deadline),
+        outLength);
 }
 
 } // namespace kernel

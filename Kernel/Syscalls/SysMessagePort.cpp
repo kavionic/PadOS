@@ -89,7 +89,9 @@ PSysRetPair sys_message_port_receive_timeout_ns(port_id handle, handler_id* targ
 {
     try
     {
-        return PMakeSysRetSuccess(kmessage_port_receive_timeout_ns_trw(handle, targetHandler, code, buffer, bufferSize, timeout));
+        ssize_t             bytesReceived   = 0;
+        const PErrorCode    result          = kmessage_port_receive_timeout_ns(handle, targetHandler, code, buffer, bufferSize, timeout, bytesReceived);
+        return PMakeSysRetPair(result, bytesReceived);
     }
     PERROR_CATCH_RET_SYSRET;
 }
@@ -98,7 +100,9 @@ PSysRetPair sys_message_port_receive_deadline_ns(port_id handle, handler_id* tar
 {
     try
     {
-        return PMakeSysRetSuccess(kmessage_port_receive_deadline_ns_trw(handle, targetHandler, code, buffer, bufferSize, deadline));
+        ssize_t             bytesReceived   = 0;
+        const PErrorCode    result          = kmessage_port_receive_deadline_ns(handle, targetHandler, code, buffer, bufferSize, deadline, bytesReceived);
+        return PMakeSysRetPair(result, bytesReceived);
     }
     PERROR_CATCH_RET_SYSRET;
 }

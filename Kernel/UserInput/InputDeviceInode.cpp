@@ -125,7 +125,7 @@ size_t KInputDeviceInode::Read(Ptr<KFileNode> file, void* buffer, size_t length,
     while (m_EventQueue.empty())
     {
         if (file->GetOpenFlags() & O_NONBLOCK) {
-            PERROR_THROW_CODE(PErrorCode::WOULDBLOCK);
+            return 0;
         }
         const PErrorCode result = m_ReadCondition.WaitCancelable(m_Mutex);
         if (result != PErrorCode::Success) {

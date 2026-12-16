@@ -37,8 +37,9 @@ public:
     PErrorCode  SendMessageDeadline(handler_id targetHandler, int32_t code, const void* data, size_t length, TimeValNanos deadline);
 
     ssize_t ReceiveMessage_trw(handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize);
-    ssize_t ReceiveMessageTimeout_trw(handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize, TimeValNanos timeout);
-    ssize_t ReceiveMessageDeadline_trw(handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize, TimeValNanos deadline);
+
+    PErrorCode  ReceiveMessageTimeout(handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize, TimeValNanos timeout, ssize_t& outLength);
+    PErrorCode  ReceiveMessageDeadline(handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize, TimeValNanos deadline, ssize_t& outLength);
     
 private:
     ssize_t DetachMessage_trw(handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize);
@@ -64,8 +65,23 @@ void    kmessage_port_send_trw(port_id handle, handler_id targetHandler, int32_t
 void    kmessage_port_send_timeout_ns_trw(port_id handle, handler_id targetHandler, int32_t code, const void* data, size_t length, bigtime_t timeout);
 void    kmessage_port_send_deadline_ns_trw(port_id handle, handler_id targetHandler, int32_t code, const void* data, size_t length, bigtime_t deadline);
 ssize_t kmessage_port_receive_trw(port_id handle, handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize);
-ssize_t kmessage_port_receive_timeout_ns_trw(port_id handle, handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize, bigtime_t timeout);
-ssize_t kmessage_port_receive_deadline_ns_trw(port_id handle, handler_id* targetHandler, int32_t* code, void* buffer, size_t bufferSize, bigtime_t deadline);
+
+PErrorCode  kmessage_port_receive_timeout_ns(
+    port_id handle,
+    handler_id* targetHandler,
+    int32_t* code,
+    void* buffer,
+    size_t bufferSize,
+    bigtime_t timeout,
+    ssize_t& outLength);
+PErrorCode  kmessage_port_receive_deadline_ns(
+    port_id handle,
+    handler_id* targetHandler,
+    int32_t* code,
+    void* buffer,
+    size_t bufferSize,
+    bigtime_t deadline,
+    ssize_t& outLength);
 
 
 } // namespace

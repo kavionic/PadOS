@@ -349,12 +349,12 @@ extern "C" __attribute__((naked, no_instrument_function)) void PendSV_Handler(vo
 
 bool wakeup_wait_queue(KThreadWaitList* queue, void* returnValue, int maxCount) noexcept
 {
+    kassert(KSchedulerLock::IsLocked());
+
     int ourPriLevel = gk_CurrentThread->m_PriorityLevel;
     bool needSchedule = false;
 
     if (maxCount == 0) maxCount = std::numeric_limits<int>::max();
-
-    KSchedulerLock slock;
 
     for (KThreadWaitNode* waitNode = queue->GetFirst(); waitNode != nullptr && maxCount != 0; waitNode = queue->GetFirst(), --maxCount)
     {

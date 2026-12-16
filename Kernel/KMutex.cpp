@@ -222,9 +222,12 @@ PErrorCode KMutex::Unlock()
         return PErrorCode::INVAL;
     }
 
-    if (m_Count == 0) {
+    if (m_Count == 0)
+    {
         m_Holder = -1;
-        if (wakeup_wait_queue(&m_WaitQueue, 0, 0)) KSWITCH_CONTEXT();
+        if (!m_WaitQueue.IsEmpty() && wakeup_wait_queue(&m_WaitQueue, 0, 0)) {
+            KSWITCH_CONTEXT();
+        }
     }
 
     return PErrorCode::Success;

@@ -201,7 +201,9 @@ private:
     void UpdateMouseCursor();
     void UpdateMouseCursorVisibility();
 
-    void HandlePointerEvent(const PPointerEvent& event);
+    void    DispatchPointerEvents(bool allowDeferral);
+    void    HandlePointerEvent(PointerRouteState& pointerState, const PPointerEvent& event);
+
     void RoutePointerEvent(PointerRouteState& pointerState, const PPointerEvent& event);
     void HandleHoverPointerEvent(PointerRouteState& pointerState, const PPointerEvent& event);
     void HandleNonHoverPointerEvent(PointerRouteState& pointerState, const PPointerEvent& event);
@@ -229,7 +231,8 @@ private:
     size_t m_BitmapCacheSizeLimit = 4 * 1024 * 1024;
     size_t m_BitmapCacheSize = 0;
 
-    std::queue<PPointerEvent> m_PointerEventQueue;
+    std::queue<PPointerEvent>   m_PointerEventQueue;
+    TimeValNanos                m_NextMouseMoveTime = TimeValNanos::zero;
 
     alignas(PInputEvent) std::array<uint8_t, INPUT_EVENT_BUFFER_SIZE> m_InputEventBuffer;
 

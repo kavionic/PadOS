@@ -546,11 +546,8 @@ void ApplicationServer::Idle()
     {
         ReadInputEvents();
 
-        while (!m_PointerEventQueue.empty())
-        {
-            HandlePointerEvent(m_PointerEventQueue.front());
-            m_PointerEventQueue.pop();
-        }
+        // Route refresh uses the last dispatched position, so deliver pending motion first when the routes are invalid.
+        DispatchPointerEvents(!m_PointerRoutesInvalid);
         RefreshPointerRoutes();
     }
     PERROR_CATCH([this](PErrorCode error)
@@ -1009,7 +1006,9 @@ void ApplicationServer::RegisterWindowManager(ServerApplication* application)
 void ApplicationServer::SlotVirtualKeyboardEvent(const PKeyEvent& keyEvent, const PString& text)
 {
     Ptr<PServerView> focusView = GetKeyboardFocus();
-    if (focusView != nullptr) {
+    if (focusView != nullptr)
+    {
+        DispatchPointerEvents(false);
         focusView->SendKeyboardEvent(keyEvent, text);
     }
 }
@@ -1487,6 +1486,10 @@ void ApplicationServer::RemoveCachedBitmap(CachedSrvBitmap* bitmap) noexcept
 
 void ApplicationServer::WaitForEvents(TimeValNanos deadline)
 {
+    // Deliver the last pending move even if no further input arrives.
+    if (!m_PointerEventQueue.empty()) {
+        deadline = std::min(deadline, m_NextMouseMoveTime);
+    }
     std::fill(m_WaitGroupReadyFlags.begin(), m_WaitGroupReadyFlags.end(), 0);
     GetWaitGroup().WaitDeadline(GetMutex(), deadline, m_WaitGroupReadyFlags.data(), m_WaitGroupReadyFlags.size());
     size_t waitIndex = FIRST_USER_WAIT_OBJECT_INDEX + m_InputDevices.size();
@@ -1823,7 +1826,7 @@ void ApplicationServer::QueuePointerEvent(const PPointerEvent& event)
     {
         PPointerEvent& queuedEvent = m_PointerEventQueue.back();
         if (queuedEvent.EventType == event.EventType && queuedEvent.PointerID == event.PointerID
-            && queuedEvent.Qualifiers == event.Qualifiers)
+            && queuedEvent.Qualifiers == event.Qualifiers && (!isMoveEvent || queuedEvent.Buttons == event.Buttons))
         {
             if (isMoveEvent)
             {
@@ -1981,7 +1984,7 @@ void ApplicationServer::SlotLongPressTimer(PEventTimer* timer)
         longPressEvent.EventType = PPointerEventType::LongPress;
         longPressEvent.Timestamp = get_monotonic_time();
         longPressEvent.Button = gesture.Button;
-        HandlePointerEvent(longPressEvent);
+        HandlePointerEvent(pointerState, longPressEvent);
     }
 }
 
@@ -2146,13 +2149,37 @@ void ApplicationServer::UpdateMouseCursorVisibility()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::DispatchPointerEvents(bool allowDeferral)
+{
+    static constexpr TimeValNanos MOUSE_MOVE_INTERVAL = TimeValNanos::FromMilliseconds(8);
+
+    while (!m_PointerEventQueue.empty())
+    {
+        const PPointerEvent&    event           = m_PointerEventQueue.front();
+        PointerRouteState&      pointerState    = GetPointerRouteState(event.PointerID);
+
+        if (event.PointerID == PMousePointerID && event.EventType == PPointerEventType::Move
+            && event.Buttons == PPointerButtonMaskNone && pointerState.Capture.Application == nullptr)
+        {
+            // Only the last move can be replaced without delaying a subsequent event.
+            const TimeValNanos now = get_monotonic_time();
+            if (allowDeferral && m_PointerEventQueue.size() == 1 && now < m_NextMouseMoveTime) {
+                break;
+            }
+            m_NextMouseMoveTime = now + MOUSE_MOVE_INTERVAL;
+        }
+        HandlePointerEvent(pointerState, event);
+        m_PointerEventQueue.pop();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ApplicationServer::HandlePointerEvent(const PPointerEvent& event)
+void ApplicationServer::HandlePointerEvent(PointerRouteState& pointerState, const PPointerEvent& event)
 {
-    const PPointerID pointerID = event.PointerID;
-    PointerRouteState& pointerState = GetPointerRouteState(pointerID);
     bool generateTap = false;
     switch (event.EventType)
     {
@@ -2196,7 +2223,7 @@ void ApplicationServer::HandlePointerEvent(const PPointerEvent& event)
         && (event.EventType == PPointerEventType::Up
             || event.EventType == PPointerEventType::Cancel))
     {
-        m_PointerRouteMap.erase(pointerID);
+        m_PointerRouteMap.erase(event.PointerID);
     }
 }
 

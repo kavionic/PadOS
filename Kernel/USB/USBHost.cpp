@@ -6,9 +6,11 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Created: 13.06.2022 23:00
 
+#include <bit>
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
 #include <iterator>
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
+
 #include <string.h>
 
 #include <DeviceControl/USB.h>
@@ -167,7 +169,9 @@ bool USBHost::Setup(USBDriver* driver, int threadPriority)
     m_Enumerator.Setup(this);
     m_HubHandler.Setup(this);
 
-    m_Driver->IRQStartOfFrame.Connect(this, &USBHost::IRQStartOfFrame);
+    if (!m_StartOfFrameDrivers.empty()) {
+        m_Driver->IRQStartOfFrame.Connect(this, &USBHost::IRQStartOfFrame);
+    }
     m_Driver->IRQDeviceConnected.Connect(this, &USBHost::IRQDeviceConnected);
     m_Driver->IRQDeviceDisconnected.Connect(this, &USBHost::IRQDeviceDisconnected);
     m_Driver->IRQPortEnableChange.Connect(this, &USBHost::IRQPortEnableChange);
@@ -193,6 +197,9 @@ void USBHost::Shutdown()
 {
     Reset();
     m_Driver->StopHost();
+    if (!m_StartOfFrameDrivers.empty()) {
+        m_Driver->IRQStartOfFrame.Disconnect(this, &USBHost::IRQStartOfFrame);
+    }
     m_EventQueue.Clear();
     m_Driver = nullptr;
 }
@@ -364,6 +371,21 @@ bool USBHost::AddClassDriver(Ptr<USBClassDriverHost> driver)
     m_ClassDrivers.push_back(driver);
 
     driver->Init(this);
+    if (driver->NeedsStartOfFrame())
+    {
+        if (m_Driver == nullptr)
+        {
+            m_StartOfFrameDrivers.push_back(ptr_raw_pointer_cast(driver));
+        }
+        else
+        {
+            USBIRQDisabler irqDisabler(*m_Driver);
+            m_StartOfFrameDrivers.push_back(ptr_raw_pointer_cast(driver));
+            if (m_StartOfFrameDrivers.size() == 1) {
+                m_Driver->IRQStartOfFrame.Connect(this, &USBHost::IRQStartOfFrame);
+            }
+        }
+    }
     return true;
 }
 
@@ -465,10 +487,7 @@ bool USBHost::CancelPipe(USB_PipeIndex pipeIndex)
     const bool result = m_Driver->HaltChannel(pipeIndex);
 
     ++pipe->SubmissionGeneration;
-    pipe->PendingIRQTransferLength = 0;
-    pipe->PendingIRQSubmissionGeneration = 0;
-    pipe->PendingIRQURBState = USB_URBState::Idle;
-    pipe->HasPendingIRQURBState = false;
+    DiscardPendingURBState(pipeIndex);
     pipe->URBState = (result) ? USB_URBState::Idle : USB_URBState::Error;
     return result;
 }
@@ -531,10 +550,13 @@ bool USBHost::GetPipeInfo(uint8_t deviceAddress, uint8_t endpointAddr, PUSBHostP
             outInfo->EndpointType = pipe.EndpointType;
             outInfo->MaxPacketSize = pipe.MaxPacketSize;
             outInfo->URBState = pipe.URBState;
-            outInfo->PendingIRQURBState = pipe.PendingIRQURBState;
-            outInfo->PendingIRQTransferLength = pipe.PendingIRQTransferLength;
             outInfo->HasTransactionCallback = pipe.TransactionCallback ? true : false;
-            outInfo->HasPendingIRQURBState = pipe.HasPendingIRQURBState;
+            if ((m_PendingURBMasks[pipeIndex / PIPES_PER_MASK] & GetPipeBit(pipeIndex)) != 0)
+            {
+                outInfo->HasPendingIRQURBState = true;
+                outInfo->PendingIRQURBState = pipe.PendingIRQURBState;
+                outInfo->PendingIRQTransferLength = pipe.PendingIRQTransferLength;
+            }
 
             return true;
         }
@@ -604,10 +626,7 @@ bool USBHost::SubmitVectorURB(USB_PipeIndex pipeIndex, USB_RequestDirection dire
     if (pipe != nullptr)
     {
         ++pipe->SubmissionGeneration;
-        pipe->PendingIRQTransferLength = 0;
-        pipe->PendingIRQSubmissionGeneration = 0;
-        pipe->PendingIRQURBState = USB_URBState::Idle;
-        pipe->HasPendingIRQURBState = false;
+        DiscardPendingURBState(pipeIndex);
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
         ++pipe->Diagnostics.SubmitCount;
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
@@ -747,11 +766,7 @@ USB_PipeIndex USBHost::AllocPipe(uint8_t endpointAddr)
             m_Pipes[i].Speed = USB_Speed::FULL;
             m_Pipes[i].EndpointType = USB_TransferType::CONTROL;
             m_Pipes[i].MaxPacketSize = 0;
-            m_Pipes[i].PendingIRQTransferLength = 0;
-            m_Pipes[i].PendingIRQSubmissionGeneration = 0;
-            m_Pipes[i].PendingIRQURBState = USB_URBState::Idle;
             m_Pipes[i].URBState = USB_URBState::Idle;
-            m_Pipes[i].HasPendingIRQURBState = false;
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
             m_Pipes[i].Diagnostics = USBHostPipeDiagnostics();
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
@@ -759,8 +774,12 @@ USB_PipeIndex USBHost::AllocPipe(uint8_t endpointAddr)
             return i;
         }
     }
-    if (m_Pipes.size() < m_Driver->GetMaxPipeCount())
+    const size_t maxPipeCount = m_Driver->GetMaxPipeCount();
+    if (m_Pipes.size() < maxPipeCount)
     {
+        if (m_Pipes.empty()) {
+            m_PendingURBMasks.resize(1 + (maxPipeCount - 1) / PIPES_PER_MASK);
+        }
         m_Pipes.emplace_back(endpointAddr, true);
         return m_Pipes.size() - 1;
     }
@@ -782,15 +801,12 @@ void USBHost::FreePipe(USB_PipeIndex pipeIndex)
         m_Pipes[pipeIndex].EndpointType = USB_TransferType::CONTROL;
         m_Pipes[pipeIndex].MaxPacketSize = 0;
         ++m_Pipes[pipeIndex].SubmissionGeneration;
-        m_Pipes[pipeIndex].PendingIRQTransferLength = 0;
-        m_Pipes[pipeIndex].PendingIRQSubmissionGeneration = 0;
-        m_Pipes[pipeIndex].PendingIRQURBState = USB_URBState::Idle;
         m_Pipes[pipeIndex].URBState = USB_URBState::Idle;
-        m_Pipes[pipeIndex].HasPendingIRQURBState = false;
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
         m_Pipes[pipeIndex].Diagnostics = USBHostPipeDiagnostics();
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
         m_Pipes[pipeIndex].Claimed = false;
+        DiscardPendingURBState(pipeIndex);
     }
 }
 
@@ -1023,19 +1039,17 @@ bool USBHost::PopEvent(USBHostEvent& event)
     // IRQWaitDeadline() requires kernel-wide IRQ exclusion while the waiter is linked to the scheduler.
     CRITICAL_BEGIN(CRITICAL_IRQ)
     {
-        while (m_EventQueue.GetLength() == 0 && !HasPendingURBStateChanged())
+        result = PopPendingURBStateChanged(event);
+        while (!result && m_EventQueue.GetLength() == 0)
         {
             const PErrorCode waitResult = m_EventQueueCondition.IRQWaitDeadline(GetNextEventDeadline());
-            if (waitResult != PErrorCode::Success)
+            result = PopPendingURBStateChanged(event);
+            if (waitResult == PErrorCode::TIMEDOUT)
             {
-                if (waitResult == PErrorCode::TIMEDOUT)
-                {
-                    set_last_error(waitResult);
-                    break;
-                }
+                set_last_error(waitResult);
+                break;
             }
         }
-        result = PopPendingURBStateChanged(event);
         if (!result)
         {
             readQueuedEvent = m_EventQueue.Read(&event, 1) == 1;
@@ -1059,15 +1073,16 @@ bool USBHost::PopEvent(USBHostEvent& event)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBHost::HasPendingURBStateChanged() const
+void USBHost::DiscardPendingURBState(size_t pipeIndex)
 {
-    for (const USBHostPipeData& pipe : m_Pipes)
+    uint32_t&       pending = m_PendingURBMasks[pipeIndex / PIPES_PER_MASK];
+    const uint32_t  pipeBit = GetPipeBit(pipeIndex);
+    if ((pending & pipeBit) != 0)
     {
-        if (pipe.Claimed && pipe.HasPendingIRQURBState) {
-            return true;
-        }
+        // An IRQ can set another pipe's bit in the same word.
+        CRITICAL_SCOPE(CRITICAL_IRQ);
+        pending &= ~pipeBit;
     }
-    return false;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1076,11 +1091,15 @@ bool USBHost::HasPendingURBStateChanged() const
 
 bool USBHost::PopPendingURBStateChanged(USBHostEvent& event)
 {
-    for (USB_PipeIndex pipeIndex = 0; pipeIndex < m_Pipes.size(); ++pipeIndex)
+    for (size_t wordIndex = 0; wordIndex < m_PendingURBMasks.size(); ++wordIndex)
     {
-        USBHostPipeData& pipe = m_Pipes[pipeIndex];
-        if (pipe.Claimed && pipe.HasPendingIRQURBState)
+        uint32_t& pending = m_PendingURBMasks[wordIndex];
+        if (pending != 0)
         {
+            const size_t        pipeIndex   = wordIndex * PIPES_PER_MASK + std::countr_zero(pending);
+            USBHostPipeData&    pipe        = m_Pipes[pipeIndex];
+
+            pending &= pending - 1;
             event = USBHostEvent(USBHostEventID::URBStateChanged);
             event.PipeIndex = static_cast<uint16_t>(pipeIndex);
             event.TransferLength = pipe.PendingIRQTransferLength;
@@ -1089,11 +1108,6 @@ bool USBHost::PopPendingURBStateChanged(USBHostEvent& event)
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
             ++pipe.Diagnostics.PendingIRQDequeuedCount;
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
-
-            pipe.PendingIRQTransferLength = 0;
-            pipe.PendingIRQSubmissionGeneration = 0;
-            pipe.PendingIRQURBState = USB_URBState::Idle;
-            pipe.HasPendingIRQURBState = false;
             return true;
         }
     }
@@ -1249,6 +1263,7 @@ void USBHost::Reset()
     m_Enumerator.Reset();
     m_HubHandler.Reset();
     m_Pipes.clear();
+    m_PendingURBMasks.clear();
     m_Devices.clear();
 }
 
@@ -1633,7 +1648,7 @@ void USBHost::IRQPortEnableChange(bool isEnabled)
 
 void USBHost::IRQStartOfFrame()
 {
-    for (const Ptr<USBClassDriverHost>& driver : m_ClassDrivers)
+    for (USBClassDriverHost* driver : m_StartOfFrameDrivers)
     {
         if (driver->IsActive()) {
             driver->StartOfFrame();
@@ -1664,7 +1679,7 @@ void USBHost::IRQPipeURBStateChanged(USB_PipeIndex pipeIndex, USB_URBState urbSt
             pipe->PendingIRQTransferLength = length;
             pipe->PendingIRQSubmissionGeneration = submissionGeneration;
             pipe->PendingIRQURBState = urbState;
-            pipe->HasPendingIRQURBState = true;
+            m_PendingURBMasks[pipeIndex / PIPES_PER_MASK] |= GetPipeBit(pipeIndex);
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
             ++pipe->Diagnostics.PendingIRQStoredCount;
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS

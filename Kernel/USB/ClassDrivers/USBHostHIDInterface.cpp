@@ -338,7 +338,7 @@ void USBHostHIDInterface::StartReceive()
             m_ReportPipeIn,
             m_ReportBuffer.data(),
             m_ReportBuffer.size(),
-            p_bind_method(this, &USBHostHIDInterface::ReceiveTransactionCallback)
+            [this](USB_PipeIndex pipeIndex, USB_URBState urbState, size_t transferLength) { ReceiveTransactionCallback(pipeIndex, urbState, transferLength); }
         );
         if (!receiveStarted) {
             kernel_log<PLogSeverity::ERROR>(LogCategoryUSBHost, "HID {} failed to start interrupt receive.", GetProtocolName());

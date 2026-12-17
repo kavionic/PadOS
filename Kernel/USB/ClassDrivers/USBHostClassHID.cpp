@@ -161,14 +161,6 @@ void USBHostClassHID::StartupDevice(uint8_t deviceAddress)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHostClassHID::StartOfFrame()
-{
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
 Ptr<USBHIDDriver> USBHostClassHID::CreateInputDriver(USBHostHIDInterface& hidInterface, const USBHIDInterfaceInfo& interfaceInfo) const
 {
     const InputDriverRegistration* selectedRegistration = nullptr;

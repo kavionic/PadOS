@@ -30,7 +30,9 @@ public:
     virtual void                        CloseDevice(uint8_t deviceAddress) { Close(); }
     virtual void                        Startup() = 0;
     virtual void                        StartupDevice(uint8_t deviceAddress) { Startup(); }
-    virtual void                        StartOfFrame() = 0;
+    // The host checks this once at registration. Active subscribers receive StartOfFrame() in USB IRQ context.
+    virtual bool                        NeedsStartOfFrame() const { return false; }
+    virtual void                        StartOfFrame() {}
 
     bool IsActive() const { return m_IsActive; }
 

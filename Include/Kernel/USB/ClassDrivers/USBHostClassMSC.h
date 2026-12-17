@@ -37,7 +37,6 @@ public:
     virtual void                        CloseDevice(uint8_t deviceAddress) override;
     virtual void                        Startup() override;
     virtual void                        StartupDevice(uint8_t deviceAddress) override;
-    virtual void                        StartOfFrame() override;
 
     virtual void* Run() override;
 

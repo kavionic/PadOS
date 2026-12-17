@@ -34,7 +34,6 @@ public:
     virtual void                        CloseDevice(uint8_t deviceAddr) override;
     virtual void                        Startup() override;
     virtual void                        StartupDevice(uint8_t deviceAddr) override;
-    virtual void                        StartOfFrame() override;
 
     uint32_t                GetChannelCount() const { return m_Channels.size(); }
     Ptr<USBHostCDCChannel>  GetChannel(uint32_t channelIndex);

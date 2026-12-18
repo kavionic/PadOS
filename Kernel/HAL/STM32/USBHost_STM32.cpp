@@ -223,6 +223,7 @@ static const char* GetUSBHostSTM32ChannelStateName(USB_HostChannelState state)
         case USB_HostChannelState::XACTERR:    return "transaction-error";
         case USB_HostChannelState::BBLERR:     return "babble-error";
         case USB_HostChannelState::DATATGLERR: return "data-toggle-error";
+        case USB_HostChannelState::FRMOR:      return "frame-overrun";
     }
     return "unknown";
 }
@@ -715,7 +716,7 @@ bool USBHost_STM32::SubmitRequest(USB_PipeIndex pipeIndex, USB_RequestDirection 
     channel.DMAUsesBounceBuffer     = false;
     channel.ShortPacketReceived     = false;
     channel.StartOnNextSOF          = false;
-    channel.RetryOnNextSOF          = false;
+    channel.RetryFrames             = 0;
     channel.ChannelState            = USB_HostChannelState::IDLE;
 
     StartTransfer(pipeIndex);
@@ -999,11 +1000,16 @@ bool USBHost_STM32::SelectPhyClock(uint32_t clock)
 
 void USBHost_STM32::ActivateChannel(USB_PipeIndex pipeIndex)
 {
-    const USBHostChannelData&   channel = m_ChannelStates[pipeIndex];
+    USBHostChannelData&         channel     = m_ChannelStates[pipeIndex];
     USB_OTG_HostChannelTypeDef& channelRegs = m_HostChannels[pipeIndex];
 
-    uint32_t channelCharacteristics = channelRegs.HCCHAR;
-    const bool nextFrameIsOdd = (m_Host->HFNUM & 0x01) == 0;
+    uint32_t        channelCharacteristics  = channelRegs.HCCHAR;
+    const uint32_t  currentFrame            = GetCurrentFrame();
+    const bool      nextFrameIsOdd          = (currentFrame & 0x01) == 0;
+
+    if (channel.PollInterval > 1) {
+        channel.PollStartFrame = static_cast<uint16_t>(currentFrame);
+    }
     if (nextFrameIsOdd) {
         channelCharacteristics |= USB_OTG_HCCHAR_ODDFRM;
     } else {
@@ -1035,11 +1041,29 @@ uint32_t USBHost_STM32::GetCurrentFrame()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBHost_STM32::SetupPipe(USB_PipeIndex pipeIndex, uint8_t endpointAddr, uint8_t deviceAddr, USB_Speed speed, USB_TransferType endpointType, size_t maxPacketSize)
+bool USBHost_STM32::SetupPipe(
+    USB_PipeIndex pipeIndex,
+    uint8_t endpointAddr,
+    uint8_t deviceAddr,
+    USB_Speed speed,
+    USB_TransferType endpointType,
+    size_t maxPacketSize,
+    uint8_t interval)
 {
     if (pipeIndex < 0 || pipeIndex >= CHANNEL_COUNT || maxPacketSize == 0 || maxPacketSize > DMA_BOUNCE_BUFFER_SIZE) {
         return false;
     }
+
+    uint16_t pollInterval = 1;
+    if (endpointType == USB_TransferType::INTERRUPT && (endpointAddr & USB_ADDRESS_DIR_IN) != 0)
+    {
+        if (interval == 0 || (speed == USB_Speed::HIGH && interval > 16)) {
+            return false;
+        }
+        // High-speed interrupt endpoints encode the period as a power of two in microframes.
+        pollInterval = (speed == USB_Speed::HIGH) ? static_cast<uint16_t>(1u << (interval - 1)) : interval;
+    }
+
     constexpr size_t hardwareMaxPacketCount = USB_OTG_HCTSIZ_PKTCNT_Msk >> USB_OTG_HCTSIZ_PKTCNT_Pos;
     constexpr size_t hardwareMaxTransferSize = USB_OTG_HCTSIZ_XFRSIZ_Msk >> USB_OTG_HCTSIZ_XFRSIZ_Pos;
 
@@ -1060,6 +1084,7 @@ bool USBHost_STM32::SetupPipe(USB_PipeIndex pipeIndex, uint8_t endpointAddr, uin
     channel.EndpointType         = endpointType;
     channel.Direction            = (endpointAddr & USB_ADDRESS_DIR_IN) ? USB_RequestDirection::DEVICE_TO_HOST : USB_RequestDirection::HOST_TO_DEVICE;
     channel.Speed                = speed;
+    channel.PollInterval         = pollInterval;
 
     // Clear all channel interrupts.
     channelRegs.HCINT = ~0u;
@@ -1146,10 +1171,19 @@ bool USBHost_STM32::SetupPipe(USB_PipeIndex pipeIndex, uint8_t endpointAddr, uin
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+
+uint32_t USBHost_STM32::GetPreparedHCTSIZ(const USBHostChannelData& channel)
+{
+    return (channel.XferSize & USB_OTG_HCTSIZ_XFRSIZ)
+        | ((channel.TransferPacketCount << USB_OTG_HCTSIZ_PKTCNT_Pos) & USB_OTG_HCTSIZ_PKTCNT_Msk)
+        | ((channel.InitialDataPID << USB_OTG_HCTSIZ_DPID_Pos) & USB_OTG_HCTSIZ_DPID);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-uint32_t USBHost_STM32::PrepareDMATransfer(USB_PipeIndex pipeIndex)
+void USBHost_STM32::PrepareDMATransfer(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData& channel = m_ChannelStates[pipeIndex];
 
@@ -1220,7 +1254,6 @@ uint32_t USBHost_STM32::PrepareDMATransfer(USB_PipeIndex pipeIndex)
             USB_STM32::CleanDMATransmitBuffer(channel.DMATransferBuffer, channel.XferSize);
         }
     }
-    return packetCount;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1229,26 +1262,44 @@ uint32_t USBHost_STM32::PrepareDMATransfer(USB_PipeIndex pipeIndex)
 
 void USBHost_STM32::StartTransfer(USB_PipeIndex pipeIndex)
 {
-    USBHostChannelData& channel = m_ChannelStates[pipeIndex];
+    PrepareDMATransfer(pipeIndex);
+
+    USBIRQDisabler irqDisabler(*m_Driver);
+    StartPreparedTransfer(pipeIndex);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+void USBHost_STM32::StartPreparedTransfer(USB_PipeIndex pipeIndex)
+{
+    USBHostChannelData&         channel     = m_ChannelStates[pipeIndex];
+    USB_OTG_HostChannelTypeDef& channelRegs = m_HostChannels[pipeIndex];
+
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
     ++channel.Diagnostics.StartTransferCount;
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
 
-    USB_OTG_HostChannelTypeDef& channelRegs = m_HostChannels[pipeIndex];
-    const uint32_t packetCount = PrepareDMATransfer(pipeIndex);
-
-    USBIRQDisabler irqDisabler(*m_Driver);
-
-    channel.RetryOnNextSOF = false;
-    channelRegs.HCTSIZ
-        = (channel.XferSize & USB_OTG_HCTSIZ_XFRSIZ)
-        | ((packetCount << USB_OTG_HCTSIZ_PKTCNT_Pos) & USB_OTG_HCTSIZ_PKTCNT_Msk)
-        | ((channel.InitialDataPID << USB_OTG_HCTSIZ_DPID_Pos) & USB_OTG_HCTSIZ_DPID);
-
+    if (channel.EndpointType == USB_TransferType::INTERRUPT && channel.Direction == USB_RequestDirection::DEVICE_TO_HOST) {
+        channel.ChannelState = USB_HostChannelState::IDLE;
+    }
+    channel.RetryFrames = 0;
+    channelRegs.HCTSIZ = GetPreparedHCTSIZ(channel);
     channelRegs.HCDMA = reinterpret_cast<uint32_t>(channel.DMATransferBuffer);
     channel.DMATransferActive = true;
 
     ActivateChannel(pipeIndex);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+void USBHost_STM32::RetryTransfer(USB_PipeIndex pipeIndex)
+{
+    // Only an empty interrupt IN retry retains DMA ownership across the halt.
+    if (m_ChannelStates[pipeIndex].DMATransferActive) {
+        StartPreparedTransfer(pipeIndex);
+    } else {
+        StartTransfer(pipeIndex);
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1369,7 +1420,7 @@ void USBHost_STM32::CompleteChannelCancellation(USB_PipeIndex pipeIndex)
 void USBHost_STM32::RecoverDMATransferError(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData& channel = m_ChannelStates[pipeIndex];
-    channel.RetryOnNextSOF = false;
+    channel.RetryFrames = 0;
 
     bool madeProgress = false;
     if (!FinishDMATransfer(pipeIndex, true, false, &madeProgress))
@@ -1404,7 +1455,7 @@ void USBHost_STM32::RecoverDMATransferError(USB_PipeIndex pipeIndex)
     // Rebuild the hardware transaction at the next frame boundary. Immediate
     // retries can exhaust the error limit before the device has another frame
     // in which to recover from the failed transaction.
-    channel.RetryOnNextSOF = true;
+    channel.RetryFrames = 1;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1461,7 +1512,7 @@ bool USBHost_STM32::HaltChannel(USB_PipeIndex pipeIndex)
             LogCategoryUSBHost,
             "STM32 host cancel state: pipe={}, direction={}, type={}, mps={}, direct-packets={}, bounce-packets={}, "
             "pid={}, channel-state={}, errors={}, transferred={}/{}, chunk={}/{}, packets={}, active={}, "
-            "dma-active={}, bounce={}, short={}, start-sof={}, retry-sof={}, last-irq=0x{:08x}.",
+            "dma-active={}, bounce={}, short={}, start-sof={}, retry-frames={}, last-irq=0x{:08x}.",
             pipeIndex,
             std::to_underlying(channel.Direction),
             std::to_underlying(channel.EndpointType),
@@ -1481,7 +1532,7 @@ bool USBHost_STM32::HaltChannel(USB_PipeIndex pipeIndex)
             channel.DMAUsesBounceBuffer,
             channel.ShortPacketReceived,
             channel.StartOnNextSOF,
-            channel.RetryOnNextSOF,
+            channel.RetryFrames,
             channel.LastInterrupts
         );
         kernel_log<PLogSeverity::WARNING>(
@@ -1503,12 +1554,12 @@ bool USBHost_STM32::HaltChannel(USB_PipeIndex pipeIndex)
         const bool hardwareHaltPending
             = (channelRegs.HCCHAR & USB_OTG_HCCHAR_CHENA) != 0
             || (channelRegs.HCINT & USB_OTG_HCINT_CHH) != 0;
-        const bool transferDeferred = channel.StartOnNextSOF || channel.RetryOnNextSOF;
+        const bool transferDeferred = channel.StartOnNextSOF || channel.RetryFrames != 0;
         if (channel.TransferActive || channel.CancelHaltPending || hardwareHaltPending)
         {
             channel.TransferActive = false;
             channel.StartOnNextSOF = false;
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             channel.PendingHaltURBState = USB_URBState::Idle;
             if (transferDeferred && !hardwareHaltPending)
             {
@@ -1546,7 +1597,7 @@ bool USBHost_STM32::HaltChannel(USB_PipeIndex pipeIndex)
             channel.CancelHaltPending = false;
             channel.PendingHaltURBState = USB_URBState::Idle;
             channel.StartOnNextSOF = false;
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             channel.URBState = USB_URBState::Idle;
             channel.ChannelState = USB_HostChannelState::IDLE;
             channelRegs.HCINT = ~0u;
@@ -1640,12 +1691,8 @@ IRQResult USBHost_STM32::HandleIRQ()
                     CompleteChannelCancellation(pipeIndex);
                 }
 
-                if (channel.RetryOnNextSOF)
-                {
-                    channel.RetryOnNextSOF = false;
-                    if (channel.TransferActive) {
-                        StartTransfer(pipeIndex);
-                    }
+                if (channel.RetryFrames != 0 && --channel.RetryFrames == 0 && channel.TransferActive) {
+                    RetryTransfer(pipeIndex);
                 }
             }
             m_Driver->IRQStartOfFrame();
@@ -1708,13 +1755,13 @@ void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
             channel.PendingHaltURBState = USB_URBState::Idle;
             channel.TransferActive = false;
             channel.StartOnNextSOF = false;
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             const bool transferValid = FinishDMATransfer(pipeIndex, true, false, nullptr);
             SetChannelURBState(pipeIndex, (transferValid) ? urbState : USB_URBState::Error);
         }
         return;
     }
-    if (!channel.TransferActive)
+    if (!channel.TransferActive || channel.RetryFrames != 0)
     {
         channelRegs.HCINT = interrupts;
         return;
@@ -1760,12 +1807,12 @@ void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
         channelRegs.HCINT = USB_OTG_HCINT_FRMOR;
         if (channel.EndpointType == USB_TransferType::INTERRUPT)
         {
-            channel.ChannelState = USB_HostChannelState::NAK;
+            channel.ChannelState = USB_HostChannelState::FRMOR;
             HaltChannelInternal(pipeIndex);
         }
         else
         {
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             channel.PendingHaltURBState = USB_URBState::Error;
             HaltChannelInternal(pipeIndex);
         }
@@ -1800,14 +1847,15 @@ void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
             else
             {
                 channel.TransferActive = false;
-                channel.RetryOnNextSOF = false;
+                channel.RetryFrames = 0;
                 SetChannelURBState(pipeIndex, USB_URBState::Done);
             }
         }
     }
     else if (interrupts & USB_OTG_HCINT_NAK)
     {
-        if (channel.EndpointType == USB_TransferType::INTERRUPT)
+        // A NAK can accompany an error or arrive while the channel is halting. Preserve the original halt reason.
+        if (channel.EndpointType == USB_TransferType::INTERRUPT && channel.ChannelState == USB_HostChannelState::IDLE)
         {
             channel.ErrorCount = 0;
             channel.ChannelState = USB_HostChannelState::NAK;
@@ -1829,7 +1877,7 @@ void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
             if (channel.StartOnNextSOF)
             {
                 channel.StartOnNextSOF = false;
-                channel.RetryOnNextSOF = true;
+                channel.RetryFrames = 1;
                 return;
             }
             if (channel.BytesTransferred < channel.RequestedTransferLength && !channel.ShortPacketReceived)
@@ -1838,14 +1886,14 @@ void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
                 return;
             }
             channel.TransferActive = false;
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             SetChannelURBState(pipeIndex, USB_URBState::Done);
         }
         else if (channel.ChannelState == USB_HostChannelState::STALL)
         {
             const bool transferValid = FinishDMATransfer(pipeIndex, true, false, nullptr);
             channel.TransferActive = false;
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             SetChannelURBState(pipeIndex, (transferValid) ? USB_URBState::Stall : USB_URBState::Error);
         }
         else if (channel.ChannelState == USB_HostChannelState::XACTERR || channel.ChannelState == USB_HostChannelState::DATATGLERR)
@@ -1855,7 +1903,7 @@ void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
                 FinishDMATransfer(pipeIndex, true, false, nullptr);
                 channel.ErrorCount = 0;
                 channel.TransferActive = false;
-                channel.RetryOnNextSOF = false;
+                channel.RetryFrames = 0;
                 SetChannelURBState(pipeIndex, USB_URBState::Error);
             }
             else
@@ -1870,36 +1918,55 @@ void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
             // been installed. Retry rather than leaving the request orphaned.
             RecoverDMATransferError(pipeIndex);
         }
-        else if (channel.ChannelState == USB_HostChannelState::NAK)
+        else if (channel.ChannelState == USB_HostChannelState::NAK || channel.ChannelState == USB_HostChannelState::FRMOR)
         {
+            // DOPING can read back as set after an IN NAK. Keep checking PKTCNT to detect successful zero-length packets.
+            const bool reuseDMA = channel.ChannelState == USB_HostChannelState::NAK
+                && channel.DMATransferActive
+                && channel.TransferPacketCount == 1
+                && channel.TransferDataLength == channel.RequestedTransferLength
+                && (channelRegs.HCTSIZ & ~USB_OTG_HCTSIZ_DOPING_Msk) == GetPreparedHCTSIZ(channel);
+
             bool madeProgress = false;
-            const bool transferValid = FinishDMATransfer(pipeIndex, true, false, &madeProgress);
-            if (!transferValid)
+            if (!reuseDMA && !FinishDMATransfer(pipeIndex, true, false, &madeProgress))
             {
                 channel.TransferActive = false;
-                channel.RetryOnNextSOF = false;
+                channel.RetryFrames = 0;
                 SetChannelURBState(pipeIndex, USB_URBState::Error);
             }
             else if (madeProgress && channel.BytesTransferred >= channel.RequestedTransferLength)
             {
                 channel.TransferActive = false;
-                channel.RetryOnNextSOF = false;
+                channel.RetryFrames = 0;
                 SetChannelURBState(pipeIndex, USB_URBState::Done);
+            }
+            else if (channel.PollInterval > 1 && channel.ChannelState == USB_HostChannelState::NAK && !madeProgress && channel.BytesTransferred == 0)
+            {
+                // Both activations target the following frame. Count from the previous
+                // activation so time spent waiting for the channel halt is included.
+                // The OTG frame counter wraps after 0x3fff despite the 16-bit field.
+                constexpr uint32_t  FRAME_NUMBER_MASK   = 0x3fff;
+                const uint32_t      elapsedFrames       = (GetCurrentFrame() - channel.PollStartFrame) & FRAME_NUMBER_MASK;
+                if (elapsedFrames < channel.PollInterval) {
+                    channel.RetryFrames = static_cast<uint16_t>(channel.PollInterval - elapsedFrames);
+                } else {
+                    RetryTransfer(pipeIndex);
+                }
             }
             else if (madeProgress || channel.EndpointType == USB_TransferType::INTERRUPT)
             {
-                StartTransfer(pipeIndex);
+                RetryTransfer(pipeIndex);
             }
             else if (channel.BytesTransferred != 0)
             {
                 // A segmented request is one URB. Keep a NAK on a later
                 // segment inside the HCD instead of reporting a partial URB.
-                channel.RetryOnNextSOF = true;
+                channel.RetryFrames = 1;
             }
             else
             {
                 channel.TransferActive = false;
-                channel.RetryOnNextSOF = false;
+                channel.RetryFrames = 0;
                 SetChannelURBState(pipeIndex, USB_URBState::NotReady);
             }
         }
@@ -1908,7 +1975,7 @@ void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
             FinishDMATransfer(pipeIndex, true, false, nullptr);
             channel.ErrorCount++;
             channel.TransferActive = false;
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             SetChannelURBState(pipeIndex, USB_URBState::Error);
         }
     }
@@ -1946,7 +2013,7 @@ void USBHost_STM32::HandleChannelOutIRQ(USB_PipeIndex pipeIndex)
             channel.PendingHaltURBState = USB_URBState::Idle;
             channel.TransferActive = false;
             channel.StartOnNextSOF = false;
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             const bool transferValid = FinishDMATransfer(pipeIndex, true, false, nullptr);
             SetChannelURBState(pipeIndex, (transferValid) ? urbState : USB_URBState::Error);
         }
@@ -1978,7 +2045,7 @@ void USBHost_STM32::HandleChannelOutIRQ(USB_PipeIndex pipeIndex)
         }
         else
         {
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             channel.PendingHaltURBState = USB_URBState::Error;
             HaltChannelInternal(pipeIndex);
         }
@@ -2037,7 +2104,7 @@ void USBHost_STM32::HandleChannelOutIRQ(USB_PipeIndex pipeIndex)
             if (channel.StartOnNextSOF)
             {
                 channel.StartOnNextSOF = false;
-                channel.RetryOnNextSOF = true;
+                channel.RetryFrames = 1;
                 return;
             }
             else if (channel.BytesTransferred < channel.RequestedTransferLength)
@@ -2047,7 +2114,7 @@ void USBHost_STM32::HandleChannelOutIRQ(USB_PipeIndex pipeIndex)
             }
 
             channel.TransferActive = false;
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             SetChannelURBState(pipeIndex, USB_URBState::Done);
         }
         else if (channel.ChannelState == USB_HostChannelState::NAK)
@@ -2057,7 +2124,7 @@ void USBHost_STM32::HandleChannelOutIRQ(USB_PipeIndex pipeIndex)
             if (!transferValid)
             {
                 channel.TransferActive = false;
-                channel.RetryOnNextSOF = false;
+                channel.RetryFrames = 0;
                 SetChannelURBState(pipeIndex, USB_URBState::Error);
             }
             else if (madeProgress && channel.BytesTransferred < channel.RequestedTransferLength)
@@ -2068,14 +2135,14 @@ void USBHost_STM32::HandleChannelOutIRQ(USB_PipeIndex pipeIndex)
             else if (madeProgress)
             {
                 channel.TransferActive = false;
-                channel.RetryOnNextSOF = false;
+                channel.RetryFrames = 0;
                 SetChannelURBState(pipeIndex, USB_URBState::Done);
             }
             else if (channel.BytesTransferred != 0)
             {
                 // A segmented request is one URB. Keep a NAK on a later
                 // segment inside the HCD instead of reporting a partial URB.
-                channel.RetryOnNextSOF = true;
+                channel.RetryFrames = 1;
             }
             else
             {
@@ -2087,7 +2154,7 @@ void USBHost_STM32::HandleChannelOutIRQ(USB_PipeIndex pipeIndex)
         {
             const bool transferValid = FinishDMATransfer(pipeIndex, true, false, nullptr);
             channel.TransferActive = false;
-            channel.RetryOnNextSOF = false;
+            channel.RetryFrames = 0;
             SetChannelURBState(pipeIndex, (transferValid) ? USB_URBState::Stall : USB_URBState::Error);
         }
         else if (channel.ChannelState == USB_HostChannelState::XACTERR || channel.ChannelState == USB_HostChannelState::DATATGLERR)

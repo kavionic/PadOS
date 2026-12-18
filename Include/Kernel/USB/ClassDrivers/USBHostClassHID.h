@@ -38,6 +38,9 @@ public:
     virtual void                        CloseDevice(uint8_t deviceAddress) override;
     virtual void                        Startup() override;
     virtual void                        StartupDevice(uint8_t deviceAddress) override;
+    virtual bool                        NeedsDeadlines() const override { return true; }
+    virtual void                        HandleDeadline(TimeValNanos currentTime) override;
+    void                                RequestReceiveDeadline(TimeValNanos deadline);
     Ptr<USBHIDDriver>                   CreateInputDriver(USBHostHIDInterface& hidInterface, const USBHIDInterfaceInfo& interfaceInfo) const;
 
 private:

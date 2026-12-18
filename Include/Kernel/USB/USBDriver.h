@@ -70,7 +70,14 @@ public:
     virtual bool        StopHost() = 0;
     virtual bool        SetPortReset(bool resetActive) = 0;
     virtual uint32_t    GetCurrentHostFrame() = 0;
-    virtual bool        SetupPipe(USB_PipeIndex pipeIndex, uint8_t endpointAddr, uint8_t deviceAddr, USB_Speed speed, USB_TransferType endpointType, size_t maxPacketSize) = 0;
+    virtual bool        SetupPipe(
+        USB_PipeIndex pipeIndex,
+        uint8_t endpointAddr,
+        uint8_t deviceAddr,
+        USB_Speed speed,
+        USB_TransferType endpointType,
+        size_t maxPacketSize,
+        uint8_t interval) = 0;
     virtual bool        HaltChannel(USB_PipeIndex pipeIndex) = 0;
     virtual bool        HostSubmitRequest(USB_PipeIndex pipeIndex, USB_RequestDirection direction, USB_TransferType endpointType, USBH_InitialTransactionPID initialPID, const USB_TransferSegment* segments, size_t segmentCount, size_t length) = 0;
     virtual bool        SetDataToggle(USB_PipeIndex pipeIndex, bool toggle) = 0;

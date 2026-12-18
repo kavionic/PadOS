@@ -100,7 +100,17 @@ public:
     virtual bool        SetPortReset(bool resetActive) override { return m_HostDriver.SetPortReset(resetActive); }
     virtual uint32_t    GetCurrentHostFrame() override { return m_HostDriver.GetCurrentFrame(); }
 
-    virtual bool        SetupPipe(USB_PipeIndex pipeIndex, uint8_t endpointAddr, uint8_t deviceAddr, USB_Speed speed, USB_TransferType endpointType, size_t maxPacketSize) override { return m_HostDriver.SetupPipe(pipeIndex, endpointAddr, deviceAddr, speed, endpointType, maxPacketSize); }
+    virtual bool        SetupPipe(
+        USB_PipeIndex pipeIndex,
+        uint8_t endpointAddr,
+        uint8_t deviceAddr,
+        USB_Speed speed,
+        USB_TransferType endpointType,
+        size_t maxPacketSize,
+        uint8_t interval) override
+    {
+        return m_HostDriver.SetupPipe(pipeIndex, endpointAddr, deviceAddr, speed, endpointType, maxPacketSize, interval);
+    }
     virtual bool        HaltChannel(USB_PipeIndex pipeIndex) override { return m_HostDriver.HaltChannel(pipeIndex); }
     virtual bool        HostSubmitRequest(USB_PipeIndex pipeIndex, USB_RequestDirection direction, USB_TransferType endpointType, USBH_InitialTransactionPID initialPID, const USB_TransferSegment* segments, size_t segmentCount, size_t length) override { return m_HostDriver.SubmitRequest(pipeIndex, direction, endpointType, initialPID, segments, segmentCount, length); }
     virtual bool        SetDataToggle(USB_PipeIndex pipeIndex, bool toggle) override { return m_HostDriver.SetDataToggle(pipeIndex, toggle); }

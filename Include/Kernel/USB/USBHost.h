@@ -165,7 +165,15 @@ public:
     bool            ReEnumerate();
 
     bool            IsPortEnabled();
-    bool            OpenPipe(USB_PipeIndex pipeIndex, uint8_t endpointAddr, uint8_t deviceAddr, USB_Speed speed, USB_TransferType endpointType, size_t maxPacketSize);
+    // Interrupt IN pipes take the endpoint descriptor's unmodified bInterval.
+    bool            OpenPipe(
+        USB_PipeIndex pipeIndex,
+        uint8_t endpointAddr,
+        uint8_t deviceAddr,
+        USB_Speed speed,
+        USB_TransferType endpointType,
+        size_t maxPacketSize,
+        uint8_t interval = 0);
     bool            ClosePipe(USB_PipeIndex pipeIndex);
     bool            CancelPipe(USB_PipeIndex pipeIndex);
     USB_URBState    GetURBState(USB_PipeIndex pipeIndex);
@@ -237,6 +245,7 @@ private:
     void                DiscardPendingURBState(size_t pipeIndex);
     bool                PopPendingURBStateChanged(USBHostEvent& event);
     TimeValNanos        GetNextEventDeadline() const;
+    void                HandleClassDriverDeadlines(TimeValNanos currentTime);
 
     void                SetRootPortInitializationDeadline(RootPortInitializationState state, TimeValNanos delay);
     void                CancelRootPortInitialization();
@@ -289,9 +298,14 @@ private:
 
     std::vector<Ptr<USBClassDriverHost>>    m_ClassDrivers;
     std::vector<USBClassDriverHost*>        m_StartOfFrameDrivers;
+    std::vector<USBClassDriverHost*>        m_DeadlineDrivers;
     std::vector<USBHostPipeData>            m_Pipes;
     // A pipe's pending IRQ fields are valid only while its bit is set.
     std::vector<uint32_t>                   m_PendingURBMasks;
+
+    // Cache the earliest class deadline before entering the IRQ-disabled wait.
+    TimeValNanos m_ClassDriverDeadline = TimeValNanos::infinit;
+
     TimeValNanos                            m_RootPortInitializationDeadline = TimeValNanos::infinit;
     RootPortInitializationState             m_RootPortInitializationState    = RootPortInitializationState::Idle;
     uint8_t                                 m_ResetErrorCount                = 0;

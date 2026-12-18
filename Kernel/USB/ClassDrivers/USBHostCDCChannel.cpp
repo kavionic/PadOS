@@ -109,7 +109,8 @@ const USB_DescriptorHeader* USBHostCDCChannel::Open(uint8_t deviceAddr, int chan
         PERROR_THROW_CODE(PErrorCode::IO);
     }
 
-    const USB_DescriptorHeader* desc = interfaceDesc->GetNext();
+    const USB_DescriptorHeader* desc                    = interfaceDesc->GetNext();
+    uint8_t                     notificationInterval    = 0;
 
     m_NotificationEndpoint  = USB_INVALID_ENDPOINT;
     m_DataEndpointIn        = USB_INVALID_ENDPOINT;
@@ -131,6 +132,7 @@ const USB_DescriptorHeader* USBHostCDCChannel::Open(uint8_t deviceAddr, int chan
         {
             m_NotificationEndpoint = endpointDesc->bEndpointAddress;
             m_NotificationEndpointSize = endpointDesc->wMaxPacketSize;
+            notificationInterval = endpointDesc->bInterval;
             break;
         }
     }
@@ -192,8 +194,14 @@ const USB_DescriptorHeader* USBHostCDCChannel::Open(uint8_t deviceAddr, int chan
         PERROR_THROW_CODE(PErrorCode::NOMEM);
     }
 
-    if (!m_HostHandler->OpenPipe(m_NotificationPipe, m_NotificationEndpoint, device->m_Address, device->m_Speed,
-            USB_TransferType::INTERRUPT, m_NotificationEndpointSize)
+    if (!m_HostHandler->OpenPipe(
+        m_NotificationPipe,
+        m_NotificationEndpoint,
+        device->m_Address,
+        device->m_Speed,
+        USB_TransferType::INTERRUPT,
+        m_NotificationEndpointSize,
+        notificationInterval)
         || !m_HostHandler->OpenPipe(m_DataPipeOut, m_DataEndpointOut, device->m_Address, device->m_Speed,
             USB_TransferType::BULK, m_DataEndpointOutSize)
         || !m_HostHandler->OpenPipe(m_DataPipeIn, m_DataEndpointIn, device->m_Address, device->m_Speed,

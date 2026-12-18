@@ -10,6 +10,7 @@
 
 #include <stdint.h>
 #include <Ptr/PtrTarget.h>
+#include <System/TimeValue.h>
 
 enum class USB_ClassCode : uint8_t;
 
@@ -34,12 +35,20 @@ public:
     virtual bool                        NeedsStartOfFrame() const { return false; }
     virtual void                        StartOfFrame() {}
 
+    // Subscribers set an absolute monotonic deadline from the host thread.
+    // HandleDeadline() runs with the host mutex held and must advance or
+    // clear the deadline before returning.
+    virtual bool    NeedsDeadlines() const { return false; }
+    virtual void    HandleDeadline(TimeValNanos) {}
+
     bool IsActive() const { return m_IsActive; }
 
 protected:
     friend class USBHost;
     USBHost*    m_HostHandler = nullptr;
     bool        m_IsActive = false;
+
+    TimeValNanos m_Deadline = TimeValNanos::infinit;
 
 };
 

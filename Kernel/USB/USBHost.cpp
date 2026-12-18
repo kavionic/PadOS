@@ -6,6 +6,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Created: 13.06.2022 23:00
 
+#include <algorithm>
 #include <bit>
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
 #include <iterator>
@@ -341,10 +342,10 @@ void* USBHost::Run()
         }
 
         const TimeValNanos currentTime = kget_monotonic_time();
-        if (m_ControlHandler.HandleRequestTimeout(currentTime)) {
-            continue;
+        if (!m_ControlHandler.HandleRequestTimeout(currentTime)) {
+            HandleRootPortInitializationDeadline(currentTime);
         }
-        HandleRootPortInitializationDeadline(currentTime);
+        HandleClassDriverDeadlines(currentTime);
     }
 }
 
@@ -371,6 +372,9 @@ bool USBHost::AddClassDriver(Ptr<USBClassDriverHost> driver)
     m_ClassDrivers.push_back(driver);
 
     driver->Init(this);
+    if (driver->NeedsDeadlines()) {
+        m_DeadlineDrivers.push_back(ptr_raw_pointer_cast(driver));
+    }
     if (driver->NeedsStartOfFrame())
     {
         if (m_Driver == nullptr)
@@ -445,9 +449,16 @@ bool USBHost::IsPortEnabled()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBHost::OpenPipe(USB_PipeIndex pipeIndex, uint8_t endpointAddr, uint8_t deviceAddr, USB_Speed speed, USB_TransferType endpointType, size_t maxPacketSize)
+bool USBHost::OpenPipe(
+    USB_PipeIndex pipeIndex,
+    uint8_t endpointAddr,
+    uint8_t deviceAddr,
+    USB_Speed speed,
+    USB_TransferType endpointType,
+    size_t maxPacketSize,
+    uint8_t interval)
 {
-    const bool result = m_Driver->SetupPipe(pipeIndex, endpointAddr, deviceAddr, speed, endpointType, maxPacketSize);
+    const bool result = m_Driver->SetupPipe(pipeIndex, endpointAddr, deviceAddr, speed, endpointType, maxPacketSize, interval);
     USBHostPipeData* pipe = GetPipeData(pipeIndex);
     if (result && pipe != nullptr)
     {
@@ -1120,11 +1131,24 @@ bool USBHost::PopPendingURBStateChanged(USBHostEvent& event)
 
 TimeValNanos USBHost::GetNextEventDeadline() const
 {
-    const TimeValNanos controlDeadline = m_ControlHandler.GetRequestDeadline();
-    if (m_RootPortInitializationDeadline.IsInfinit() || controlDeadline < m_RootPortInitializationDeadline) {
-        return controlDeadline;
+    return std::min(m_ClassDriverDeadline, std::min(m_ControlHandler.GetRequestDeadline(), m_RootPortInitializationDeadline));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+void USBHost::HandleClassDriverDeadlines(TimeValNanos currentTime)
+{
+    m_ClassDriverDeadline = TimeValNanos::infinit;
+    for (USBClassDriverHost* driver : m_DeadlineDrivers)
+    {
+        if (driver->IsActive())
+        {
+            if (driver->m_Deadline <= currentTime) {
+                driver->HandleDeadline(currentTime);
+            }
+            m_ClassDriverDeadline = std::min(m_ClassDriverDeadline, driver->m_Deadline);
+        }
     }
-    return m_RootPortInitializationDeadline;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

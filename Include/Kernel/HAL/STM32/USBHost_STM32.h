@@ -45,7 +45,8 @@ enum class USB_HostChannelState : uint8_t
     STALL,
     XACTERR,
     BBLERR,
-    DATATGLERR
+    DATATGLERR,
+    FRMOR
 };
 
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
@@ -92,13 +93,16 @@ struct USBHostChannelData
     bool                        ShortPacketReceived = false;    // True after a DMA IN transfer terminates with a short packet.
     bool                        CancelHaltPending = false;      // True while a synchronous cancellation waits for channel halt.
     bool                        StartOnNextSOF = false;         // Deferred start for frame-sensitive transfers.
-    bool                        RetryOnNextSOF = false;         // Deferred retry requested from channel halt handling.
     bool                        ToggleIn;                       // IN transfer current toggle flag.
     bool                        ToggleOut;                      // OUT transfer current toggle flag.
     uint16_t                    TransferSegmentIndex = 0;       // Current segment in a DMA vector request.
     uint32_t                    ErrorCount;                     // Host channel error count.
     USB_URBState                URBState;                       // URB state.
     USB_HostChannelState        ChannelState;                   // Host Channel state.
+
+    uint16_t    PollInterval    = 1;    // Interrupt IN period in frames or high-speed microframes.
+    uint16_t    PollStartFrame  = 0;    // Frame in which the periodic channel was armed.
+    uint16_t    RetryFrames     = 0;    // SOFs until rearming, or zero when no retry is pending.
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
     USBHostChannelDiagnostics   Diagnostics;
     uint32_t                    LastInterrupts = 0;             // Interrupt snapshot for the current channel event.
@@ -144,7 +148,14 @@ public:
     bool        StopHost();
     bool        SetPortReset(bool resetActive);
     uint32_t    GetCurrentFrame();
-    bool        SetupPipe(USB_PipeIndex pipeIndex, uint8_t endpointAddr, uint8_t deviceAddr, USB_Speed speed, USB_TransferType endpointType, size_t maxPacketSize);
+    bool        SetupPipe(
+        USB_PipeIndex pipeIndex,
+        uint8_t endpointAddr,
+        uint8_t deviceAddr,
+        USB_Speed speed,
+        USB_TransferType endpointType,
+        size_t maxPacketSize,
+        uint8_t interval);
     bool        HaltChannel(USB_PipeIndex pipeIndex);
     bool        SubmitRequest(USB_PipeIndex pipeIndex, USB_RequestDirection direction, USB_TransferType endpointType, USBH_InitialTransactionPID initialPID, const USB_TransferSegment* segments, size_t segmentCount, size_t length);
 
@@ -168,8 +179,13 @@ private:
     bool SelectPhyClock(uint32_t clock);
     void ActivateChannel(USB_PipeIndex pipeIndex);
   
-    uint32_t PrepareDMATransfer(USB_PipeIndex pipeIndex);
-    void StartTransfer(USB_PipeIndex pipeIndex);
+    static uint32_t GetPreparedHCTSIZ(const USBHostChannelData& channel);
+
+    void    PrepareDMATransfer(USB_PipeIndex pipeIndex);
+    void    StartTransfer(USB_PipeIndex pipeIndex);
+    void    StartPreparedTransfer(USB_PipeIndex pipeIndex);
+    void    RetryTransfer(USB_PipeIndex pipeIndex);
+
     bool FinishDMATransfer(USB_PipeIndex pipeIndex, bool commitTransfer, bool transferComplete, bool* madeProgress);
     void CompleteChannelCancellation(USB_PipeIndex pipeIndex);
     void RecoverDMATransferError(USB_PipeIndex pipeIndex);

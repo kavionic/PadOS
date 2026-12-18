@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <exception>
 #include <utility>
 
@@ -259,7 +260,15 @@ void USBHIDMouseDriver::EmitWheelEvent(int deltaWheel, PPointerButtonMask button
 bool USBHIDMouseDriver::BuildReportLayout()
 {
     const USBHIDReportDescriptor& reportDescriptor = GetHIDInterface().GetReportDescriptor();
-    if (reportDescriptor.IsValid() && BuildDescriptorReportLayout(reportDescriptor)) {
+    if (reportDescriptor.IsValid() && BuildDescriptorReportLayout(reportDescriptor))
+    {
+        static constexpr TimeValNanos MOUSE_REPORT_INTERVAL = TimeValNanos::FromMilliseconds(16);
+
+        // All input reports on the endpoint share the same read schedule.
+        const auto otherInput = [](const USBHIDReportField& field) { return field.ReportType == USBHIDReportType::Input && !IsMouseApplicationField(field); };
+        if (std::ranges::none_of(reportDescriptor.GetFields(), otherInput)) {
+            GetHIDInterface().SetMinimumReportInterval(MOUSE_REPORT_INTERVAL);
+        }
         return true;
     }
 

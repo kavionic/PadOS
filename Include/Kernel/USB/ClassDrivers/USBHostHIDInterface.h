@@ -17,6 +17,7 @@
 #include <Kernel/USB/USBProtocolHID.h>
 #include <Kernel/USB/ClassDrivers/USBHIDDriver.h>
 #include <Kernel/USB/ClassDrivers/USBHIDReportParser.h>
+#include <System/TimeValue.h>
 
 namespace kernel
 {
@@ -33,6 +34,10 @@ public:
     const USB_DescriptorHeader* Open(uint8_t deviceAddress, uint32_t interfaceIndex, const USB_DescInterface* interfaceDescriptor, const void* endDescriptor);
     void Close();
     void Startup();
+
+    void            SetMinimumReportInterval(TimeValNanos interval) { m_ReportInterval = interval; }
+    TimeValNanos    GetReceiveDeadline() const { return m_ReceiveDeadline; }
+    void            ResumeReceive();
 
     USBHIDInterfaceInfo GetInterfaceInfo() const;
     const USBHIDReportDescriptor& GetReportDescriptor() const { return m_ReportDescriptor; }
@@ -77,6 +82,9 @@ private:
     USB_PipeIndex           m_ReportPipeIn = USB_INVALID_PIPE;
     uint8_t                 m_ReportEndpointIn = USB_INVALID_ENDPOINT;
     size_t                  m_ReportEndpointInSize = 0;
+
+    TimeValNanos    m_ReportInterval    = TimeValNanos::zero;
+    TimeValNanos    m_ReceiveDeadline   = TimeValNanos::infinit;
 
     std::vector<uint8_t>    m_ReportBuffer;
     std::vector<uint8_t>    m_ReportDescriptorBuffer;

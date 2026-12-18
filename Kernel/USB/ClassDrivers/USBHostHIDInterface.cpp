@@ -11,6 +11,7 @@
 #include <System/ExceptionHandling.h>
 #include <Utils/Utils.h>
 #include <Kernel/KLogging.h>
+#include <Kernel/KTime.h>
 #include <Kernel/USB/USBHost.h>
 #include <Kernel/USB/ClassDrivers/USBHIDDriver.h>
 #include <Kernel/USB/ClassDrivers/USBHostClassHID.h>
@@ -59,7 +60,8 @@ const USB_DescriptorHeader* USBHostHIDInterface::Open(uint8_t deviceAddress, uin
     m_ReportDescriptor.Clear();
     m_InputDriver = nullptr;
 
-    const USB_DescriptorHeader* descriptor = interfaceDescriptor->GetNext();
+    const USB_DescriptorHeader* descriptor      = interfaceDescriptor->GetNext();
+    uint8_t                     reportInterval  = 0;
 
     for (; descriptor < endDescriptor; descriptor = descriptor->GetNext())
     {
@@ -95,6 +97,7 @@ const USB_DescriptorHeader* USBHostHIDInterface::Open(uint8_t deviceAddress, uin
         }
         m_ReportEndpointIn = endpointDescriptor->bEndpointAddress;
         m_ReportEndpointInSize = endpointDescriptor->GetMaxPacketSize();
+        reportInterval = endpointDescriptor->bInterval;
         break;
     }
 
@@ -113,7 +116,14 @@ const USB_DescriptorHeader* USBHostHIDInterface::Open(uint8_t deviceAddress, uin
         PERROR_THROW_CODE(PErrorCode::NOMEM);
     }
 
-    if (!m_HostHandler->OpenPipe(m_ReportPipeIn, m_ReportEndpointIn, device->m_Address, device->m_Speed, USB_TransferType::INTERRUPT, m_ReportEndpointInSize))
+    if (!m_HostHandler->OpenPipe(
+        m_ReportPipeIn,
+        m_ReportEndpointIn,
+        device->m_Address,
+        device->m_Speed,
+        USB_TransferType::INTERRUPT,
+        m_ReportEndpointInSize,
+        reportInterval))
     {
         m_HostHandler->FreePipe(m_ReportPipeIn);
         m_ReportPipeIn = USB_INVALID_PIPE;
@@ -142,6 +152,9 @@ const USB_DescriptorHeader* USBHostHIDInterface::Open(uint8_t deviceAddress, uin
 
 void USBHostHIDInterface::Close()
 {
+    m_ReportInterval    = TimeValNanos::zero;
+    m_ReceiveDeadline   = TimeValNanos::infinit;
+
     if (m_InputDriver != nullptr)
     {
         m_InputDriver->Close();
@@ -184,6 +197,14 @@ void USBHostHIDInterface::Startup()
             StartInputDriverAndReceive();
         }
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+void USBHostHIDInterface::ResumeReceive()
+{
+    m_ReceiveDeadline = TimeValNanos::infinit;
+    StartReceive();
 }
 
 USBHIDInterfaceInfo USBHostHIDInterface::GetInterfaceInfo() const
@@ -426,13 +447,20 @@ void USBHostHIDInterface::ReceiveTransactionCallback(USB_PipeIndex pipeIndex, US
         }
         if (reportLength > 0)
         {
+            if (!m_ReportInterval.IsZero())
+            {
+                m_ReceiveDeadline = kget_monotonic_time() + m_ReportInterval;
+                m_ClassDriver->RequestReceiveDeadline(m_ReceiveDeadline);
+            }
             if (m_InputDriver != nullptr) {
                 m_InputDriver->HandleReport(m_ReportBuffer.data(), reportLength);
             } else {
                 LogReport(reportLength);
             }
         }
-        StartReceive();
+        if (m_ReceiveDeadline.IsInfinit()) {
+            StartReceive();
+        }
     }
     else if (urbState == USB_URBState::NotReady)
     {

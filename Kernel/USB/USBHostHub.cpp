@@ -61,7 +61,8 @@ bool USBHostHub::ConfigureInterface(uint8_t deviceAddr, const USB_DescInterface*
     device->m_HubStatusEndpoint = USB_INVALID_ENDPOINT;
     device->m_HubStatusEndpointSize = 0;
 
-    const USB_DescriptorHeader* desc = interfaceDesc->GetNext();
+    const USB_DescriptorHeader* desc            = interfaceDesc->GetNext();
+    uint8_t                     statusInterval  = 0;
     for (; desc < endDesc; desc = desc->GetNext())
     {
         if (desc->bDescriptorType == USB_DescriptorType::INTERFACE || desc->bDescriptorType == USB_DescriptorType::INTERFACE_ASSOCIATION) {
@@ -79,6 +80,7 @@ bool USBHostHub::ConfigureInterface(uint8_t deviceAddr, const USB_DescInterface*
             }
             device->m_HubStatusEndpoint = endpointDesc->bEndpointAddress;
             device->m_HubStatusEndpointSize = endpointDesc->GetMaxPacketSize();
+            statusInterval = endpointDesc->bInterval;
             break;
         }
     }
@@ -96,7 +98,14 @@ bool USBHostHub::ConfigureInterface(uint8_t deviceAddr, const USB_DescInterface*
         return false;
     }
 
-    if (!m_Host->OpenPipe(device->m_HubStatusPipe, device->m_HubStatusEndpoint, device->m_Address, device->m_Speed, USB_TransferType::INTERRUPT, device->m_HubStatusEndpointSize))
+    if (!m_Host->OpenPipe(
+        device->m_HubStatusPipe,
+        device->m_HubStatusEndpoint,
+        device->m_Address,
+        device->m_Speed,
+        USB_TransferType::INTERRUPT,
+        device->m_HubStatusEndpointSize,
+        statusInterval))
     {
         m_Host->FreePipe(device->m_HubStatusPipe);
         device->m_HubStatusPipe = USB_INVALID_PIPE;

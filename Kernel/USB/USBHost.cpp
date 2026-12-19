@@ -302,9 +302,9 @@ USBDeviceNode* USBHost::GetDeviceOnHubPort(uint8_t hubAddress, uint8_t portIndex
 void* USBHost::Run()
 {
     CRITICAL_SCOPE(m_Mutex);
+    USBHostEvent event;
     for (;;)
     {
-        USBHostEvent event;
         if (PopEvent(event))
         {
             if (event.EventID != USBHostEventID::URBStateChanged && event.EventID != USBHostEventID::None) {
@@ -563,7 +563,7 @@ bool USBHost::GetPipeInfo(uint8_t deviceAddress, uint8_t endpointAddr, PUSBHostP
             outInfo->MaxPacketSize = pipe.MaxPacketSize;
             outInfo->URBState = pipe.URBState;
             outInfo->HasTransactionCallback = pipe.TransactionCallback ? true : false;
-            if ((m_PendingURBMasks[pipeIndex / PIPES_PER_MASK] & GetPipeBit(pipeIndex)) != 0)
+            if ((m_PendingURBMasks[GetPipeMaskIndex(pipeIndex)] & GetPipeBit(pipeIndex)) != 0)
             {
                 outInfo->HasPendingIRQURBState = true;
                 outInfo->PendingIRQURBState = pipe.PendingIRQURBState;
@@ -823,9 +823,6 @@ USB_PipeIndex USBHost::AllocPipe(uint8_t endpointAddr)
     const size_t maxPipeCount = m_Driver->GetMaxPipeCount();
     if (m_Pipes.size() < maxPipeCount)
     {
-        if (m_Pipes.empty()) {
-            m_PendingURBMasks.resize(1 + (maxPipeCount - 1) / PIPES_PER_MASK);
-        }
         m_Pipes.emplace_back(endpointAddr, true);
         return m_Pipes.size() - 1;
     }
@@ -1081,35 +1078,39 @@ bool USBHost::PopEvent(USBHostEvent& event)
     m_Mutex.Unlock();
 
     bool result;
-    bool readQueuedEvent = false;
     // IRQWaitDeadline() requires kernel-wide IRQ exclusion while the waiter is linked to the scheduler.
     CRITICAL_BEGIN(CRITICAL_IRQ)
     {
-        result = PopPendingURBStateChanged(event);
-        while (!result && m_EventQueue.GetLength() == 0)
+        PErrorCode waitResult = PErrorCode::Success;
+        for (;;)
         {
-            const PErrorCode waitResult = m_EventQueueCondition.IRQWaitDeadline(GetNextEventDeadline());
             result = PopPendingURBStateChanged(event);
-            if (waitResult == PErrorCode::TIMEDOUT)
-            {
-                set_last_error(waitResult);
+            if (result) {
                 break;
             }
-        }
-        if (!result)
-        {
-            readQueuedEvent = m_EventQueue.Read(&event, 1) == 1;
-            result = readQueuedEvent;
-        }
+            if (!m_EventQueue.IsEmpty())
+            {
+                result = m_EventQueue.Read(&event, 1) == 1;
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
-        if (readQueuedEvent && event.EventID == USBHostEventID::URBStateChanged)
-        {
-            USBHostPipeData* pipe = GetPipeData(event.PipeIndex);
-            if (pipe != nullptr) {
-                ++pipe->Diagnostics.EventDequeuedCount;
-            }
-        }
+                if (result && event.EventID == USBHostEventID::URBStateChanged)
+                {
+                    USBHostPipeData* pipe = GetPipeData(event.PipeIndex);
+                    if (pipe != nullptr) {
+                        ++pipe->Diagnostics.EventDequeuedCount;
+                    }
+                }
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
+                break;
+            }
+            // A completion or queued event can arrive as the wait times out.
+            if (waitResult == PErrorCode::TIMEDOUT) {
+                break;
+            }
+            waitResult = m_EventQueueCondition.IRQWaitDeadline(GetNextEventDeadline());
+        }
+        if (waitResult == PErrorCode::TIMEDOUT) {
+            set_last_error(waitResult);
+        }
     } CRITICAL_END;
     m_Mutex.Lock();
     return result;
@@ -1121,7 +1122,7 @@ bool USBHost::PopEvent(USBHostEvent& event)
 
 void USBHost::DiscardPendingURBState(size_t pipeIndex)
 {
-    uint32_t&       pending = m_PendingURBMasks[pipeIndex / PIPES_PER_MASK];
+    uint32_t&       pending = m_PendingURBMasks[GetPipeMaskIndex(pipeIndex)];
     const uint32_t  pipeBit = GetPipeBit(pipeIndex);
     if ((pending & pipeBit) != 0)
     {
@@ -1135,7 +1136,7 @@ void USBHost::DiscardPendingURBState(size_t pipeIndex)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBHost::PopPendingURBStateChanged(USBHostEvent& event)
+inline bool USBHost::PopPendingURBStateChanged(USBHostEvent& event)
 {
     for (size_t wordIndex = 0; wordIndex < m_PendingURBMasks.size(); ++wordIndex)
     {
@@ -1146,7 +1147,7 @@ bool USBHost::PopPendingURBStateChanged(USBHostEvent& event)
             USBHostPipeData&    pipe        = m_Pipes[pipeIndex];
 
             pending &= pending - 1;
-            event = USBHostEvent(USBHostEventID::URBStateChanged);
+            event.EventID = USBHostEventID::URBStateChanged;
             event.PipeIndex = static_cast<uint16_t>(pipeIndex);
             event.TransferLength = pipe.PendingIRQTransferLength;
             event.SubmissionGeneration = pipe.PendingIRQSubmissionGeneration;
@@ -1164,11 +1165,14 @@ bool USBHost::PopPendingURBStateChanged(USBHostEvent& event)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-TimeValNanos USBHost::GetNextEventDeadline() const
+inline TimeValNanos USBHost::GetNextEventDeadline() const
 {
-    return std::min(m_ClassDriverDeadline, std::min(m_ControlHandler.GetRequestDeadline(), m_RootPortInitializationDeadline));
+    const TimeValNanos hostDeadline = std::min(m_ClassDriverDeadline, m_RootPortInitializationDeadline);
+    return std::min(hostDeadline, m_ControlHandler.GetRequestDeadline());
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
 void USBHost::HandleClassDriverDeadlines(TimeValNanos currentTime)
@@ -1322,7 +1326,7 @@ void USBHost::Reset()
     m_Enumerator.Reset();
     m_HubHandler.Reset();
     m_Pipes.clear();
-    m_PendingURBMasks.clear();
+    m_PendingURBMasks.fill(0);
     m_Devices.clear();
 }
 
@@ -1672,6 +1676,10 @@ void USBHost::HandleURBStateChanged(USB_PipeIndex pipeIndex, USB_URBState urbSta
     }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 bool USBHost::IRQDeviceConnected()
 {
     const bool clearPendingEvents = !m_PortEnabled;
@@ -1738,7 +1746,7 @@ void USBHost::IRQPipeURBStateChanged(USB_PipeIndex pipeIndex, USB_URBState urbSt
             pipe->PendingIRQTransferLength = length;
             pipe->PendingIRQSubmissionGeneration = submissionGeneration;
             pipe->PendingIRQURBState = urbState;
-            m_PendingURBMasks[pipeIndex / PIPES_PER_MASK] |= GetPipeBit(pipeIndex);
+            m_PendingURBMasks[GetPipeMaskIndex(pipeIndex)] |= GetPipeBit(pipeIndex);
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
             ++pipe->Diagnostics.PendingIRQStoredCount;
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS

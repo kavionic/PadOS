@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <concepts>
+#include <functional>
 #include <limits>
 #include <time.h>
 #include <sys/pados_types.h>
@@ -72,74 +74,32 @@ struct TimeValue
     template<typename VALUE_T, uint64_t VALUE_TICKS_PER_SECOND>
     constexpr bool operator==(const TimeValue<VALUE_T, VALUE_TICKS_PER_SECOND>& rhs) const
     {
-        if (IsInfinit() || rhs.IsInfinit()) {
-            return IsInfinit() == rhs.IsInfinit();
-        }
-        if constexpr (rhs.TicksPerSecond > TicksPerSecond) {
-            return m_Value * (rhs.TicksPerSecond / TicksPerSecond) == rhs.AsNative();
-        } else {
-            return m_Value == rhs.AsNative() * (TicksPerSecond / rhs.TicksPerSecond);
-        }
+        return Compare(rhs, std::equal_to<>{});
     }
     template<typename VALUE_T, uint64_t VALUE_TICKS_PER_SECOND>
     constexpr bool operator!=(const TimeValue<VALUE_T, VALUE_TICKS_PER_SECOND>& rhs) const
     {
-        if (IsInfinit() || rhs.IsInfinit()) {
-            return IsInfinit() != rhs.IsInfinit();
-        }
-        if constexpr (rhs.TicksPerSecond > TicksPerSecond) {
-            return m_Value * (rhs.TicksPerSecond / TicksPerSecond) != rhs.AsNative();
-        } else {
-            return m_Value != rhs.AsNative() * (TicksPerSecond / rhs.TicksPerSecond);
-        }
+        return Compare(rhs, std::not_equal_to<>{});
     }
     template<typename VALUE_T, uint64_t VALUE_TICKS_PER_SECOND>
     constexpr bool operator>(const TimeValue<VALUE_T, VALUE_TICKS_PER_SECOND>& rhs) const
     {
-        if (IsInfinit() || rhs.IsInfinit()) {
-            return IsInfinit() > rhs.IsInfinit();
-        }
-        if constexpr (rhs.TicksPerSecond > TicksPerSecond) {
-            return m_Value * (rhs.TicksPerSecond / TicksPerSecond) > rhs.AsNative();
-        } else {
-            return m_Value > rhs.AsNative() * (TicksPerSecond / rhs.TicksPerSecond);
-        }
+        return Compare(rhs, std::greater<>{});
     }
     template<typename VALUE_T, uint64_t VALUE_TICKS_PER_SECOND>
     constexpr bool operator<(const TimeValue<VALUE_T, VALUE_TICKS_PER_SECOND>& rhs) const
     {
-        if (IsInfinit() || rhs.IsInfinit()) {
-            return IsInfinit() < rhs.IsInfinit();
-        }
-        if constexpr (rhs.TicksPerSecond > TicksPerSecond) {
-            return m_Value * (rhs.TicksPerSecond / TicksPerSecond) < rhs.AsNative();
-        } else {
-            return m_Value < rhs.AsNative()* (TicksPerSecond / rhs.TicksPerSecond);
-        }
+        return Compare(rhs, std::less<>{});
     }
     template<typename VALUE_T, uint64_t VALUE_TICKS_PER_SECOND>
     constexpr bool operator>=(const TimeValue<VALUE_T, VALUE_TICKS_PER_SECOND>& rhs) const
     {
-        if (IsInfinit() || rhs.IsInfinit()) {
-            return IsInfinit() >= rhs.IsInfinit();
-        }
-        if constexpr (rhs.TicksPerSecond > TicksPerSecond) {
-            return m_Value * (rhs.TicksPerSecond / TicksPerSecond) >= rhs.AsNative();
-        } else {
-            return m_Value >= rhs.AsNative() * (TicksPerSecond / rhs.TicksPerSecond);
-        }
+        return Compare(rhs, std::greater_equal<>{});
     }
     template<typename VALUE_T, uint64_t VALUE_TICKS_PER_SECOND>
     constexpr bool operator<=(const TimeValue<VALUE_T, VALUE_TICKS_PER_SECOND>& rhs) const
     {
-        if (IsInfinit() || rhs.IsInfinit()) {
-            return IsInfinit() <= rhs.IsInfinit();
-        }
-        if constexpr (rhs.TicksPerSecond > TicksPerSecond) {
-            return m_Value * (rhs.TicksPerSecond / TicksPerSecond) <= rhs.AsNative();
-        } else {
-            return m_Value <= rhs.AsNative() * (TicksPerSecond / rhs.TicksPerSecond);
-        }
+        return Compare(rhs, std::less_equal<>{});
     }
 
     // Arithmetic operators:
@@ -221,6 +181,21 @@ struct TimeValue
 
 private:
     explicit constexpr TimeValue(T value) : m_Value(value) {}
+
+    template<typename TOther, typename TCompare>
+    constexpr bool Compare(const TOther& rhs, TCompare compare) const
+    {
+        // Identical integer time types share a scale and use the largest tick value for infinity.
+        if constexpr (std::integral<T> && std::same_as<TimeValue, TOther>) {
+            return compare(m_Value, rhs.AsNative());
+        } else if (IsInfinit() || rhs.IsInfinit()) {
+            return compare(IsInfinit(), rhs.IsInfinit());
+        } else if constexpr (TOther::TicksPerSecond > TicksPerSecond) {
+            return compare(m_Value * (TOther::TicksPerSecond / TicksPerSecond), rhs.AsNative());
+        } else {
+            return compare(m_Value, rhs.AsNative() * (TicksPerSecond / TOther::TicksPerSecond));
+        }
+    }
 
     T m_Value;
 };

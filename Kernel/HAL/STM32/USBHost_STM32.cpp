@@ -32,6 +32,7 @@ namespace kernel
 // Shutdown does not quiesce DMA or unregister IRQ callbacks, so published sets are never freed.
 static uint8_t (*g_USBHostSTM32DMABounceBufferSets[2])[USBHost_STM32::DMA_BOUNCE_BUFFER_SIZE] = {};
 static_assert((USBHost_STM32::DMA_BOUNCE_BUFFER_SIZE % __SCB_DCACHE_LINE_SIZE) == 0);
+static_assert(USBHost_STM32::CHANNEL_COUNT <= USBConfig::MAX_HOST_PIPES);
 
 static bool IsUSBHostSTM32NonSplitPeriodicDMAChannel(const USB_OTG_HostChannelTypeDef& channelRegs)
 {

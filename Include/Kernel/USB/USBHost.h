@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdlib>
 #include <limits>
 #include <memory>
@@ -37,6 +38,14 @@ namespace kernel
 {
 class USBDriver;
 class USBClassDriverHost;
+
+namespace USBConfig
+{
+#if defined(STM32H7)
+// Upper bound per host controller. Each driver reports its own pipe count.
+inline constexpr size_t MAX_HOST_PIPES = 32;
+#endif
+}
 
 using USB_TransactionCallback = std::function<void(USB_PipeIndex pipeIndex, USB_URBState urbState, size_t transactionLength)>;
 using USBHostReceiveBuffer = std::unique_ptr<uint8_t[], decltype(&std::free)>;
@@ -242,17 +251,19 @@ private:
     static constexpr TimeValNanos DEVICE_ATTACH_TIMEOUT   = TimeValNanos::FromSeconds(1.0);
     static constexpr TimeValNanos ENUMERATION_START_DELAY = TimeValNanos::FromMilliseconds(100);
 
-    static constexpr size_t PIPES_PER_MASK = std::numeric_limits<uint32_t>::digits;
+    static constexpr size_t PIPES_PER_MASK  = std::numeric_limits<uint32_t>::digits;
+    static constexpr size_t PIPE_MASK_COUNT = (USBConfig::MAX_HOST_PIPES + PIPES_PER_MASK - 1) / PIPES_PER_MASK;
 
-    static constexpr uint32_t GetPipeBit(size_t pipeIndex) { return 0x01u << (pipeIndex % PIPES_PER_MASK); }
+    static constexpr size_t     GetPipeMaskIndex(size_t pipeIndex) { return (PIPE_MASK_COUNT == 1) ? 0 : pipeIndex / PIPES_PER_MASK; }
+    static constexpr uint32_t   GetPipeBit(size_t pipeIndex) { return 0x01u << (pipeIndex % PIPES_PER_MASK); }
 
     static bool         IsTerminalURBState(USB_URBState urbState);
     bool                PushEvent(USBHostEventID eventID, bool clearQueue = false);
     bool                PushEvent(const USBHostEvent& event, bool clearQueue = false);
     bool                PopEvent(USBHostEvent& event);
     void                DiscardPendingURBState(size_t pipeIndex);
-    bool                PopPendingURBStateChanged(USBHostEvent& event);
-    TimeValNanos        GetNextEventDeadline() const;
+    inline bool         PopPendingURBStateChanged(USBHostEvent& event);
+    inline TimeValNanos GetNextEventDeadline() const;
     void                HandleClassDriverDeadlines(TimeValNanos currentTime);
 
     void                SetRootPortInitializationDeadline(RootPortInitializationState state, TimeValNanos delay);
@@ -309,7 +320,7 @@ private:
     std::vector<USBClassDriverHost*>        m_DeadlineDrivers;
     std::vector<USBHostPipeData>            m_Pipes;
     // A pipe's pending IRQ fields are valid only while its bit is set.
-    std::vector<uint32_t>                   m_PendingURBMasks;
+    std::array<uint32_t, PIPE_MASK_COUNT>   m_PendingURBMasks = {};
 
     // Cache the earliest class deadline before entering the IRQ-disabled wait.
     TimeValNanos m_ClassDriverDeadline = TimeValNanos::infinit;

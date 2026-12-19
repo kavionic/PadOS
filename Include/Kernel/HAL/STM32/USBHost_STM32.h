@@ -188,6 +188,7 @@ private:
     void    PrepareInterruptInPacket(USB_PipeIndex pipeIndex);
     void    StartTransfer(USB_PipeIndex pipeIndex);
     void    StartPreparedTransfer(USB_PipeIndex pipeIndex);
+    void    ScheduleRetry(USB_PipeIndex pipeIndex, uint16_t frames);
     void    RetryTransfer(USB_PipeIndex pipeIndex);
 
     bool FinishDMATransfer(USB_PipeIndex pipeIndex, bool commitTransfer, bool transferComplete, bool* madeProgress);
@@ -199,10 +200,11 @@ private:
 
     static IRQResult IRQCallback(IRQn_Type irq, void* userData);
 
-    IRQResult HandleIRQ();
-    void HandleChannelInIRQ(USB_PipeIndex pipeIndex);
-    void HandleChannelOutIRQ(USB_PipeIndex pipeIndex);
-    void HandlePortIRQ();
+    IRQResult   HandleIRQ();
+    void        HandleChannelInIRQ(USB_PipeIndex pipeIndex);
+    void        HandleChannelInExceptions(USB_PipeIndex pipeIndex, uint32_t interrupts);
+    void        HandleChannelOutIRQ(USB_PipeIndex pipeIndex);
+    void        HandlePortIRQ();
 
 
     USB_STM32*                  m_Driver = nullptr;
@@ -222,6 +224,9 @@ private:
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
     KConditionVariable          m_ChannelHaltCondition;
     bool                        m_RecoveryPending = false;
+
+    // Channels with a deferred retry or a cancellation waiting for hardware to halt.
+    uint32_t m_PendingSOFChannels = 0;
 };
 
 

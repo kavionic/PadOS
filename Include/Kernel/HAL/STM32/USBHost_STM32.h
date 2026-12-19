@@ -73,7 +73,9 @@ struct USBHostChannelData
     USB_RequestDirection        Direction;                      // Endpoint direction.
     USB_Speed                   Speed;                          // USB Host Channel speed.
     USB_TransferType            EndpointType;                   // Endpoint Type.
+    USB_BounceBufferMode        BounceBufferMode = USB_BounceBufferMode::Auto;
     uint16_t                    MaxPacketSize;                  // Endpoint Max packet size.
+    uint16_t                    PacketCacheLength;              // Cache maintenance extent of one maximum-size packet.
     uint16_t                    MaxDMAPacketCount;              // Maximum packets in one direct DMA submission.
     uint16_t                    BounceDMAPacketCount;           // Maximum packets in one bounce-buffer DMA submission.
     uint16_t                    InitialDataPID;                 // Initial data PID.
@@ -90,6 +92,7 @@ struct USBHostChannelData
     bool                        TransferActive = false;         // True while the current transfer may be continued internally.
     bool                        DMATransferActive = false;      // True while HCDMA owns the current DMA buffer.
     bool                        DMAUsesBounceBuffer = false;    // True when the current DMA transfer uses the staging buffer.
+    bool                        SinglePacketInterruptIn = false;
     bool                        ShortPacketReceived = false;    // True after a DMA IN transfer terminates with a short packet.
     bool                        CancelHaltPending = false;      // True while a synchronous cancellation waits for channel halt.
     bool                        StartOnNextSOF = false;         // Deferred start for frame-sensitive transfers.
@@ -182,6 +185,7 @@ private:
     static uint32_t GetPreparedHCTSIZ(const USBHostChannelData& channel);
 
     void    PrepareDMATransfer(USB_PipeIndex pipeIndex);
+    void    PrepareInterruptInPacket(USB_PipeIndex pipeIndex);
     void    StartTransfer(USB_PipeIndex pipeIndex);
     void    StartPreparedTransfer(USB_PipeIndex pipeIndex);
     void    RetryTransfer(USB_PipeIndex pipeIndex);

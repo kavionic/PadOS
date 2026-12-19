@@ -10,9 +10,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <Ptr/PtrTarget.h>
 #include <Kernel/USB/USBCommon.h>
 #include <Kernel/USB/USBProtocolHID.h>
+#include <Ptr/PtrTarget.h>
+#include <System/TimeValue.h>
 
 namespace kernel
 {
@@ -45,9 +46,13 @@ public:
     explicit USBHIDDriver(USBHostHIDInterface& hidInterface);
     virtual ~USBHIDDriver() override;
 
-    virtual void Startup() {}
-    virtual void Close() {}
-    virtual void HandleReport(const uint8_t* report, size_t length) = 0;
+    virtual void    Startup() {}
+    virtual void    Close() {}
+    virtual void    HandleReport(const uint8_t* report, size_t length) = 0;
+
+    // The host thread serializes one-shot deadlines with report handling.
+    // The driver may request another deadline from the callback.
+    virtual void HandleDeadline(TimeValNanos) {}
 
 protected:
     USBHostHIDInterface& GetHIDInterface() const { return m_HIDInterface; }

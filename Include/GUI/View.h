@@ -463,15 +463,20 @@ private:
 
     enum class UpdatePositionNotifyServer { Never, Always, IfChanged };
     using PointerEventPath = std::vector<Ptr<PView>>;
+    using PointerEventPathSpan = std::span<const Ptr<PView>>;
 
     void UpdatePosition(UpdatePositionNotifyServer notifyMode);
 
-    Ptr<PView> FindPointerTarget(const PPoint& position);
-    void BuildPointerEventPath(PointerEventPath& path);
-    static void DispatchPointerBoundaryEvents(const PPointerEvent& pointerEvent, const PointerEventPath& previousPath, const PointerEventPath& targetPath);
+    Ptr<PView>          FindPointerTarget(const PPoint& position);
+    PointerEventPath    BuildPointerEventPath();
+
+    static void DispatchPointerBoundaryEvents(const PPointerEvent& pointerEvent, PointerEventPathSpan previousPath, PointerEventPathSpan targetPath);
+
     void HandlePointerDown(const PPointerEvent& pointerEvent, Ptr<PView> targetView);
-    void DispatchPointerEvent(const PPointerEvent& pointerEvent);
-    void DispatchPointerEvent(const PPointerEvent& pointerEvent, const PointerEventPath& path, bool bubbles);
+
+    void    DispatchPointerEvent(const PPointerEvent& pointerEvent);
+    void    DispatchPointerEvent(const PPointerEvent& pointerEvent, PointerEventPathSpan path, bool bubbles);
+
     void DispatchPointerEventPhase(PPointerEvent& pointerEvent, PEventPhase phase);
     void DispatchPointerDown(PPointerID pointerID, const PPointerEvent& pointerEvent, PEventPhase phase);
     void DispatchPointerUp(PPointerID pointerID, const PPointerEvent& pointerEvent, PEventPhase phase);

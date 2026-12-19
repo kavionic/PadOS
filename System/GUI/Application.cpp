@@ -801,6 +801,25 @@ void PApplication::RegisterWindowManager()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+
+PApplication::PointerPath::PointerPath(PView& target) : Views(target.BuildPointerEventPath())
+{
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+bool PApplication::PointerPath::MatchesHierarchy() const
+{
+    for (size_t i = 1; i < Views.size(); ++i)
+    {
+        if (Views[i - 1]->m_Parent != Views[i]) {
+            return false;
+        }
+    }
+    return Views.back()->m_Parent == nullptr;
+}
+
+///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -889,9 +908,8 @@ void PApplication::RemoveViewFromPointerState(Ptr<PView> view)
     std::vector<PPointerID> capturesToRelease;
     for (auto& [pointerID, pointerState] : m_PointerStateMap)
     {
-        if (pointerState.DeliveryRootView == view
-            || std::find(pointerState.EffectivePath.begin(), pointerState.EffectivePath.end(), view)
-                != pointerState.EffectivePath.end())
+        const Ptr<const PointerPath>& path = pointerState.EffectivePath;
+        if (pointerState.DeliveryRootView == view || (path != nullptr && std::ranges::find(path->Views, view) != path->Views.end()))
         {
             pointerRoutesToClear.push_back(pointerID);
         }
@@ -1346,7 +1364,7 @@ void PApplication::EraseInactivePointerState(PPointerID pointerID)
 {
     auto iterator = m_PointerStateMap.find(pointerID);
     if (iterator != m_PointerStateMap.end() && !iterator->second.LastEvent.SupportsHover
-        && iterator->second.EffectivePath.empty() && iterator->second.Capture.View == nullptr) {
+        && iterator->second.EffectivePath == nullptr && iterator->second.Capture.View == nullptr) {
         m_PointerStateMap.erase(iterator);
     }
 }
@@ -2044,7 +2062,7 @@ bool PApplication::HasConfirmedPointerCapture(PPointerID pointerID) const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<PView> PApplication::UpdateEffectivePointerPath(Ptr<PView> deliveryRootView, const PPointerEvent& pointerEvent)
+Ptr<const PApplication::PointerPath> PApplication::UpdateEffectivePointerPath(Ptr<PView> deliveryRootView, const PPointerEvent& pointerEvent)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
@@ -2059,18 +2077,27 @@ Ptr<PView> PApplication::UpdateEffectivePointerPath(Ptr<PView> deliveryRootView,
         targetView = deliveryRootView->FindPointerTarget(position);
     }
 
-    PView::PointerEventPath targetPath;
-    if (targetView != nullptr) {
-        targetView->BuildPointerEventPath(targetPath);
+    if (targetView == nullptr && pointerState.EffectivePath == nullptr) {
+        return nullptr;
+    }
+    if (pointerState.EffectivePath != nullptr && pointerState.EffectivePath->Views.front() == targetView && pointerState.EffectivePath->MatchesHierarchy()) {
+        return pointerState.EffectivePath;
     }
 
-    PView::PointerEventPath previousPath = std::move(pointerState.EffectivePath);
-    pointerState.EffectivePath = targetPath;
+    // Boundary handlers can change capture and replace the effective path during dispatch.
+    const Ptr<const PointerPath>    targetPath      = (targetView != nullptr) ? ptr_new<PointerPath>(*targetView) : nullptr;
+    const Ptr<const PointerPath>    previousPath    = std::exchange(pointerState.EffectivePath, targetPath);
 
-    if (previousPath != targetPath) {
-        PView::DispatchPointerBoundaryEvents(pointerEvent, previousPath, targetPath);
+    PView::DispatchPointerBoundaryEvents(
+        pointerEvent,
+        (previousPath != nullptr) ? previousPath->Views : PView::PointerEventPathSpan{},
+        (targetPath != nullptr) ? targetPath->Views : PView::PointerEventPathSpan{});
+
+    // Deliver the event to the original target through its current ancestors.
+    if (targetPath != nullptr && !targetPath->MatchesHierarchy()) {
+        return ptr_new<PointerPath>(*targetView);
     }
-    return targetView;
+    return targetPath;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -2084,10 +2111,11 @@ void PApplication::ClearEffectivePointerPath(PPointerID pointerID, const PPointe
     auto iterator = m_PointerStateMap.find(pointerID);
     if (iterator != m_PointerStateMap.end())
     {
-        PView::PointerEventPath previousPath = std::move(iterator->second.EffectivePath);
+        const Ptr<const PointerPath> previousPath = std::move(iterator->second.EffectivePath);
         iterator->second.DeliveryRootView = nullptr;
-        iterator->second.EffectivePath.clear();
-        PView::DispatchPointerBoundaryEvents(pointerEvent, previousPath, PView::PointerEventPath());
+        if (previousPath != nullptr) {
+            PView::DispatchPointerBoundaryEvents(pointerEvent, previousPath->Views, {});
+        }
         EraseInactivePointerState(pointerID);
     }
 }

@@ -1498,7 +1498,10 @@ void PView::HandlePointerEvent(const PPointerEvent& pointerEvent)
         return;
     }
 
-    Ptr<PView> targetView = app->UpdateEffectivePointerPath(ptr_tmp_cast(this), pointerEvent);
+    const Ptr<const PApplication::PointerPath> path = app->UpdateEffectivePointerPath(ptr_tmp_cast(this), pointerEvent);
+    if (path == nullptr) {
+        return;
+    }
 
     switch (pointerEvent.EventType)
     {
@@ -1506,7 +1509,7 @@ void PView::HandlePointerEvent(const PPointerEvent& pointerEvent)
             break;
 
         case PPointerEventType::Down:
-            HandlePointerDown(pointerEvent, targetView);
+            HandlePointerDown(pointerEvent, path->Views.front());
             break;
 
         case PPointerEventType::Up:
@@ -1515,9 +1518,7 @@ void PView::HandlePointerEvent(const PPointerEvent& pointerEvent)
         case PPointerEventType::Cancel:
         case PPointerEventType::LongPress:
         case PPointerEventType::Tap:
-            if (targetView != nullptr) {
-                targetView->DispatchPointerEvent(pointerEvent);
-            }
+            path->Views.front()->DispatchPointerEvent(pointerEvent, path->Views, true);
             break;
 
         case PPointerEventType::Enter:
@@ -2655,19 +2656,20 @@ Ptr<PView> PView::FindPointerTarget(const PPoint& position)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PView::BuildPointerEventPath(PointerEventPath& path)
+PView::PointerEventPath PView::BuildPointerEventPath()
 {
-    path.clear();
+    PointerEventPath path;
     for (Ptr<PView> view = ptr_tmp_cast(this); view != nullptr; view = view->GetParent()) {
         path.push_back(view);
     }
+    return path;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PView::DispatchPointerBoundaryEvents(const PPointerEvent& pointerEvent, const PointerEventPath& previousPath, const PointerEventPath& targetPath)
+void PView::DispatchPointerBoundaryEvents(const PPointerEvent& pointerEvent, PointerEventPathSpan previousPath, PointerEventPathSpan targetPath)
 {
     // Paths are ordered from target to root, so the common suffix contains
     // ancestors that the pointer did not leave or enter.
@@ -2694,8 +2696,8 @@ void PView::DispatchPointerBoundaryEvents(const PPointerEvent& pointerEvent, con
     {
         for (size_t index = 0; index < exitedViewCount; ++index)
         {
-            PointerEventPath leavePath(previousPath.begin() + index, previousPath.end());
-            PPointerEvent leaveEvent = pointerEvent;
+            const PointerEventPathSpan  leavePath   = previousPath.subspan(index);
+            PPointerEvent               leaveEvent  = pointerEvent;
             leaveEvent.EventType = PPointerEventType::Leave;
             leavePath.front()->DispatchPointerEvent(leaveEvent, leavePath, false);
         }
@@ -2712,8 +2714,8 @@ void PView::DispatchPointerBoundaryEvents(const PPointerEvent& pointerEvent, con
     {
         for (size_t index = enteredViewCount; index > 0; --index)
         {
-            PointerEventPath enterPath(targetPath.begin() + index - 1, targetPath.end());
-            PPointerEvent enterEvent = pointerEvent;
+            const PointerEventPathSpan  enterPath   = targetPath.subspan(index - 1);
+            PPointerEvent               enterEvent  = pointerEvent;
             enterEvent.EventType = PPointerEventType::Enter;
             enterPath.front()->DispatchPointerEvent(enterEvent, enterPath, false);
         }
@@ -2726,16 +2728,14 @@ void PView::DispatchPointerBoundaryEvents(const PPointerEvent& pointerEvent, con
 
 void PView::DispatchPointerEvent(const PPointerEvent& pointerEvent)
 {
-    PointerEventPath path;
-    BuildPointerEventPath(path);
-    DispatchPointerEvent(pointerEvent, path, true);
+    DispatchPointerEvent(pointerEvent, BuildPointerEventPath(), true);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PView::DispatchPointerEvent(const PPointerEvent& pointerEvent, const PointerEventPath& path, bool bubbles)
+void PView::DispatchPointerEvent(const PPointerEvent& pointerEvent, PointerEventPathSpan path, bool bubbles)
 {
     if (path.empty()) {
         return;
@@ -2743,20 +2743,16 @@ void PView::DispatchPointerEvent(const PPointerEvent& pointerEvent, const Pointe
 
     PPointerEvent dispatchedEvent = pointerEvent;
 
-    for (size_t index = path.size(); index > 1; --index)
-    {
-        Ptr<PView> view = path[index - 1];
-        view->DispatchPointerEventPhase(dispatchedEvent, PEventPhase::Capture);
+    for (size_t index = path.size(); index > 1; --index) {
+        path[index - 1]->DispatchPointerEventPhase(dispatchedEvent, PEventPhase::Capture);
     }
 
     path.front()->DispatchPointerEventPhase(dispatchedEvent, PEventPhase::Target);
 
     if (bubbles)
     {
-        for (size_t index = 1; index < path.size(); ++index)
-        {
-            Ptr<PView> view = path[index];
-            view->DispatchPointerEventPhase(dispatchedEvent, PEventPhase::Bubble);
+        for (size_t index = 1; index < path.size(); ++index) {
+            path[index]->DispatchPointerEventPhase(dispatchedEvent, PEventPhase::Bubble);
         }
     }
 }

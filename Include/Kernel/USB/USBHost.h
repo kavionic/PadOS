@@ -9,7 +9,9 @@
 
 #pragma once
 
+#include <cstdlib>
 #include <limits>
+#include <memory>
 #include <vector>
 
 #include <stdint.h>
@@ -37,6 +39,7 @@ class USBDriver;
 class USBClassDriverHost;
 
 using USB_TransactionCallback = std::function<void(USB_PipeIndex pipeIndex, USB_URBState urbState, size_t transactionLength)>;
+using USBHostReceiveBuffer = std::unique_ptr<uint8_t[], decltype(&std::free)>;
 
 enum class USBH_InitialTransactionPID : uint8_t
 {
@@ -185,6 +188,10 @@ public:
     bool            GetPipeDebugEntryLabel(uint8_t deviceAddress, uint8_t endpointAddr, size_t entryIndex, PString* outLabel) const;
     bool            GetPipeDebugEntryValue(uint8_t deviceAddress, uint8_t endpointAddr, size_t entryIndex, PString* outValue) const;
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
+
+    // The returned capacity includes cache padding. Submit only the requested payload length.
+    static USBHostReceiveBuffer AllocateReceiveBuffer(size_t length, size_t& receiveCapacity);
+
     // receiveCapacity follows USB_TransferSegment::ReceiveCapacity; ignored for transmit.
     bool            SubmitURB(USB_PipeIndex pipeIndex, USB_RequestDirection direction,
         USB_TransferType enpointType, USBH_InitialTransactionPID initialPID, void* buffer, size_t length,
@@ -199,6 +206,7 @@ public:
     bool            BulkSendVectorData(USB_PipeIndex pipeIndex, const USB_TransferSegment* segments, size_t segmentCount, size_t length, USB_TransactionCallback&& callback);
     bool            BulkReceiveVectorData(USB_PipeIndex pipeIndex, const USB_TransferSegment* segments, size_t segmentCount, size_t length, USB_TransactionCallback&& callback);
     bool            InterruptReceiveData(USB_PipeIndex pipeIndex, void* buffer, size_t length, USB_TransactionCallback&& callback);
+    bool            InterruptReceiveData(USB_PipeIndex pipeIndex, const USB_TransferSegment& segment, USB_TransactionCallback&& callback);
     bool            InterruptSendData(USB_PipeIndex pipeIndex, void* buffer, size_t length, USB_TransactionCallback&& callback);
     bool            IsochronousReceiveData(USB_PipeIndex pipeIndex, void* buffer, size_t length, USB_TransactionCallback&& callback);
     bool            IsochronousSendData(USB_PipeIndex pipeIndex, void* buffer, size_t length, USB_TransactionCallback&& callback);

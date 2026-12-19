@@ -122,13 +122,7 @@ bool USBDevice_STM32::Setup(USB_STM32* driver, USB_OTG_ID portID, bool enableVBu
         kernel_log<PLogSeverity::ERROR>(LogCategoryUSBDevice, "Failed to allocate USB device DMA bounce buffers.");
         return false;
     }
-    if (!USB_STM32::IsDirectDMAReceiveBuffer(m_DMABounceBuffers, dmaBufferAllocationSize))
-    {
-        kernel_log<PLogSeverity::ERROR>(LogCategoryUSBDevice, "USB device DMA bounce buffers are not DMA accessible.");
-        free(m_DMABounceBuffers);
-        m_DMABounceBuffers = nullptr;
-        return false;
-    }
+    kassert(USB_STM32::IsDirectDMAReceiveBuffer(m_DMABounceBuffers, dmaBufferAllocationSize));
 
     m_Device = reinterpret_cast<USB_OTG_DeviceTypeDef*>(reinterpret_cast<uint8_t*>(m_Port) + USB_OTG_DEVICE_BASE);
     m_OutEndpoints = reinterpret_cast<USB_OTG_OUTEndpointTypeDef*>(reinterpret_cast<uint8_t*>(m_Port) + USB_OTG_OUT_ENDPOINT_BASE);

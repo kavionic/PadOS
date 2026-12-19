@@ -330,12 +330,7 @@ bool USBHost_STM32::Setup(USB_STM32* driver, USB_OTG_ID portID, bool enableVBusS
             kernel_log<PLogSeverity::ERROR>(LogCategoryUSBHost, "Failed to allocate USB host DMA bounce buffers.");
             return false;
         }
-        if (!USB_STM32::IsDirectDMAReceiveBuffer(allocation, allocationSize))
-        {
-            kernel_log<PLogSeverity::ERROR>(LogCategoryUSBHost, "USB host DMA bounce buffers are not DMA accessible.");
-            free(allocation);
-            return false;
-        }
+        kassert(USB_STM32::IsDirectDMAReceiveBuffer(allocation, allocationSize));
         dmaBuffers = allocation;
     }
     m_DMABounceBuffers = dmaBuffers;
@@ -632,21 +627,26 @@ bool USBHost_STM32::SubmitRequest(USB_PipeIndex pipeIndex, USB_RequestDirection 
     }
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
 
-    if (direction == USB_RequestDirection::DEVICE_TO_HOST)
+    USBHostChannelData& channel = m_ChannelStates[pipeIndex];
+    if (channel.CancelHaltPending || channel.DMATransferActive) {
+        return false;
+    }
+
+    const bool singlePacketInterruptIn = endpointType == USB_TransferType::INTERRUPT && direction == USB_RequestDirection::DEVICE_TO_HOST
+        && segmentCount == 1 && length == channel.MaxPacketSize;
+    if (direction == USB_RequestDirection::DEVICE_TO_HOST && length != 0)
     {
         size_t remainingLength = length;
-        for (size_t i = 0; i < segmentCount && remainingLength != 0; ++i)
+        for (size_t i = 0; i < segmentCount; ++i)
         {
             if (segments[i].ReceiveCapacity != 0 && segments[i].ReceiveCapacity < segments[i].Length) {
                 return false;
             }
-            remainingLength -= std::min(remainingLength, segments[i].Length);
+            if (segments[i].Length >= remainingLength) {
+                break;
+            }
+            remainingLength -= segments[i].Length;
         }
-    }
-
-    USBHostChannelData& channel = m_ChannelStates[pipeIndex];
-    if (channel.CancelHaltPending || channel.DMATransferActive) {
-        return false;
     }
 #if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
     ++channel.Diagnostics.SubmitRequestCount;
@@ -702,6 +702,7 @@ bool USBHost_STM32::SubmitRequest(USB_PipeIndex pipeIndex, USB_RequestDirection 
     channel.TransferDataLength      = 0;
     channel.RequestedTransferLength = length;
     channel.ReceiveCapacity         = (segmentCount == 1) ? segments[0].ReceiveCapacity : 0;
+    channel.BounceBufferMode        = segments[0].BounceBufferMode;
     channel.URBState                = USB_URBState::Idle;
     channel.PendingHaltURBState     = USB_URBState::Idle;
     channel.BytesTransferred        = 0;
@@ -718,6 +719,7 @@ bool USBHost_STM32::SubmitRequest(USB_PipeIndex pipeIndex, USB_RequestDirection 
     channel.StartOnNextSOF          = false;
     channel.RetryFrames             = 0;
     channel.ChannelState            = USB_HostChannelState::IDLE;
+    channel.SinglePacketInterruptIn = singlePacketInterruptIn;
 
     StartTransfer(pipeIndex);
     return true;
@@ -1077,6 +1079,7 @@ bool USBHost_STM32::SetupPipe(
     channel.Diagnostics = USBHostChannelDiagnostics();
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
     channel.MaxPacketSize        = static_cast<uint16_t>(maxPacketSize);
+    channel.PacketCacheLength    = static_cast<uint16_t>(align_up(maxPacketSize, __SCB_DCACHE_LINE_SIZE));
     channel.MaxDMAPacketCount    = static_cast<uint16_t>(
         std::min(hardwareMaxPacketCount, hardwareMaxTransferSize / maxPacketSize));
     channel.BounceDMAPacketCount = static_cast<uint16_t>(
@@ -1189,17 +1192,19 @@ void USBHost_STM32::PrepareDMATransfer(USB_PipeIndex pipeIndex)
 
     const size_t remainingLength = channel.RequestedTransferLength - channel.BytesTransferred;
 
-    uint8_t* transferBuffer = m_DMABounceBuffers[pipeIndex];
-    size_t segmentRemainingLength = 0;
-    size_t remainingCapacity = 0;
+    uint8_t*                transferBuffer          = m_DMABounceBuffers[pipeIndex];
+    size_t                  segmentRemainingLength  = 0;
+    size_t                  remainingCapacity       = 0;
+    size_t                  segmentOffset           = channel.BytesTransferred;
+    USB_BounceBufferMode    bounceBufferMode        = channel.BounceBufferMode;
     if (remainingLength != 0)
     {
         if (channel.TransferSegments != nullptr)
         {
             const USB_TransferSegment& segment = channel.TransferSegments[channel.TransferSegmentIndex];
             transferBuffer = channel.TransferBuffer;
-            const size_t segmentOffset
-                = reinterpret_cast<uintptr_t>(transferBuffer) - reinterpret_cast<uintptr_t>(segment.Buffer);
+            segmentOffset = reinterpret_cast<uintptr_t>(transferBuffer) - reinterpret_cast<uintptr_t>(segment.Buffer);
+            bounceBufferMode = segment.BounceBufferMode;
             segmentRemainingLength = segment.Length - segmentOffset;
             remainingCapacity = (segment.ReceiveCapacity > segmentOffset) ? segment.ReceiveCapacity - segmentOffset : 0;
         }
@@ -1217,14 +1222,42 @@ void USBHost_STM32::PrepareDMATransfer(USB_PipeIndex pipeIndex)
     if (availableLength != 0) {
         requestedPacketCount = 1 + (availableLength - 1) / channel.MaxPacketSize;
     }
-    const bool receive = channel.Direction == USB_RequestDirection::DEVICE_TO_HOST;
-    size_t directDataLength = std::min(availableLength, static_cast<size_t>(channel.MaxDMAPacketCount) * channel.MaxPacketSize);
-    if (receive) {
-        directDataLength = USB_STM32::GetDirectDMAReceiveLength(
-            transferBuffer, directDataLength, channel.MaxPacketSize, remainingCapacity);
+    // Only the original segment base has the caller's direct DMA guarantee.
+    if (bounceBufferMode == USB_BounceBufferMode::Never && segmentOffset != 0) {
+        bounceBufferMode = USB_BounceBufferMode::Auto;
     }
-    const bool useDirectDMA = directDataLength != 0
-        && (receive || USB_STM32::IsDirectDMATransmitBuffer(transferBuffer, directDataLength));
+
+    const bool  receive             = channel.Direction == USB_RequestDirection::DEVICE_TO_HOST;
+    size_t      directDataLength    = 0;
+    if (bounceBufferMode != USB_BounceBufferMode::Always && availableLength != 0)
+    {
+        directDataLength = std::min(availableLength, static_cast<size_t>(channel.MaxDMAPacketCount) * channel.MaxPacketSize);
+        if (bounceBufferMode == USB_BounceBufferMode::Auto)
+        {
+            if (receive) {
+                directDataLength = USB_STM32::GetDirectDMAReceiveLength(transferBuffer, directDataLength, channel.MaxPacketSize, remainingCapacity);
+            } else if (!USB_STM32::IsDirectDMATransmitBuffer(transferBuffer, directDataLength)) {
+                directDataLength = 0;
+            }
+        }
+#if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
+        else
+        {
+            if (receive)
+            {
+                const size_t cacheLength = align_up(directDataLength, __SCB_DCACHE_LINE_SIZE);
+                kassert(directDataLength % channel.MaxPacketSize == 0);
+                kassert(cacheLength <= ((remainingCapacity != 0) ? remainingCapacity : availableLength));
+                kassert(USB_STM32::IsDirectDMAReceiveBuffer(transferBuffer, cacheLength));
+            }
+            else
+            {
+                kassert(USB_STM32::IsDirectDMATransmitBuffer(transferBuffer, directDataLength));
+            }
+        }
+#endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
+    }
+    const bool useDirectDMA = directDataLength != 0;
 
     const uint32_t packetCount = static_cast<uint32_t>(useDirectDMA
         ? 1 + (directDataLength - 1) / channel.MaxPacketSize
@@ -1257,12 +1290,45 @@ void USBHost_STM32::PrepareDMATransfer(USB_PipeIndex pipeIndex)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+
+void USBHost_STM32::PrepareInterruptInPacket(USB_PipeIndex pipeIndex)
+{
+    USBHostChannelData& channel = m_ChannelStates[pipeIndex];
+
+    const auto canReceiveDirectly = [&channel]()
+    {
+        const size_t capacity = (channel.ReceiveCapacity != 0) ? channel.ReceiveCapacity : channel.MaxPacketSize;
+        return capacity >= channel.PacketCacheLength && USB_STM32::IsDirectDMAReceiveBuffer(channel.TransferBuffer, channel.PacketCacheLength);
+    };
+
+    const bool useDirectDMA = channel.BounceBufferMode == USB_BounceBufferMode::Never
+        || (channel.BounceBufferMode == USB_BounceBufferMode::Auto && canReceiveDirectly());
+#if PADOS_OPT_DEBUG_USB_DIAGNOSTICS
+    if (channel.BounceBufferMode == USB_BounceBufferMode::Never) {
+        kassert(canReceiveDirectly());
+    }
+#endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
+
+    channel.TransferPacketCount = 1;
+    channel.TransferDataLength  = channel.MaxPacketSize;
+    channel.XferSize            = channel.MaxPacketSize;
+    channel.DMAUsesBounceBuffer = !useDirectDMA;
+    channel.DMATransferBuffer   = useDirectDMA ? channel.TransferBuffer : m_DMABounceBuffers[pipeIndex];
+    SCB_CleanInvalidateDCache_by_Addr(reinterpret_cast<uint32_t*>(channel.DMATransferBuffer), channel.PacketCacheLength);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
 void USBHost_STM32::StartTransfer(USB_PipeIndex pipeIndex)
 {
-    PrepareDMATransfer(pipeIndex);
+    USBHostChannelData& channel = m_ChannelStates[pipeIndex];
+    if (channel.SinglePacketInterruptIn) {
+        PrepareInterruptInPacket(pipeIndex);
+    } else {
+        PrepareDMATransfer(pipeIndex);
+    }
 
     USBIRQDisabler irqDisabler(*m_Driver);
     StartPreparedTransfer(pipeIndex);
@@ -1316,17 +1382,39 @@ bool USBHost_STM32::FinishDMATransfer(USB_PipeIndex pipeIndex, bool commitTransf
         return true;
     }
 
-    uint8_t* dmaTransferBuffer = channel.DMATransferBuffer;
-    const bool dmaUsesBounceBuffer = channel.DMAUsesBounceBuffer;
+    uint8_t*    dmaTransferBuffer       = channel.DMATransferBuffer;
+    const bool  dmaUsesBounceBuffer     = channel.DMAUsesBounceBuffer;
+    const bool  singlePacketInterruptIn = channel.SinglePacketInterruptIn;
 
     if (channel.Direction == USB_RequestDirection::DEVICE_TO_HOST && channel.XferSize > 0)
     {
-        const size_t cacheLength = align_up(channel.XferSize, __SCB_DCACHE_LINE_SIZE);
+        const size_t cacheLength = singlePacketInterruptIn ? channel.PacketCacheLength : align_up(channel.XferSize, __SCB_DCACHE_LINE_SIZE);
         SCB_InvalidateDCache_by_Addr(reinterpret_cast<uint32_t*>(dmaTransferBuffer), static_cast<int32_t>(cacheLength));
     }
     channel.DMATransferActive = false;
     channel.DMATransferBuffer = nullptr;
     channel.DMAUsesBounceBuffer = false;
+
+    if (singlePacketInterruptIn && transferComplete && commitTransfer)
+    {
+        const uint32_t  transferState   = m_HostChannels[pipeIndex].HCTSIZ;
+        const size_t    remainingLength = transferState & USB_OTG_HCTSIZ_XFRSIZ_Msk;
+
+        // A successful zero-length packet also consumes the single programmed packet.
+        if (remainingLength > channel.XferSize || (transferState & USB_OTG_HCTSIZ_PKTCNT_Msk) != 0) {
+            return false;
+        }
+        channel.BytesTransferred = channel.XferSize - remainingLength;
+        channel.ShortPacketReceived = remainingLength != 0;
+        if (dmaUsesBounceBuffer && channel.BytesTransferred != 0) {
+            std::memcpy(channel.TransferBuffer, dmaTransferBuffer, channel.BytesTransferred);
+        }
+        UpdateDataToggle(channel, 1);
+        if (madeProgress != nullptr) {
+            *madeProgress = true;
+        }
+        return true;
+    }
 
     size_t transferredLength;
     uint32_t transferredPacketCount;
@@ -1363,6 +1451,8 @@ bool USBHost_STM32::FinishDMATransfer(USB_PipeIndex pipeIndex, bool commitTransf
 
     if (transferredLength != 0)
     {
+        // Only a committed offset change invalidates the original single-packet setup.
+        channel.SinglePacketInterruptIn = false;
         uint8_t* transferBuffer;
         if (channel.TransferSegments != nullptr) {
             transferBuffer = channel.TransferBuffer;

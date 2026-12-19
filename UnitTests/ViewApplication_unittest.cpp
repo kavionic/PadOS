@@ -9,6 +9,7 @@
 #include <array>
 #include <limits>
 #include <system_error>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <ApplicationServer/Protocol.h>
@@ -475,6 +476,68 @@ TEST(ViewApplication, ShapeHolesExcludeDescendantsAndRefreshHoverAfterScrolling)
         root->HandlePointerEvent(mouse);
         EXPECT_EQ(child, movedTarget);
         application.Sync();
+    });
+}
+
+TEST(ViewApplication, CaptureDuringRepeatedMovementKeepsTheCurrentDispatchPath)
+{
+    RunGUITest([](PApplication& application)
+    {
+        Ptr<PView>  root    = ptr_new<PView>("capture_root", PViewFlag::WillDraw);
+        Ptr<PView>  child   = ptr_new<PView>("capture_child", PViewFlag::WillDraw);
+
+        root->SetFrame(PRect::FromSize(64.0f, 64.0f));
+        root->MoveTo(PApplication::GetScreenFrame().BottomRight());
+        child->SetFrame(PRect(8, 8, 56, 56));
+        root->AddChild(child);
+        root->EnableEventPhase(PEventPhase::Capture, true);
+        root->EnableEventPhase(PEventPhase::Bubble, true);
+
+        std::vector<PEventPhase>    phases;
+        PView*                      target  = nullptr;
+        bool                        capture = false;
+
+        for (const Ptr<PView>& view : {root, child})
+        {
+            view->VFPointerMove.Connect([&phases, &target, &capture](PView* owner, PPointerID pointerID, const PPoint&, const PPointerEvent&, PEventPhase phase)
+            {
+                phases.push_back(phase);
+                if (phase == PEventPhase::Capture && capture) {
+                    EXPECT_TRUE(owner->SetPointerCapture(pointerID));
+                } else if (phase == PEventPhase::Target) {
+                    target = owner;
+                }
+            });
+        }
+
+        ASSERT_TRUE(application.AddView(root, PViewDockType::TopLevelView));
+        PScopeExit removeRoot([&application, &root] { application.RemoveView(root); });
+        application.Idle();
+
+        PPointerEvent mouse;
+        mouse.EventType = PPointerEventType::Move;
+        mouse.PointerID = PMousePointerID;
+        mouse.ToolType = PMotionToolType::Mouse;
+        mouse.SupportsHover = true;
+        mouse.ScreenPosition = root->ConvertToScreen(PPoint(16, 16));
+        root->HandlePointerEvent(mouse);
+        ASSERT_EQ(child, target);
+
+        phases.clear();
+        target = nullptr;
+        capture = true;
+        mouse.ScreenPosition = root->ConvertToScreen(PPoint(17, 16));
+        root->HandlePointerEvent(mouse);
+        EXPECT_EQ(child, target);
+        EXPECT_EQ(phases, (std::vector<PEventPhase>{PEventPhase::Capture, PEventPhase::Target, PEventPhase::Bubble}));
+        ASSERT_TRUE(root->HasPointerCapture(mouse.PointerID));
+
+        phases.clear();
+        mouse.ScreenPosition = root->ConvertToScreen(PPoint(18, 16));
+        root->HandlePointerEvent(mouse);
+        EXPECT_EQ(root, target);
+        EXPECT_EQ(phases, (std::vector<PEventPhase>{PEventPhase::Target}));
+        root->ReleasePointerCapture(mouse.PointerID);
     });
 }
 

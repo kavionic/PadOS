@@ -5,7 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
-#include <algorithm>
 #include <exception>
 #include <utility>
 
@@ -97,9 +96,11 @@ void USBHIDMouseDriver::Close()
 {
     if (m_SourceID != -1)
     {
+        FlushPendingMove();
         KUserInputManager::Get().RemoveSource(m_SourceID);
         m_SourceID = -1;
     }
+    m_NextMoveTime = TimeValNanos::zero;
     m_PreviousButtons = 0;
     m_HasReportLayout = false;
     m_ReportLayout = {};
@@ -132,8 +133,49 @@ void USBHIDMouseDriver::HandleReport(const uint8_t* report, size_t length)
     LogReport(report, length);
 
     const uint32_t buttons = GetButtonFlags(reportLayout, report, length);
-    const uint32_t changedButtons = buttons ^ m_PreviousButtons;
-    const PPointerButtonMask pointerButtons = GetPointerButtons(buttons);
+    if (buttons != m_PreviousButtons) {
+        HandleButtonChanges(buttons);
+    }
+
+    m_PendingDeltaX += GetFieldValue(report, length, reportLayout.DeltaPositionXField);
+    m_PendingDeltaY += GetFieldValue(report, length, reportLayout.DeltaPositionYField);
+
+    const int deltaWheel = GetFieldValue(report, length, reportLayout.WheelField);
+    if (deltaWheel != 0)
+    {
+        FlushPendingMove();
+        EmitWheelEvent(deltaWheel, GetPointerButtons(buttons));
+    }
+    else if (GetHIDInterface().GetInputDeadline().IsInfinit() && HasPendingMove())
+    {
+        const TimeValNanos currentTime = kget_monotonic_time();
+        if (currentTime < m_NextMoveTime) {
+            GetHIDInterface().SetInputDeadline(m_NextMoveTime);
+        } else {
+            EmitMoveEvent(currentTime);
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+void USBHIDMouseDriver::HandleDeadline(TimeValNanos currentTime)
+{
+    if (HasPendingMove()) {
+        EmitMoveEvent(currentTime);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+void USBHIDMouseDriver::HandleButtonChanges(uint32_t buttons)
+{
+    // Motion from earlier reports belongs to the previous button state.
+    FlushPendingMove();
+
+    const uint32_t              changedButtons  = buttons ^ m_PreviousButtons;
+    const PPointerButtonMask    pointerButtons  = GetPointerButtons(buttons);
+    m_PreviousButtons = buttons;
 
     for (uint32_t buttonUsage = 1; buttonUsage <= 8; ++buttonUsage)
     {
@@ -146,19 +188,17 @@ void USBHIDMouseDriver::HandleReport(const uint8_t* report, size_t length)
             }
         }
     }
+}
 
-    const int deltaPositionX = GetFieldValue(report, length, reportLayout.DeltaPositionXField);
-    const int deltaPositionY = GetFieldValue(report, length, reportLayout.DeltaPositionYField);
+///////////////////////////////////////////////////////////////////////////////
 
-    if (deltaPositionX != 0 || deltaPositionY != 0) {
-        EmitMoveEvent(deltaPositionX, deltaPositionY, pointerButtons);
+void USBHIDMouseDriver::FlushPendingMove()
+{
+    if (HasPendingMove())
+    {
+        GetHIDInterface().CancelInputDeadline();
+        EmitMoveEvent(kget_monotonic_time());
     }
-    const int deltaWheel = GetFieldValue(report, length, reportLayout.WheelField);
-    if (deltaWheel != 0) {
-        EmitWheelEvent(deltaWheel, pointerButtons);
-    }
-
-    m_PreviousButtons = buttons;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -196,17 +236,23 @@ void USBHIDMouseDriver::EmitButtonEvent(PMouseButton button, PPointerButtonMask 
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHIDMouseDriver::EmitMoveEvent(int deltaPositionX, int deltaPositionY, PPointerButtonMask buttons)
+void USBHIDMouseDriver::EmitMoveEvent(TimeValNanos currentTime)
 {
+    static constexpr TimeValNanos MOUSE_MOVE_INTERVAL = TimeValNanos::FromMilliseconds(16);
+
+    const int32_t   deltaPositionX  = std::exchange(m_PendingDeltaX, 0);
+    const int32_t   deltaPositionY  = std::exchange(m_PendingDeltaY, 0);
+    m_NextMoveTime = currentTime + MOUSE_MOVE_INTERVAL;
+
     PMouseEvent event;
     event.EventSize = sizeof(event);
     event.EventType = PInputEventType::MouseEvent;
     event.ClassID = PInputClass::Mouse;
-    event.Timestamp = kget_monotonic_time();
+    event.Timestamp = currentTime;
     event.EventID = PInputEventID::MouseMove;
     event.SourceID = m_SourceID;
     event.Button = PMouseButton::None;
-    event.Buttons = buttons;
+    event.Buttons = GetPointerButtons(m_PreviousButtons);
     event.Position = PPoint(float(deltaPositionX), float(deltaPositionY));
 
     try {
@@ -260,15 +306,7 @@ void USBHIDMouseDriver::EmitWheelEvent(int deltaWheel, PPointerButtonMask button
 bool USBHIDMouseDriver::BuildReportLayout()
 {
     const USBHIDReportDescriptor& reportDescriptor = GetHIDInterface().GetReportDescriptor();
-    if (reportDescriptor.IsValid() && BuildDescriptorReportLayout(reportDescriptor))
-    {
-        static constexpr TimeValNanos MOUSE_REPORT_INTERVAL = TimeValNanos::FromMilliseconds(16);
-
-        // All input reports on the endpoint share the same read schedule.
-        const auto otherInput = [](const USBHIDReportField& field) { return field.ReportType == USBHIDReportType::Input && !IsMouseApplicationField(field); };
-        if (std::ranges::none_of(reportDescriptor.GetFields(), otherInput)) {
-            GetHIDInterface().SetMinimumReportInterval(MOUSE_REPORT_INTERVAL);
-        }
+    if (reportDescriptor.IsValid() && BuildDescriptorReportLayout(reportDescriptor)) {
         return true;
     }
 

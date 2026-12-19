@@ -7,6 +7,7 @@
 
 #include <malloc.h>
 #include <Kernel/HAL/STM32/USB_STM32.h>
+#include <Kernel/Kernel.h>
 #include <Kernel/USB/ClassDrivers/USBCDCBuffers.h>
 #include <System/ExceptionHandling.h>
 
@@ -41,11 +42,7 @@ uint8_t* USBCDCBuffers::AllocateStorage(size_t receivePacketSize, size_t transmi
     if (storage == nullptr) {
         PERROR_THROW_CODE(PErrorCode::NOMEM);
     }
-    if (!USB_STM32::IsDirectDMAReceiveBuffer(storage, allocationSize))
-    {
-        std::free(storage);
-        PERROR_THROW_CODE(PErrorCode::IO);
-    }
+    kassert(USB_STM32::IsDirectDMAReceiveBuffer(storage, allocationSize));
     return storage;
 }
 

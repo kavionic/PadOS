@@ -26,9 +26,10 @@ public:
     explicit USBHIDMouseDriver(USBHostHIDInterface& hidInterface);
     virtual ~USBHIDMouseDriver() override;
 
-    virtual void Startup() override;
-    virtual void Close() override;
-    virtual void HandleReport(const uint8_t* report, size_t length) override;
+    virtual void    Startup() override;
+    virtual void    Close() override;
+    virtual void    HandleReport(const uint8_t* report, size_t length) override;
+    virtual void    HandleDeadline(TimeValNanos currentTime) override;
 
 private:
     struct MouseReportLayout
@@ -40,9 +41,13 @@ private:
         std::optional<USBHIDReportField> WheelField;
     };
 
-    void EmitButtonEvent(PMouseButton button, PPointerButtonMask buttons, bool pressed);
-    void EmitMoveEvent(int deltaPositionX, int deltaPositionY, PPointerButtonMask buttons);
-    void EmitWheelEvent(int deltaWheel, PPointerButtonMask buttons);
+    void    HandleButtonChanges(uint32_t buttons);
+    bool    HasPendingMove() const { return m_PendingDeltaX != 0 || m_PendingDeltaY != 0; }
+    void    FlushPendingMove();
+
+    void    EmitButtonEvent(PMouseButton button, PPointerButtonMask buttons, bool pressed);
+    void    EmitMoveEvent(TimeValNanos currentTime);
+    void    EmitWheelEvent(int deltaWheel, PPointerButtonMask buttons);
 
     bool BuildReportLayout();
     bool BuildDescriptorReportLayout(const USBHIDReportDescriptor& reportDescriptor);
@@ -66,9 +71,12 @@ private:
     static MouseReportLayout& GetOrCreateReportLayout(std::vector<MouseReportLayout>& reportLayouts, uint8_t reportID);
     static void LogReport(const uint8_t* report, size_t length);
 
-    int32_t             m_SourceID = -1;
-    uint32_t            m_PreviousButtons = 0;
-    bool                m_HasReportLayout = false;
+    TimeValNanos        m_NextMoveTime      = TimeValNanos::zero;
+    int32_t             m_PendingDeltaX     = 0;
+    int32_t             m_PendingDeltaY     = 0;
+    int32_t             m_SourceID          = -1;
+    uint32_t            m_PreviousButtons   = 0;
+    bool                m_HasReportLayout   = false;
     MouseReportLayout   m_ReportLayout;
 };
 

@@ -12,6 +12,7 @@
 #include <iterator>
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
 
+#include <malloc.h>
 #include <string.h>
 
 #include <DeviceControl/USB.h>
@@ -616,6 +617,24 @@ bool USBHost::GetPipeDebugEntryValue(uint8_t deviceAddress, uint8_t endpointAddr
 #endif // PADOS_OPT_DEBUG_USB_DIAGNOSTICS
 
 ///////////////////////////////////////////////////////////////////////////////
+
+USBHostReceiveBuffer USBHost::AllocateReceiveBuffer(size_t length, size_t& receiveCapacity)
+{
+    const size_t capacity = align_up(length, __SCB_DCACHE_LINE_SIZE);
+    if (capacity == 0) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+
+    USBHostReceiveBuffer storage(static_cast<uint8_t*>(memalign(__SCB_DCACHE_LINE_SIZE, capacity)), &std::free);
+    if (storage == nullptr) {
+        PERROR_THROW_CODE(PErrorCode::NOMEM);
+    }
+    kassert(USB_STM32::IsDirectDMAReceiveBuffer(storage.get(), capacity));
+    receiveCapacity = capacity;
+    return storage;
+}
+
+///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -731,7 +750,23 @@ bool USBHost::BulkReceiveVectorData(USB_PipeIndex pipeIndex, const USB_TransferS
 
 bool USBHost::InterruptReceiveData(USB_PipeIndex pipeIndex, void* buffer, size_t length, USB_TransactionCallback&& callback)
 {
-    return SubmitURB(pipeIndex, USB_RequestDirection::DEVICE_TO_HOST, USB_TransferType::INTERRUPT, USBH_InitialTransactionPID::Data, buffer, length, std::move(callback));
+    const USB_TransferSegment segment{buffer, length};
+    return InterruptReceiveData(pipeIndex, segment, std::move(callback));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+bool USBHost::InterruptReceiveData(USB_PipeIndex pipeIndex, const USB_TransferSegment& segment, USB_TransactionCallback&& callback)
+{
+    return SubmitVectorURB(
+        pipeIndex,
+        USB_RequestDirection::DEVICE_TO_HOST,
+        USB_TransferType::INTERRUPT,
+        USBH_InitialTransactionPID::Data,
+        &segment,
+        1,
+        segment.Length,
+        std::move(callback));
 }
 
 ///////////////////////////////////////////////////////////////////////////////

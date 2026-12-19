@@ -122,7 +122,7 @@ void USBHostClassHID::CloseDevice(uint8_t deviceAddress)
         }
         else
         {
-            RequestReceiveDeadline(hidInterface->GetReceiveDeadline());
+            RequestInputDeadline(hidInterface->GetInputDeadline());
             ++interfaceIterator;
         }
     }
@@ -167,18 +167,18 @@ void USBHostClassHID::HandleDeadline(TimeValNanos currentTime)
     m_Deadline = TimeValNanos::infinit;
     for (const Ptr<USBHostHIDInterface>& hidInterface : m_Interfaces)
     {
-        const TimeValNanos deadline = hidInterface->GetReceiveDeadline();
+        const TimeValNanos deadline = hidInterface->GetInputDeadline();
         if (deadline <= currentTime) {
-            hidInterface->ResumeReceive();
+            hidInterface->HandleInputDeadline(currentTime);
         } else {
-            RequestReceiveDeadline(deadline);
+            RequestInputDeadline(deadline);
         }
     }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHostClassHID::RequestReceiveDeadline(TimeValNanos deadline)
+void USBHostClassHID::RequestInputDeadline(TimeValNanos deadline)
 {
     if (deadline < m_Deadline) {
         m_Deadline = deadline;

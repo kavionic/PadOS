@@ -17,6 +17,7 @@
 #ifdef PADOS_MODULE_USB_HOST
 #include <Kernel/USB/ClassDrivers/USBHostCDCChannel.h>
 #include <Kernel/VFS/KFileHandle.h>
+#include <Utils/Utils.h>
 #endif
 
 namespace kernel
@@ -71,6 +72,7 @@ protected:
         CancelHost();
         HostTransfer() = USBHostChannelData();
         HostTransfer().MaxPacketSize = static_cast<uint16_t>(packetSize);
+        HostTransfer().PacketCacheLength = static_cast<uint16_t>(align_up(packetSize, __SCB_DCACHE_LINE_SIZE));
         HostTransfer().MaxDMAPacketCount = static_cast<uint16_t>(std::min<size_t>(
             USB_OTG_HCTSIZ_PKTCNT_Msk >> USB_OTG_HCTSIZ_PKTCNT_Pos,
             USB_OTG_HCTSIZ_XFRSIZ_Msk / packetSize));
@@ -185,6 +187,19 @@ protected:
         return SubmitHost(&segment, 1, length);
     }
 
+    bool SubmitInterruptIn(void* buffer, size_t length, size_t capacity = 0, USB_BounceBufferMode mode = USB_BounceBufferMode::Auto)
+    {
+        const USB_TransferSegment segment{buffer, length, capacity, mode};
+        return m_Host.SubmitRequest(
+            0,
+            USB_RequestDirection::DEVICE_TO_HOST,
+            USB_TransferType::INTERRUPT,
+            USBH_InitialTransactionPID::Data,
+            &segment,
+            1,
+            length);
+    }
+
     void ExpectHostChunk(size_t length, size_t packetCount, bool direct, const void* buffer)
     {
         const auto& channel = HostTransfer();
@@ -266,6 +281,117 @@ TEST_F(USBReceiveCapacityTest, SmallPacketsKeepOnePacketWindows)
         }
     }
 }
+
+#ifdef PADOS_MODULE_USB_HOST
+TEST_F(USBReceiveCapacityTest, SmallInterruptInCompletesOnePacket)
+{
+    std::array<uint8_t, 8> payload;
+    Configure(payload.size());
+    for (size_t received : {8u, 7u, 0u})
+    {
+        payload.fill(0);
+        // Seed the bounce buffer before the cache clean hands it to DMA.
+        std::memset(m_Storage.get() + m_StorageSize, 0x5a, payload.size());
+        const bool previousToggle = HostTransfer().ToggleIn;
+        ASSERT_TRUE(SubmitInterruptIn(payload.data(), payload.size()));
+        ExpectHostChunk(payload.size(), 1, false, payload.data());
+        ASSERT_TRUE(HostTransfer().SinglePacketInterruptIn);
+        ASSERT_TRUE(FinishHost(received, 1));
+        EXPECT_FALSE(HostTransfer().DMATransferActive);
+        EXPECT_EQ(HostTransfer().BytesTransferred, received);
+        EXPECT_EQ(HostTransfer().ShortPacketReceived, received < payload.size());
+        EXPECT_NE(HostTransfer().ToggleIn, previousToggle);
+        for (size_t i = 0; i < payload.size(); ++i) {
+            EXPECT_EQ(payload[i], (i < received) ? 0x5a : 0x00);
+        }
+    }
+}
+
+TEST_F(USBReceiveCapacityTest, SmallInterruptInChecksPacketCountAndPreservesContinuations)
+{
+    Configure(8);
+    ASSERT_TRUE(SubmitInterruptIn(m_Storage.get(), 8));
+    EXPECT_FALSE(FinishHost(0, 0));
+    EXPECT_FALSE(HostTransfer().DMATransferActive);
+    EXPECT_FALSE(HostTransfer().ToggleIn);
+
+    ASSERT_TRUE(SubmitInterruptIn(m_Storage.get(), 8, 32, USB_BounceBufferMode::Never));
+    ExpectHostChunk(8, 1, true, m_Storage.get());
+    ASSERT_TRUE(FinishHost(3, 1, false));
+    ContinueHost();
+    EXPECT_FALSE(HostTransfer().SinglePacketInterruptIn);
+    EXPECT_TRUE(HostTransfer().DMAUsesBounceBuffer);
+    EXPECT_EQ(HostTransfer().TransferDataLength, 5u);
+    ASSERT_TRUE(FinishHost(5, 1));
+    EXPECT_EQ(HostTransfer().BytesTransferred, 8u);
+
+    ASSERT_TRUE(SubmitInterruptIn(m_Storage.get(), 8, 32));
+    EXPECT_TRUE(HostTransfer().SinglePacketInterruptIn);
+    ExpectHostChunk(8, 1, true, m_Storage.get());
+}
+
+TEST_F(USBReceiveCapacityTest, InterruptInUsesVerifiedStorageAcrossUnchangedRetry)
+{
+    Configure(8);
+    size_t                  capacity;
+    USBHostReceiveBuffer    storage = USBHost::AllocateReceiveBuffer(8, capacity);
+    ASSERT_EQ(capacity, __SCB_DCACHE_LINE_SIZE);
+    ASSERT_TRUE(USB_STM32::IsDirectDMAReceiveBuffer(storage.get(), capacity));
+
+    ASSERT_TRUE(SubmitInterruptIn(storage.get(), 8, capacity, USB_BounceBufferMode::Never));
+    ExpectHostChunk(8, 1, true, storage.get());
+    ASSERT_TRUE(FinishHost(0, 0, false));
+    ContinueHost();
+    EXPECT_TRUE(HostTransfer().SinglePacketInterruptIn);
+    ExpectHostChunk(8, 1, true, storage.get());
+    ASSERT_TRUE(FinishHost(7, 1));
+    EXPECT_EQ(HostTransfer().BytesTransferred, 7u);
+    EXPECT_TRUE(HostTransfer().ShortPacketReceived);
+}
+
+TEST_F(USBReceiveCapacityTest, InterruptInCanForceBounceForDirectCapableBuffers)
+{
+    Configure(64);
+    EXPECT_FALSE(SubmitInterruptIn(m_Storage.get(), 64, 63));
+    ASSERT_TRUE(SubmitInterruptIn(m_Storage.get(), 64, 0, USB_BounceBufferMode::Always));
+    EXPECT_TRUE(HostTransfer().SinglePacketInterruptIn);
+    ExpectHostChunk(64, 1, false, m_Storage.get());
+    ASSERT_TRUE(FinishHost(64, 1));
+
+    ASSERT_TRUE(SubmitInterruptIn(m_Storage.get(), 64));
+    EXPECT_TRUE(HostTransfer().SinglePacketInterruptIn);
+    ExpectHostChunk(64, 1, true, m_Storage.get());
+    ASSERT_TRUE(FinishHost(64, 1));
+}
+
+TEST_F(USBReceiveCapacityTest, TransmitHonorsExplicitBounceModes)
+{
+    Configure(16);
+    for (USB_BounceBufferMode mode : {USB_BounceBufferMode::Always, USB_BounceBufferMode::Never})
+    {
+        const USB_TransferSegment segment{m_Storage.get(), 16, 0, mode};
+        ASSERT_TRUE(m_Host.SubmitRequest(0, USB_RequestDirection::HOST_TO_DEVICE, USB_TransferType::BULK, USBH_InitialTransactionPID::Data, &segment, 1, 16));
+        ExpectHostChunk(16, 1, mode == USB_BounceBufferMode::Never, m_Storage.get());
+        ASSERT_TRUE(FinishHost(16, 1));
+    }
+}
+
+TEST_F(USBReceiveCapacityTest, VectorSegmentsSelectBounceModeIndependently)
+{
+    Configure(16);
+    const std::array<USB_TransferSegment, 2> segments{{
+        {m_Storage.get(), 16, 32, USB_BounceBufferMode::Always},
+        {m_Storage.get() + 32, 16, 32, USB_BounceBufferMode::Never}
+    }};
+    ASSERT_TRUE(SubmitHost(segments.data(), segments.size(), 32));
+    ExpectHostChunk(16, 1, false, m_Storage.get());
+    ASSERT_TRUE(FinishHost(16, 1));
+    ContinueHost();
+    ExpectHostChunk(16, 1, true, m_Storage.get() + 32);
+    ASSERT_TRUE(FinishHost(16, 1));
+    EXPECT_EQ(HostTransfer().BytesTransferred, 32u);
+}
+#endif // PADOS_MODULE_USB_HOST
 
 TEST_F(USBReceiveCapacityTest, MisalignedAndInaccessibleBuffersStillBounce)
 {

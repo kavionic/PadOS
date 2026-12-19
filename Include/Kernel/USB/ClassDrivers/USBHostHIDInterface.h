@@ -8,21 +8,23 @@
 #pragma once
 
 #include <array>
-#include <stdint.h>
+#include <cstdlib>
 #include <vector>
 
-#include <Ptr/Ptr.h>
-#include <Ptr/PtrTarget.h>
-#include <Kernel/USB/USBCommon.h>
-#include <Kernel/USB/USBProtocolHID.h>
+#include <stdint.h>
+
 #include <Kernel/USB/ClassDrivers/USBHIDDriver.h>
 #include <Kernel/USB/ClassDrivers/USBHIDReportParser.h>
+#include <Kernel/USB/USBCommon.h>
+#include <Kernel/USB/USBHost.h>
+#include <Kernel/USB/USBProtocolHID.h>
+#include <Ptr/Ptr.h>
+#include <Ptr/PtrTarget.h>
 #include <System/TimeValue.h>
 
 namespace kernel
 {
 
-class USBHost;
 class USBHIDDriver;
 class USBHostClassHID;
 
@@ -35,9 +37,11 @@ public:
     void Close();
     void Startup();
 
-    void            SetMinimumReportInterval(TimeValNanos interval) { m_ReportInterval = interval; }
-    TimeValNanos    GetReceiveDeadline() const { return m_ReceiveDeadline; }
-    void            ResumeReceive();
+    // Input deadlines use absolute monotonic time and do not delay USB reads.
+    void            SetInputDeadline(TimeValNanos deadline);
+    void            CancelInputDeadline() { m_InputDeadline = TimeValNanos::infinit; }
+    TimeValNanos    GetInputDeadline() const { return m_InputDeadline; }
+    void            HandleInputDeadline(TimeValNanos currentTime);
 
     USBHIDInterfaceInfo GetInterfaceInfo() const;
     const USBHIDReportDescriptor& GetReportDescriptor() const { return m_ReportDescriptor; }
@@ -82,11 +86,11 @@ private:
     USB_PipeIndex           m_ReportPipeIn = USB_INVALID_PIPE;
     uint8_t                 m_ReportEndpointIn = USB_INVALID_ENDPOINT;
     size_t                  m_ReportEndpointInSize = 0;
+    size_t                  m_ReportBufferCapacity = 0;
 
-    TimeValNanos    m_ReportInterval    = TimeValNanos::zero;
-    TimeValNanos    m_ReceiveDeadline   = TimeValNanos::infinit;
+    TimeValNanos m_InputDeadline = TimeValNanos::infinit;
 
-    std::vector<uint8_t>    m_ReportBuffer;
+    USBHostReceiveBuffer    m_ReportBuffer{nullptr, &std::free};
     std::vector<uint8_t>    m_ReportDescriptorBuffer;
     USBHIDReportDescriptor  m_ReportDescriptor;
     std::array<uint8_t, 8>  m_PreviousKeyboardReport = {};

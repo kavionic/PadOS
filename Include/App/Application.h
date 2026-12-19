@@ -201,12 +201,21 @@ private:
         PPointerCaptureMode  Mode = PPointerCaptureMode::Preemptible;
     };
 
+    struct PointerPath : PtrTarget
+    {
+        explicit PointerPath(PView& target);
+
+        bool MatchesHierarchy() const;
+
+        const std::vector<Ptr<PView>> Views;
+    };
+
     struct PointerState
     {
-        PPointerEvent            LastEvent;                  // Last physical input for this pointer.
-        Ptr<PView>               DeliveryRootView;           // Client root view selected by the application server.
-        std::vector<Ptr<PView>>  EffectivePath;              // Capture override or hit-test target through its ancestors.
-        PointerCaptureState      Capture;                    // Optional target override.
+        PPointerEvent           LastEvent;                  // Last physical input for this pointer.
+        Ptr<PView>              DeliveryRootView;           // Client root view selected by the application server.
+        Ptr<const PointerPath>  EffectivePath;              // Capture override or hit-test target through its ancestors.
+        PointerCaptureState     Capture;                    // Optional target override.
     };
 
     struct PendingPointerEvent
@@ -295,9 +304,11 @@ private:
     void      HandlePointerRootViewUpdate(handler_id rootViewHandle, const PPointerEvent& pointerEvent, PPointerRootViewUpdateType updateType);
     Ptr<PView> GetPointerCaptureView(PPointerID pointerID) const;
     bool      HasConfirmedPointerCapture(PPointerID pointerID) const;
-    Ptr<PView> UpdateEffectivePointerPath(Ptr<PView> deliveryRootView, const PPointerEvent& pointerEvent);
-    void      ClearEffectivePointerPath(PPointerID pointerID, const PPointerEvent& pointerEvent);
-    void      RefreshPointerPaths();
+
+    Ptr<const PointerPath> UpdateEffectivePointerPath(Ptr<PView> deliveryRootView, const PPointerEvent& pointerEvent);
+
+    void    ClearEffectivePointerPath(PPointerID pointerID, const PPointerEvent& pointerEvent);
+    void    RefreshPointerPaths();
 
     void LayoutViews();
 

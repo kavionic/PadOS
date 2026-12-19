@@ -11,7 +11,6 @@
 #include <System/ExceptionHandling.h>
 #include <Utils/Utils.h>
 #include <Kernel/KLogging.h>
-#include <Kernel/KTime.h>
 #include <Kernel/USB/USBHost.h>
 #include <Kernel/USB/ClassDrivers/USBHIDDriver.h>
 #include <Kernel/USB/ClassDrivers/USBHostClassHID.h>
@@ -107,7 +106,7 @@ const USB_DescriptorHeader* USBHostHIDInterface::Open(uint8_t deviceAddress, uin
         PERROR_THROW_CODE(PErrorCode::IO);
     }
 
-    m_ReportBuffer.resize(m_ReportEndpointInSize);
+    m_ReportBuffer = USBHost::AllocateReceiveBuffer(m_ReportEndpointInSize, m_ReportBufferCapacity);
 
     m_ReportPipeIn = m_HostHandler->AllocPipe(m_ReportEndpointIn);
     if (m_ReportPipeIn == USB_INVALID_PIPE)
@@ -152,8 +151,7 @@ const USB_DescriptorHeader* USBHostHIDInterface::Open(uint8_t deviceAddress, uin
 
 void USBHostHIDInterface::Close()
 {
-    m_ReportInterval    = TimeValNanos::zero;
-    m_ReceiveDeadline   = TimeValNanos::infinit;
+    CancelInputDeadline();
 
     if (m_InputDriver != nullptr)
     {
@@ -169,7 +167,8 @@ void USBHostHIDInterface::Close()
     m_ReportEndpointIn = USB_INVALID_ENDPOINT;
     m_ReportEndpointInSize = 0;
     m_ReportDescriptorLength = 0;
-    m_ReportBuffer.clear();
+    m_ReportBuffer.reset();
+    m_ReportBufferCapacity = 0;
     m_ReportDescriptorBuffer.clear();
     m_ReportDescriptor.Clear();
     m_IsActive = false;
@@ -201,11 +200,21 @@ void USBHostHIDInterface::Startup()
 
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHostHIDInterface::ResumeReceive()
+void USBHostHIDInterface::SetInputDeadline(TimeValNanos deadline)
 {
-    m_ReceiveDeadline = TimeValNanos::infinit;
-    StartReceive();
+    m_InputDeadline = deadline;
+    m_ClassDriver->RequestInputDeadline(deadline);
 }
+
+///////////////////////////////////////////////////////////////////////////////
+
+void USBHostHIDInterface::HandleInputDeadline(TimeValNanos currentTime)
+{
+    CancelInputDeadline();
+    m_InputDriver->HandleDeadline(currentTime);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 
 USBHIDInterfaceInfo USBHostHIDInterface::GetInterfaceInfo() const
 {
@@ -353,12 +362,12 @@ void USBHostHIDInterface::StartInputDriverAndReceive()
 
 void USBHostHIDInterface::StartReceive()
 {
-    if (m_IsActive && m_ReportPipeIn != USB_INVALID_PIPE && !m_ReportBuffer.empty())
+    if (m_IsActive && m_ReportPipeIn != USB_INVALID_PIPE && m_ReportBuffer != nullptr)
     {
+        const USB_TransferSegment segment{m_ReportBuffer.get(), m_ReportEndpointInSize, m_ReportBufferCapacity, USB_BounceBufferMode::Never};
         const bool receiveStarted = m_HostHandler->InterruptReceiveData(
             m_ReportPipeIn,
-            m_ReportBuffer.data(),
-            m_ReportBuffer.size(),
+            segment,
             [this](USB_PipeIndex pipeIndex, USB_URBState urbState, size_t transferLength) { ReceiveTransactionCallback(pipeIndex, urbState, transferLength); }
         );
         if (!receiveStarted) {
@@ -442,25 +451,18 @@ void USBHostHIDInterface::ReceiveTransactionCallback(USB_PipeIndex pipeIndex, US
     if (urbState == USB_URBState::Done)
     {
         size_t reportLength = transactionLength;
-        if (reportLength > m_ReportBuffer.size()) {
-            reportLength = m_ReportBuffer.size();
+        if (reportLength > m_ReportEndpointInSize) {
+            reportLength = m_ReportEndpointInSize;
         }
         if (reportLength > 0)
         {
-            if (!m_ReportInterval.IsZero())
-            {
-                m_ReceiveDeadline = kget_monotonic_time() + m_ReportInterval;
-                m_ClassDriver->RequestReceiveDeadline(m_ReceiveDeadline);
-            }
             if (m_InputDriver != nullptr) {
-                m_InputDriver->HandleReport(m_ReportBuffer.data(), reportLength);
+                m_InputDriver->HandleReport(m_ReportBuffer.get(), reportLength);
             } else {
                 LogReport(reportLength);
             }
         }
-        if (m_ReceiveDeadline.IsInfinit()) {
-            StartReceive();
-        }
+        StartReceive();
     }
     else if (urbState == USB_URBState::NotReady)
     {
@@ -514,7 +516,7 @@ void USBHostHIDInterface::LogKeyboardReport(size_t length)
     for (size_t keyIndex = 2; keyIndex < m_PreviousKeyboardReport.size(); ++keyIndex)
     {
         const uint8_t usageCode = m_PreviousKeyboardReport[keyIndex];
-        if (usageCode != 0 && !KeyboardReportContains(m_ReportBuffer.data(), usageCode)) {
+        if (usageCode != 0 && !KeyboardReportContains(m_ReportBuffer.get(), usageCode)) {
             LogKeyboardKey(false, usageCode, modifiers);
         }
     }

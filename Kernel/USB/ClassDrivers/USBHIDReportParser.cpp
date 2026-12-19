@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <limits>
 
+#include <Kernel/USB/ClassDrivers/USBHIDFieldDecoder.h>
 #include <Kernel/USB/ClassDrivers/USBHIDReportParser.h>
 
 namespace kernel
@@ -459,24 +460,6 @@ bool HIDReportDescriptorParser::SetReportBitSize(USBHIDReportType reportType, ui
     return true;
 }
 
-static int32_t SignExtendValue(uint32_t value, size_t bitSize)
-{
-    if (bitSize == 0) {
-        return 0;
-    }
-    if (bitSize >= 32) {
-        return int32_t(value);
-    }
-
-    const uint32_t signBit = uint32_t(1u << (bitSize - 1));
-    const uint32_t valueMask = signBit | (signBit - 1);
-
-    if ((value & signBit) != 0) {
-        return int32_t(value | ~valueMask);
-    }
-    return int32_t(value & valueMask);
-}
-
 } // namespace USBHIDReportParserInternal
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -530,34 +513,7 @@ size_t USBHIDReportDescriptor::GetReportBitSize(USBHIDReportType reportType, uin
 
 bool USBHIDReportDescriptor::ExtractUnsignedValue(const uint8_t* report, size_t length, const USBHIDReportField& field, uint32_t& outValue)
 {
-    outValue = 0;
-
-    if (report == nullptr) {
-        return false;
-    }
-    if (field.BitSize == 0 || field.BitSize > 32) {
-        return false;
-    }
-
-    const size_t reportBitSize = length * 8;
-    if (field.BitOffset > reportBitSize) {
-        return false;
-    }
-    if (field.BitSize > reportBitSize - field.BitOffset) {
-        return false;
-    }
-
-    for (size_t fieldBitIndex = 0; fieldBitIndex < field.BitSize; ++fieldBitIndex)
-    {
-        const size_t reportBitIndex = field.BitOffset + fieldBitIndex;
-        const size_t reportByteIndex = reportBitIndex / 8;
-        const uint8_t reportBitMask = uint8_t(1u << (reportBitIndex % 8));
-
-        if ((report[reportByteIndex] & reportBitMask) != 0) {
-            outValue |= uint32_t(1u << fieldBitIndex);
-        }
-    }
-    return true;
+    return USBHIDFieldDecoder(field).ExtractUnsignedValue(report, length, outValue);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -566,17 +522,7 @@ bool USBHIDReportDescriptor::ExtractUnsignedValue(const uint8_t* report, size_t 
 
 bool USBHIDReportDescriptor::ExtractSignedValue(const uint8_t* report, size_t length, const USBHIDReportField& field, int32_t& outValue)
 {
-    uint32_t unsignedValue = 0;
-    if (!ExtractUnsignedValue(report, length, field, unsignedValue)) {
-        return false;
-    }
-
-    if (field.LogicalMinimum < 0) {
-        outValue = USBHIDReportParserInternal::SignExtendValue(unsignedValue, field.BitSize);
-    } else {
-        outValue = int32_t(unsignedValue);
-    }
-    return true;
+    return USBHIDFieldDecoder(field).ExtractSignedValue(report, length, outValue);
 }
 
 } // namespace kernel

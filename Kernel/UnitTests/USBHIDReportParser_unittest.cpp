@@ -7,6 +7,8 @@
 
 #include <gtest/gtest.h>
 
+#include <Kernel/USB/ClassDrivers/USBHIDButtonDecoder.h>
+#include <Kernel/USB/ClassDrivers/USBHIDFieldDecoder.h>
 #include <Kernel/USB/ClassDrivers/USBHIDReportParser.h>
 
 using namespace kernel;
@@ -172,4 +174,119 @@ TEST(USBHIDReportParser, HandlesReportIDPaddingAndSigned16BitAxes)
     EXPECT_EQ(deltaPositionX, 0x1234);
     EXPECT_EQ(deltaPositionY, -256);
     EXPECT_EQ(wheel, 127);
+
+    USBHIDButtonDecoder buttons;
+    for (const USBHIDReportField& field : reportDescriptor.GetFields())
+    {
+        if (field.UsagePage == USB_HID_USAGE_PAGE_BUTTON) {
+            buttons.AddButton(field);
+        }
+    }
+    EXPECT_EQ(buttons.GetRequiredLength(), 2u);
+    EXPECT_EQ(buttons.GetButtonFlagsUnchecked(reportBytes), 0x11u);
+    EXPECT_EQ(buttons.GetButtonFlags(reportBytes, 1), 0u);
+}
+
+TEST(USBHIDFieldDecoder, HandlesPackedFieldsAndShortReports)
+{
+    static constexpr uint8_t REPORT[] = { 0x02, 0x81, 0x7f, 0xa5, 0xd2, 0x6b };
+
+    USBHIDReportField field;
+    field.LogicalMinimum = -1;
+    for (size_t offset = 8; offset < 16; ++offset)
+    {
+        field.BitOffset = offset;
+        for (size_t width = 1; width <= 32; ++width)
+        {
+            field.BitSize = width;
+            const USBHIDFieldDecoder decoder(field);
+            EXPECT_EQ(decoder.GetRequiredLength(), (offset + width + 7) / 8);
+
+            uint32_t expected = 0;
+            for (size_t bit = 0; bit < width; ++bit)
+            {
+                const size_t position = offset + bit;
+                if ((REPORT[position / 8] & (1u << (position % 8))) != 0) {
+                    expected |= 1u << bit;
+                }
+            }
+
+            const uint32_t  signBit     = 1u << (width - 1);
+            const int32_t   signedValue = ((expected & signBit) != 0) ? int32_t(expected | ~(signBit - 1)) : int32_t(expected);
+            EXPECT_EQ(decoder.ExtractUnsignedValueUnchecked(REPORT), expected);
+            EXPECT_EQ(decoder.ExtractSignedValueUnchecked(REPORT), signedValue);
+
+            uint32_t value = 0;
+            ASSERT_TRUE(decoder.ExtractUnsignedValue(REPORT, decoder.GetRequiredLength(), value));
+            EXPECT_EQ(value, expected);
+            EXPECT_FALSE(decoder.ExtractUnsignedValue(REPORT, decoder.GetRequiredLength() - 1, value));
+            EXPECT_EQ(value, 0u);
+        }
+    }
+}
+
+TEST(USBHIDFieldDecoder, HonorsLogicalMinimumAndAbsentFields)
+{
+    static constexpr uint8_t REPORT[] = { 0xff, 0xff, 0xff };
+
+    USBHIDReportField field;
+    field.BitOffset = 8;
+    field.BitSize = 8;
+    EXPECT_EQ(USBHIDFieldDecoder(field).ExtractSignedValueUnchecked(REPORT), 255);
+
+    field.LogicalMinimum = -127;
+    EXPECT_EQ(USBHIDFieldDecoder(field).ExtractSignedValueUnchecked(REPORT), -1);
+
+    field.BitOffset = 24;
+    int32_t wheel = 0;
+    EXPECT_FALSE(USBHIDFieldDecoder(field).ExtractSignedValue(REPORT, sizeof(REPORT), wheel));
+    EXPECT_EQ(wheel, 0);
+    EXPECT_EQ(USBHIDFieldDecoder().ExtractSignedValueUnchecked(REPORT), 0);
+}
+
+TEST(USBHIDButtonDecoder, HandlesShiftedReorderedAndMultiBitButtons)
+{
+    USBHIDButtonDecoder buttons;
+    USBHIDReportField   field;
+    field.BitSize = 1;
+    field.BitOffset = 2;
+    field.Usage = 1;
+    buttons.AddButton(field);
+    field.BitOffset = 4;
+    field.Usage = 3;
+    buttons.AddButton(field);
+    field.BitOffset = 5;
+    field.Usage = 2;
+    buttons.AddButton(field);
+    field.BitOffset = 7;
+    field.BitSize = 3;
+    field.Usage = 32;
+    buttons.AddButton(field);
+
+    static constexpr uint8_t REPORT[] = { 0x9c, 0x00 };
+    EXPECT_EQ(buttons.GetRequiredLength(), 2u);
+    EXPECT_EQ(buttons.GetButtonFlagsUnchecked(REPORT), 0x80000005u);
+    EXPECT_EQ(buttons.GetButtonFlags(REPORT, sizeof(REPORT)), 0x80000005u);
+    EXPECT_EQ(buttons.GetButtonFlags(REPORT, 1), 0x05u);
+
+    static constexpr uint8_t REORDERED[] = { 0x20, 0x01 };
+    EXPECT_EQ(buttons.GetButtonFlagsUnchecked(REORDERED), 0x80000002u);
+}
+
+TEST(USBHIDButtonDecoder, CombinesRepeatedUsagesAcrossBytes)
+{
+    USBHIDButtonDecoder buttons;
+    USBHIDReportField   field;
+    field.BitSize = 1;
+    field.Usage = 32;
+    field.BitOffset = 0;
+    buttons.AddButton(field);
+    field.BitOffset = 15;
+    buttons.AddButton(field);
+
+    static constexpr uint8_t    FIRST[]     = { 0x01, 0x00 };
+    static constexpr uint8_t    SECOND[]    = { 0x00, 0x80 };
+    EXPECT_EQ(buttons.GetButtonFlagsUnchecked(FIRST), 0x80000000u);
+    EXPECT_EQ(buttons.GetButtonFlagsUnchecked(SECOND), 0x80000000u);
+    EXPECT_EQ(buttons.GetButtonFlags(SECOND, 1), 0u);
 }

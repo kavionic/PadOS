@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <exception>
 #include <utility>
 
@@ -103,7 +104,7 @@ void USBHIDMouseDriver::Close()
     m_NextMoveTime = TimeValNanos::zero;
     m_PreviousButtons = 0;
     m_HasReportLayout = false;
-    m_ReportLayout = {};
+    m_ReportDecoder = {};
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -122,25 +123,44 @@ void USBHIDMouseDriver::HandleReport(const uint8_t* report, size_t length)
         return;
     }
 
-    const MouseReportLayout& reportLayout = m_ReportLayout;
-    if (reportLayout.ReportID != 0)
+    const MouseReportDecoder& decoder = m_ReportDecoder;
+    if (decoder.ReportID != 0)
     {
-        if (length == 0 || report[0] != reportLayout.ReportID) {
+        if (length == 0 || report[0] != decoder.ReportID) {
             return;
         }
     }
 
     LogReport(report, length);
 
-    const uint32_t buttons = GetButtonFlags(reportLayout, report, length);
+    uint32_t    buttons;
+    int32_t     deltaPositionX  = 0;
+    int32_t     deltaPositionY  = 0;
+    int32_t     deltaWheel      = 0;
+
+    if (length >= decoder.RequiredLength)
+    {
+        buttons = decoder.Buttons.GetButtonFlagsUnchecked(report);
+        deltaPositionX = decoder.DeltaPositionX.ExtractSignedValueUnchecked(report);
+        deltaPositionY = decoder.DeltaPositionY.ExtractSignedValueUnchecked(report);
+        deltaWheel = decoder.Wheel.ExtractSignedValueUnchecked(report);
+    }
+    else
+    {
+        // Short reports can still contain complete fields, e.g. boot mouse motion without a wheel byte.
+        buttons = decoder.Buttons.GetButtonFlags(report, length);
+        decoder.DeltaPositionX.ExtractSignedValue(report, length, deltaPositionX);
+        decoder.DeltaPositionY.ExtractSignedValue(report, length, deltaPositionY);
+        decoder.Wheel.ExtractSignedValue(report, length, deltaWheel);
+    }
+
     if (buttons != m_PreviousButtons) {
         HandleButtonChanges(buttons);
     }
 
-    m_PendingDeltaX += GetFieldValue(report, length, reportLayout.DeltaPositionXField);
-    m_PendingDeltaY += GetFieldValue(report, length, reportLayout.DeltaPositionYField);
+    m_PendingDeltaX += deltaPositionX;
+    m_PendingDeltaY += deltaPositionY;
 
-    const int deltaWheel = GetFieldValue(report, length, reportLayout.WheelField);
     if (deltaWheel != 0)
     {
         FlushPendingMove();
@@ -333,8 +353,7 @@ bool USBHIDMouseDriver::BuildDescriptorReportLayout(const USBHIDReportDescriptor
         return false;
     }
 
-    m_ReportLayout = *bestReportLayout;
-    m_HasReportLayout = true;
+    PrepareReportDecoder(*bestReportLayout);
     return true;
 }
 
@@ -398,8 +417,7 @@ void USBHIDMouseDriver::BuildBootReportLayout()
     reportLayout.DeltaPositionYField = USBHIDMouseDriverInternal::CreateBootMouseField(USB_HID_USAGE_PAGE_GENERIC_DESKTOP, USB_HID_USAGE_GENERIC_DESKTOP_Y, 16, 8, -127, 127, USB_HID_MAIN_ITEM_VARIABLE | USB_HID_MAIN_ITEM_RELATIVE);
     reportLayout.WheelField = USBHIDMouseDriverInternal::CreateBootMouseField(USB_HID_USAGE_PAGE_GENERIC_DESKTOP, USB_HID_USAGE_GENERIC_DESKTOP_WHEEL, 24, 8, -127, 127, USB_HID_MAIN_ITEM_VARIABLE | USB_HID_MAIN_ITEM_RELATIVE);
 
-    m_ReportLayout = std::move(reportLayout);
-    m_HasReportLayout = true;
+    PrepareReportDecoder(reportLayout);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -449,18 +467,28 @@ int USBHIDMouseDriver::GetReportLayoutScore(const MouseReportLayout& reportLayou
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-uint32_t USBHIDMouseDriver::GetButtonFlags(const MouseReportLayout& reportLayout, const uint8_t* report, size_t length) const
+void USBHIDMouseDriver::PrepareReportDecoder(const MouseReportLayout& layout)
 {
-    uint32_t buttonFlags = 0;
-
-    for (const USBHIDReportField& buttonField : reportLayout.ButtonFields)
-    {
-        uint32_t buttonValue = 0;
-        if (USBHIDReportDescriptor::ExtractUnsignedValue(report, length, buttonField, buttonValue) && buttonValue != 0) {
-            buttonFlags |= GetButtonFlag(buttonField.Usage);
-        }
+    MouseReportDecoder decoder;
+    decoder.ReportID = layout.ReportID;
+    for (const USBHIDReportField& field : layout.ButtonFields) {
+        decoder.Buttons.AddButton(field);
     }
-    return buttonFlags;
+    decoder.DeltaPositionX = USBHIDFieldDecoder(*layout.DeltaPositionXField);
+    decoder.DeltaPositionY = USBHIDFieldDecoder(*layout.DeltaPositionYField);
+    if (layout.WheelField.has_value()) {
+        decoder.Wheel = USBHIDFieldDecoder(*layout.WheelField);
+    }
+
+    decoder.RequiredLength = std::max({
+        decoder.Buttons.GetRequiredLength(),
+        decoder.DeltaPositionX.GetRequiredLength(),
+        decoder.DeltaPositionY.GetRequiredLength(),
+        decoder.Wheel.GetRequiredLength()
+    });
+
+    m_ReportDecoder = std::move(decoder);
+    m_HasReportLayout = true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -478,23 +506,6 @@ PPointerButtonMask USBHIDMouseDriver::GetPointerButtons(uint32_t buttonFlags) co
         }
     }
     return buttons;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-int USBHIDMouseDriver::GetFieldValue(const uint8_t* report, size_t length, const std::optional<USBHIDReportField>& field) const
-{
-    if (!field.has_value()) {
-        return 0;
-    }
-
-    int32_t value = 0;
-    if (USBHIDReportDescriptor::ExtractSignedValue(report, length, field.value(), value)) {
-        return int(value);
-    }
-    return 0;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

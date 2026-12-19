@@ -8,11 +8,14 @@
 #pragma once
 
 #include <optional>
-#include <stdint.h>
 #include <vector>
 
+#include <stdint.h>
+
 #include <GUI/GUIEvent.h>
+#include <Kernel/USB/ClassDrivers/USBHIDButtonDecoder.h>
 #include <Kernel/USB/ClassDrivers/USBHIDDriver.h>
+#include <Kernel/USB/ClassDrivers/USBHIDFieldDecoder.h>
 #include <Kernel/USB/ClassDrivers/USBHIDReportParser.h>
 
 namespace kernel
@@ -41,6 +44,16 @@ private:
         std::optional<USBHIDReportField> WheelField;
     };
 
+    struct MouseReportDecoder
+    {
+        USBHIDButtonDecoder Buttons;
+        USBHIDFieldDecoder  DeltaPositionX;
+        USBHIDFieldDecoder  DeltaPositionY;
+        USBHIDFieldDecoder  Wheel;
+        size_t              RequiredLength  = 0;
+        uint8_t             ReportID        = 0;
+    };
+
     void    HandleButtonChanges(uint32_t buttons);
     bool    HasPendingMove() const { return m_PendingDeltaX != 0 || m_PendingDeltaY != 0; }
     void    FlushPendingMove();
@@ -57,9 +70,8 @@ private:
     static const MouseReportLayout* FindBestReportLayout(const std::vector<MouseReportLayout>& reportLayouts);
     static int GetReportLayoutScore(const MouseReportLayout& reportLayout);
 
-    uint32_t GetButtonFlags(const MouseReportLayout& reportLayout, const uint8_t* report, size_t length) const;
-    PPointerButtonMask GetPointerButtons(uint32_t buttonFlags) const;
-    int GetFieldValue(const uint8_t* report, size_t length, const std::optional<USBHIDReportField>& field) const;
+    void                PrepareReportDecoder(const MouseReportLayout& layout);
+    PPointerButtonMask  GetPointerButtons(uint32_t buttonFlags) const;
 
     static bool IsMouseApplicationField(const USBHIDReportField& field);
     static bool IsButtonField(const USBHIDReportField& field);
@@ -77,7 +89,7 @@ private:
     int32_t             m_SourceID          = -1;
     uint32_t            m_PreviousButtons   = 0;
     bool                m_HasReportLayout   = false;
-    MouseReportLayout   m_ReportLayout;
+    MouseReportDecoder  m_ReportDecoder;
 };
 
 } // namespace kernel

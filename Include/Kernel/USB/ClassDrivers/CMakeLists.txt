@@ -9,6 +9,8 @@ target_sources(PadOS_Kernel PRIVATE
 	USBClientCDCChannel.h
 	USBClientClassCDC.h
 	USBHIDBootKeyboardDriver.h
+	USBHIDButtonDecoder.h
+	USBHIDFieldDecoder.h
 	USBHIDMouseDriver.h
 	USBHIDDriver.h
 	USBHIDReportParser.h

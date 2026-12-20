@@ -15,6 +15,7 @@
 #include <Kernel/Misc.h>
 #include <Kernel/KNamedObject.h>
 #include <Kernel/KAddressValidation.h>
+#include <Kernel/Profiler/KGProf.h>
 
 namespace kernel
 {
@@ -110,6 +111,20 @@ PErrorCode sys_log_and_clear_nmi_status()
     }
     PERROR_CATCH_RET_CODE;
 }
+
+#ifdef PADOS_MODULE_GPROF_SAMPLING
+
+PErrorCode sys_gprof_start()
+{
+    return kgprof_start();
+}
+
+PErrorCode sys_gprof_stop()
+{
+    return kgprof_stop();
+}
+
+#endif // PADOS_MODULE_GPROF_SAMPLING
 
 #ifdef PADOS_MODULE_UNITTESTS
 

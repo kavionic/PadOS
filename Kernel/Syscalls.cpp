@@ -269,6 +269,13 @@ static const void* const gk_SyscallTable[] =
     SYS_PTR(getegid),
     SYS_PTR(issetugid),
     SYS_PTR(make_fifo),
+#ifdef PADOS_MODULE_GPROF_SAMPLING
+    SYS_PTR(gprof_start),
+    SYS_PTR(gprof_stop),
+#else // PADOS_MODULE_GPROF_SAMPLING
+    SYS_PTR_UNIMPLEMENTED(gprof_start),
+    SYS_PTR_UNIMPLEMENTED(gprof_stop),
+#endif // PADOS_MODULE_GPROF_SAMPLING
 };
 
 #undef SYS_PTR_UNIMPLEMENTED

@@ -6,5 +6,7 @@
 ###############################################################################
 
 target_sources(PadOS_Kernel PRIVATE
+	LogArchiveIndex.h
+	LogFileManager.h
 	LogManager.h
 )

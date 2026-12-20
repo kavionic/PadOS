@@ -6,21 +6,19 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Created: 08.11.2025 23:30
 
-#include <fcntl.h>
-#include <string.h>
-#include <time.h>
+#include <algorithm>
+#include <exception>
 #include <vector>
 
-#include <System/ExceptionHandling.h>
-
-#include <PadOS/Time.h>
+#include <string.h>
 
 #include <Kernel/KLogging.h>
-#include <Kernel/VFS/FileIO.h>
 #include <Kernel/Logging/LogManager.h>
-#include <SerialConsole/SerialProtocol.h>
+#include <Kernel/VFS/FileIO.h>
+#include <PadOS/Time.h>
 #include <SerialConsole/SerialCommandHandler.h>
-
+#include <SerialConsole/SerialProtocol.h>
+#include <System/ExceptionHandling.h>
 
 namespace kernel
 {
@@ -50,19 +48,15 @@ KLogManager::KLogManager() : KThread("log_manager"), m_Mutex("log_manager", PEMu
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void KLogManager::Setup(int threadPriority, size_t threadStackSize,
+void KLogManager::Setup(int threadPriority, int rotatorThreadPriority,
                         const char* logFilePath, size_t maxLogFileSize, int maxLogFiles)
 {
-    m_LogFilePath = logFilePath;
-    m_MaxLogFileSize = maxLogFileSize;
-    m_MaxLogFiles    = maxLogFiles;
-
     if constexpr (PLogSeverity_Minimum != PLogSeverity::NONE)
     {
         kcreate_directory(KLocateFlags(KLocateFlag::KernelCtx), "/var/logs");
-        OpenLogFile();
+        m_LogFileManager.Setup(rotatorThreadPriority, logFilePath, maxLogFileSize, maxLogFiles);
         RegisterSerialHandlers();
-        Start_trw(KSpawnThreadFlag::None, PThreadDetachState_Detached, threadPriority, threadStackSize);
+        Start_trw(KSpawnThreadFlag::None, PThreadDetachState_Detached, threadPriority);
     }
 }
 
@@ -110,7 +104,7 @@ void* KLogManager::Run()
 
                 if (channel == PLogChannel::SerialManager)
                 {
-                    WriteEntryToFile(timestamp, categoryName, severityName, message);
+                    m_LogFileManager.WriteEntry(timestamp, categoryName, severityName, message);
                     for (;;)
                     {
                         if (SerialCommandHandler::Get().SendSerialData(&msgHeader, sizeof(msgHeader), message.data(), message.size())) {
@@ -416,26 +410,17 @@ int64_t KLogManager::ParseLineTimestamp(const char* line, size_t length)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-int64_t KLogManager::ReadFileFirstTimestamp(const PString& filename)
+int64_t KLogManager::ReadFileFirstTimestamp(int64_t sequence)
 {
-    try
-    {
-        const int fileHandle = kopen_trw(filename.c_str(), O_RDONLY);
-        PScopeExit closeHandle([fileHandle]() { kclose(fileHandle); });
+    const int handle = m_LogFileManager.OpenHistoryFile(sequence);
+    PScopeExit closeFile([handle]() { kclose(handle); });
 
-        static constexpr size_t READ_SIZE = 256;
-        char buf[READ_SIZE];
-        size_t bytesRead = 0;
-        kread(fileHandle, buf, READ_SIZE - 1, bytesRead);
-        if (bytesRead == 0) { return INT64_MAX; }
-        buf[bytesRead] = '\0';
-
-        const char* newline = static_cast<const char*>(memchr(buf, '\n', bytesRead));
-        const size_t lineLen = (newline != nullptr) ? size_t(newline - buf) : bytesRead;
-
-        return ParseLineTimestamp(buf, lineLen);
-    }
-    catch (...) { return INT64_MAX; }
+    char            buffer[256];
+    const size_t    bytesRead = kread_trw(handle, buffer, sizeof(buffer) - 1);
+    buffer[bytesRead] = '\0';
+    const char*     newline = static_cast<const char*>(memchr(buffer, '\n', bytesRead));
+    const size_t    length  = (newline != nullptr) ? size_t(newline - buffer) : bytesRead;
+    return ParseLineTimestamp(buffer, length);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -511,71 +496,32 @@ off_t KLogManager::FindEndPositionBeforeTimestamp(int fileHandle, off_t fileSize
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool KLogManager::FindFilePositionForTimestamp(int64_t targetTimestamp, int& outPageIndex, off_t& outFilePosition)
+bool KLogManager::FindHistoryFile(int64_t targetTimestamp, int64_t& outSequence)
 {
-    // Check current (newest) log file first.
-    if (ReadFileFirstTimestamp(m_LogFilePath) < targetTimestamp)
+    const KLogArchiveIndex::Range range = m_LogFileManager.GetHistoryRange();
+    if (ReadFileFirstTimestamp(range.Current) < targetTimestamp)
     {
-        try
-        {
-            const int fileHandle = kopen_trw(m_LogFilePath.c_str(), O_RDONLY);
-            PScopeExit closeHandle([fileHandle]() { kclose(fileHandle); });
-            const off_t fileSize = klseek_trw(fileHandle, 0, SEEK_END);
-            outPageIndex    = -1;
-            outFilePosition = FindEndPositionBeforeTimestamp(fileHandle, fileSize, targetTimestamp);
-            return true;
-        }
-        catch (...) {}
-    }
-
-    // Find max rotated file index.
-    int maxIndex = -1;
-    for (int i = 0; i < m_MaxLogFiles; ++i)
-    {
-        try
-        {
-            const int testHandle = kopen_trw(PString::format_string("{}.{}", m_LogFilePath, i).c_str(), O_RDONLY);
-            kclose(testHandle);
-            maxIndex = i;
-        }
-        catch (...) { break; }
-    }
-
-    if (maxIndex < 0) { return false; }
-
-    // Binary search among rotated files for the lowest index k where firstTimestamp < targetTimestamp.
-    // firstTimestamp decreases as the index increases (higher index = older file).
-    int lo     = 0;
-    int hi     = maxIndex;
-    int result = -1;
-    while (lo <= hi)
-    {
-        const int mid = lo + (hi - lo) / 2;
-        const int64_t firstTs = ReadFileFirstTimestamp(PString::format_string("{}.{}", m_LogFilePath, mid));
-        if (firstTs < targetTimestamp)
-        {
-            result = mid;
-            hi = mid - 1;
-        }
-        else
-        {
-            lo = mid + 1;
-        }
-    }
-
-    if (result < 0) { return false; }
-
-    try
-    {
-        const PString filename = PString::format_string("{}.{}", m_LogFilePath, result);
-        const int fileHandle = kopen_trw(filename.c_str(), O_RDONLY);
-        PScopeExit closeHandle([fileHandle]() { kclose(fileHandle); });
-        const off_t fileSize = klseek_trw(fileHandle, 0, SEEK_END);
-        outPageIndex    = result;
-        outFilePosition = FindEndPositionBeforeTimestamp(fileHandle, fileSize, targetTimestamp);
+        outSequence = range.Current;
         return true;
     }
-    catch (...) { return false; }
+
+    // Find the newest archive containing a record older than the cutoff.
+    int64_t lower   = range.Oldest;
+    int64_t upper   = range.Current;
+    while (lower < upper)
+    {
+        const int64_t middle = lower + (upper - lower) / 2;
+        if (ReadFileFirstTimestamp(middle) < targetTimestamp) {
+            lower = middle + 1;
+        } else {
+            upper = middle;
+        }
+    }
+    if (lower == range.Oldest) {
+        return false;
+    }
+    outSequence = lower - 1;
+    return true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -584,162 +530,14 @@ bool KLogManager::FindFilePositionForTimestamp(int64_t targetTimestamp, int& out
 
 void KLogManager::HandleRequestLogHistory(const SerialProtocol::RequestLogHistory& packet)
 {
-    int   pageIndex;
-    off_t filePosition;
-    bool  needsSearch = false;
-    {
-        kassert(!m_Mutex.IsLocked());
-        CRITICAL_SCOPE(m_Mutex);
-        if (packet.LastTimestamp == 0)
-        {
-            m_LogHistoryPageIndex       = -1;
-            m_LogHistoryFilePosition    = -1;
-            m_LogHistoryOldestTimestamp = INT64_MAX;
-            m_LogHistoryActive          = true;
-        }
-        else if (packet.LastTimestamp != m_LogHistoryOldestTimestamp || !m_LogHistoryActive)
-        {
-            needsSearch = true;
-        }
-        pageIndex    = m_LogHistoryPageIndex;
-        filePosition = m_LogHistoryFilePosition;
-    }
-
-    if (needsSearch)
-    {
-        int   searchPageIndex;
-        off_t searchFilePosition;
-        if (!FindFilePositionForTimestamp(packet.LastTimestamp, searchPageIndex, searchFilePosition))
-        {
-            SerialProtocol::LogHistoryComplete reply;
-            SerialProtocol::LogHistoryComplete::InitMsg(reply, false);
-            SerialCommandHandler::Get().SendSerialData(&reply, sizeof(reply), nullptr, 0);
-            return;
-        }
-        {
-            kassert(!m_Mutex.IsLocked());
-            CRITICAL_SCOPE(m_Mutex);
-            m_LogHistoryPageIndex    = searchPageIndex;
-            m_LogHistoryFilePosition = searchFilePosition;
-            m_LogHistoryActive       = true;
-            pageIndex    = m_LogHistoryPageIndex;
-            filePosition = m_LogHistoryFilePosition;
-        }
-    }
-
-    const PString filename = (pageIndex < 0) ? m_LogFilePath : PString::format_string("{}.{}", m_LogFilePath, pageIndex);
-    off_t   actualStart          = 0;
-    int64_t batchOldestTimestamp = INT64_MAX;
+    bool hasMorePages = false;
     try
     {
-        const int fileHandle = kopen_trw(filename.c_str(), O_RDONLY);
-        PScopeExit closeHandle([fileHandle]() { kclose(fileHandle); });
-
-        if (filePosition == -1) {
-            filePosition = klseek_trw(fileHandle, 0, SEEK_END);
-        }
-        const off_t readEnd = filePosition;
-        const off_t seekPos = std::max(off_t(0), readEnd - off_t(packet.PageSize));
-        klseek_trw(fileHandle, seekPos, SEEK_SET);
-
-        const auto categories = GetCategoryList();
-
-        static constexpr size_t CHUNK_SIZE = 512;
-        char chunk[CHUNK_SIZE];
-        PString lineBuffer;
-
-        actualStart = seekPos;
-        bool  skipToNewline  = (seekPos > 0);
-        off_t bytesRemaining = readEnd - seekPos;
-
-        for (;;)
-        {
-            if (bytesRemaining <= 0) {
-                break;
-            }
-
-            size_t bytesRead = 0;
-            size_t toRead = size_t(std::min(off_t(CHUNK_SIZE), bytesRemaining));
-            kread(fileHandle, chunk, toRead, bytesRead);
-
-            if (bytesRead == 0) {
-                break;
-            }
-
-            bytesRemaining -= off_t(bytesRead);
-
-            const char* segmentStart = chunk;
-            const char* chunkEnd = chunk + bytesRead;
-
-            if (skipToNewline)
-            {
-                const char* newline = static_cast<const char*>(memchr(segmentStart, '\n', chunkEnd - segmentStart));
-                if (newline == nullptr)
-                {
-                    actualStart += off_t(bytesRead);
-                    continue;
-                }
-                actualStart += off_t(newline + 1 - segmentStart);
-                segmentStart = newline + 1;
-                skipToNewline = false;
-            }
-
-            while (segmentStart < chunkEnd)
-            {
-                const char* newline = static_cast<const char*>(memchr(segmentStart, '\n', chunkEnd - segmentStart));
-                if (newline != nullptr)
-                {
-                    lineBuffer.append(segmentStart, newline - segmentStart);
-                    segmentStart = newline + 1;
-
-                    SerialProtocol::LogMessage msgHeader;
-                    PString message;
-                    if (ParseLogfileLine(lineBuffer, msgHeader, message)) {
-                        batchOldestTimestamp = std::min(batchOldestTimestamp, msgHeader.Timestamp);
-                        SerialCommandHandler::Get().SendSerialData(&msgHeader, sizeof(msgHeader), message.data(), message.size());
-                    }
-                    lineBuffer.clear();
-                }
-                else
-                {
-                    lineBuffer.append(segmentStart, chunkEnd - segmentStart);
-                    break;
-                }
-            }
-        }
+        hasMorePages = ReadLogHistory(packet);
     }
-    catch (...)
+    catch (const std::exception&)
     {
-        SerialProtocol::LogHistoryComplete reply;
-        SerialProtocol::LogHistoryComplete::InitMsg(reply, false);
-        SerialCommandHandler::Get().SendSerialData(&reply, sizeof(reply), nullptr, 0);
-        return;
-    }
-
-    {
-        kassert(!m_Mutex.IsLocked());
-        CRITICAL_SCOPE(m_Mutex);
-        m_LogHistoryFilePosition    = actualStart;
-        m_LogHistoryOldestTimestamp = batchOldestTimestamp;
-        if (actualStart == 0)
-        {
-            m_LogHistoryPageIndex    = (m_LogHistoryPageIndex < 0) ? 0 : m_LogHistoryPageIndex + 1;
-            m_LogHistoryFilePosition = -1;
-        }
-        pageIndex    = m_LogHistoryPageIndex;
-        filePosition = m_LogHistoryFilePosition;
-    }
-
-    bool hasMorePages = (filePosition > 0);
-    if (!hasMorePages)
-    {
-        try
-        {
-            const int nextHandle = kopen_trw(PString::format_string("{}.{}", m_LogFilePath, pageIndex).c_str(), O_RDONLY);
-            kclose(nextHandle);
-            hasMorePages = true;
-        }
-        catch (...) {}
+        m_LogHistoryActive = false;
     }
 
     SerialProtocol::LogHistoryComplete reply;
@@ -751,99 +549,102 @@ void KLogManager::HandleRequestLogHistory(const SerialProtocol::RequestLogHistor
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void KLogManager::OpenLogFile()
+bool KLogManager::ReadLogHistory(const SerialProtocol::RequestLogHistory& packet)
 {
-    try
+    int64_t sequence        = m_LogHistorySequence;
+    off_t   filePosition    = m_LogHistoryFilePosition;
+    bool    needsSearch     = false;
+    if (packet.LastTimestamp == 0)
     {
-        m_LogFileHandle = kopen_trw(m_LogFilePath.c_str(), O_WRONLY | O_CREAT | O_APPEND);
-        struct stat fileStats;
-        if (kread_stat(m_LogFileHandle, &fileStats) == PErrorCode::Success) {
-            m_CurrentFileSize = static_cast<size_t>(fileStats.st_size);
-        } else {
-            m_CurrentFileSize = 0;
+        sequence = m_LogFileManager.GetHistoryRange().Current;
+        filePosition = -1;
+    }
+    else if (!m_LogHistoryActive || packet.LastTimestamp != m_LogHistoryOldestTimestamp)
+    {
+        if (!FindHistoryFile(packet.LastTimestamp, sequence)) {
+            return false;
+        }
+        needsSearch = true;
+    }
+
+    const int fileHandle = m_LogFileManager.OpenHistoryFile(sequence);
+    PScopeExit closeHandle([fileHandle]() { kclose(fileHandle); });
+    if (needsSearch)
+    {
+        const off_t fileSize = klseek_trw(fileHandle, 0, SEEK_END);
+        filePosition = FindEndPositionBeforeTimestamp(fileHandle, fileSize, packet.LastTimestamp);
+    }
+    else if (filePosition == -1)
+    {
+        filePosition = klseek_trw(fileHandle, 0, SEEK_END);
+    }
+    const off_t seekPos = std::max(off_t(0), filePosition - off_t(packet.PageSize));
+    klseek_trw(fileHandle, seekPos, SEEK_SET);
+
+    static constexpr size_t CHUNK_SIZE = 512;
+
+    char    chunk[CHUNK_SIZE];
+    PString lineBuffer;
+
+    int64_t batchOldestTimestamp    = INT64_MAX;
+    off_t   actualStart             = seekPos;
+    off_t   bytesRemaining          = filePosition - seekPos;
+    bool    skipToNewline           = (seekPos > 0);
+    while (bytesRemaining > 0)
+    {
+        const size_t    toRead      = size_t(std::min(off_t(CHUNK_SIZE), bytesRemaining));
+        const size_t    bytesRead   = kread_trw(fileHandle, chunk, toRead);
+        if (bytesRead == 0) {
+            break;
+        }
+        bytesRemaining -= off_t(bytesRead);
+
+        const char* segmentStart    = chunk;
+        const char* chunkEnd        = chunk + bytesRead;
+
+        if (skipToNewline)
+        {
+            const char* newline = static_cast<const char*>(memchr(segmentStart, '\n', chunkEnd - segmentStart));
+            if (newline == nullptr)
+            {
+                actualStart += off_t(bytesRead);
+                continue;
+            }
+            actualStart += off_t(newline + 1 - segmentStart);
+            segmentStart = newline + 1;
+            skipToNewline = false;
+        }
+
+        while (segmentStart < chunkEnd)
+        {
+            const char* newline = static_cast<const char*>(memchr(segmentStart, '\n', chunkEnd - segmentStart));
+            if (newline != nullptr)
+            {
+                lineBuffer.append(segmentStart, newline - segmentStart);
+                segmentStart = newline + 1;
+
+                SerialProtocol::LogMessage  msgHeader;
+                PString                     message;
+                if (ParseLogfileLine(lineBuffer, msgHeader, message))
+                {
+                    batchOldestTimestamp = std::min(batchOldestTimestamp, msgHeader.Timestamp);
+                    SerialCommandHandler::Get().SendSerialData(&msgHeader, sizeof(msgHeader), message.data(), message.size());
+                }
+                lineBuffer.clear();
+            }
+            else
+            {
+                lineBuffer.append(segmentStart, chunkEnd - segmentStart);
+                break;
+            }
         }
     }
-    catch (...)
-    {
-        m_LogFileHandle   = -1;
-        m_CurrentFileSize = 0;
-    }
-}
 
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void KLogManager::RotateLogFiles()
-{
-    kclose(m_LogFileHandle);
-    m_LogFileHandle = -1;
-
-    for (int i = m_MaxLogFiles - 2; i >= 0; --i)
-    {
-        krename(KLocateFlags(KLocateFlag::KernelCtx),
-                PString::format_string("{}.{}", m_LogFilePath, i).c_str(),
-                PString::format_string("{}.{}", m_LogFilePath, i + 1).c_str());
-    }
-    krename(KLocateFlags(KLocateFlag::KernelCtx),
-            m_LogFilePath.c_str(),
-            PString::format_string("{}.0", m_LogFilePath).c_str());
-
-    {
-        kassert(!m_Mutex.IsLocked());
-        CRITICAL_SCOPE(m_Mutex);
-        if (m_LogHistoryActive) {
-            ++m_LogHistoryPageIndex;
-        }
-    }
-
-    OpenLogFile();
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void KLogManager::WriteEntryToFile(int64_t timestamp,
-                                   const PString& categoryName, const char* severityName,
-                                   const PString& message)
-{
-    if (m_LogFileHandle < 0) {
-        return;
-    }
-    const time_t seconds      = static_cast<time_t>(timestamp / 1'000'000'000LL);
-    const int    centiseconds = static_cast<int>((timestamp % 1'000'000'000LL) / 10'000'000LL);
-    const tm*    timeInfo     = gmtime(&seconds);
-
-    const PString humanTS = PString::format_string("{:04}{:02}{:02}.{:02}:{:02}:{:02}.{:02}",
-        timeInfo->tm_year + 1900,
-        timeInfo->tm_mon + 1,
-        timeInfo->tm_mday,
-        timeInfo->tm_hour,
-        timeInfo->tm_min,
-        timeInfo->tm_sec,
-        centiseconds);
-
-    PString escaped;
-    escaped.reserve(message.size());
-    for (const char character : message)
-    {
-        if (character == '\\')      { escaped += "\\\\"; }
-        else if (character == '\n') { escaped += "\\n"; }
-        else if (character == '"')  { escaped += "\\\""; }
-        else                        { escaped += character; }
-    }
-
-    const PString line = PString::format_string("{} {} {} {} \"{}\"\n",
-        humanTS, timestamp, categoryName, severityName, escaped);
-
-    size_t written = 0;
-    kwrite(m_LogFileHandle, line.data(), line.size(), written);
-    m_CurrentFileSize += written;
-
-    if (m_CurrentFileSize >= m_MaxLogFileSize) {
-        RotateLogFiles();
-    }
+    m_LogHistoryActive = true;
+    m_LogHistoryOldestTimestamp = batchOldestTimestamp;
+    m_LogHistorySequence = (actualStart == 0) ? sequence - 1 : sequence;
+    m_LogHistoryFilePosition = (actualStart == 0) ? -1 : actualStart;
+    return m_LogHistorySequence >= m_LogFileManager.GetHistoryRange().Oldest;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

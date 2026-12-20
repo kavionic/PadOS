@@ -9,18 +9,19 @@
 #pragma once
 
 #include <deque>
+#include <map>
 #include <print>
 #include <vector>
 
-#include <SerialConsole/LogMessages.h>
-
 #include <stdint.h>
-#include <Utils/String.h>
-#include <Utils/EnumUtils.h>
-#include <Kernel/KThread.h>
-#include <Kernel/KMutex.h>
-#include <Kernel/KConditionVariable.h>
 
+#include <Kernel/KConditionVariable.h>
+#include <Kernel/KMutex.h>
+#include <Kernel/KThread.h>
+#include <Kernel/Logging/LogFileManager.h>
+#include <SerialConsole/LogMessages.h>
+#include <Utils/EnumUtils.h>
+#include <Utils/String.h>
 
 enum class PLogSeverity : uint8_t;
 enum class PLogChannel : uint8_t;
@@ -53,7 +54,7 @@ public:
 
     KLogManager();
 
-    void Setup(int threadPriority, size_t threadStackSize,
+    void Setup(int threadPriority, int rotatorThreadPriority,
                const char* logFilePath    = "/var/logs/system.log",
                size_t      maxLogFileSize = 512 * 1024,
                int         maxLogFiles    = 100);
@@ -85,22 +86,17 @@ public:
 private:
     void RegisterSerialHandlers();
 
-    void HandleRequestLogCategories(const SerialProtocol::RequestLogCategories& packet);
-    void HandleRequestLogSeverities(const SerialProtocol::RequestLogSeverities& packet);
-    void HandleRequestLogHistory(const SerialProtocol::RequestLogHistory& packet);
-
-    void    OpenLogFile();
-    void    RotateLogFiles();
-    void    WriteEntryToFile(int64_t timestamp,
-                             const PString& categoryName, const char* severityName,
-                             const PString& message);
+    void    HandleRequestLogCategories(const SerialProtocol::RequestLogCategories& packet);
+    void    HandleRequestLogSeverities(const SerialProtocol::RequestLogSeverities& packet);
+    void    HandleRequestLogHistory(const SerialProtocol::RequestLogHistory& packet);
+    bool    ReadLogHistory(const SerialProtocol::RequestLogHistory& packet);
 
     bool ParseLogfileLine(const PString& lineBuffer, SerialProtocol::LogMessage& msgHeader, PString& payload);
 
     static int64_t  ParseLineTimestamp(const char* line, size_t length);
-    static int64_t  ReadFileFirstTimestamp(const PString& filename);
+    int64_t         ReadFileFirstTimestamp(int64_t sequence);
     static off_t    FindEndPositionBeforeTimestamp(int fileHandle, off_t fileSize, int64_t targetTimestamp);
-    bool            FindFilePositionForTimestamp(int64_t targetTimestamp, int& outPageIndex, off_t& outFilePosition);
+    bool            FindHistoryFile(int64_t targetTimestamp, int64_t& outSequence);
 
     CategoryDesc*       FindCategoryDesc(uint32_t categoryHash);
     const CategoryDesc* FindCategoryDesc(uint32_t categoryHash) const { return const_cast<KLogManager*>(this)->FindCategoryDesc(categoryHash); }
@@ -113,15 +109,14 @@ private:
     std::deque<LogEntry>        m_LogEntries;
     TimeValNanos                m_PreviousTimestamp;
 
-    PString     m_LogFilePath;
-    size_t      m_MaxLogFileSize      = 10 * 1024;
-    int         m_MaxLogFiles         = 5;
-    int         m_LogFileHandle       = -1;
-    size_t      m_CurrentFileSize     = 0;
-    int         m_LogHistoryPageIndex       = 0;
-    off_t       m_LogHistoryFilePosition    = -1;
-    bool        m_LogHistoryActive          = false;
-    int64_t     m_LogHistoryOldestTimestamp = 0;
+    KLogFileManager m_LogFileManager;
+
+    // The serial command thread owns this cursor. Renaming an archive
+    // changes its slot but never its sequence or the offset within it.
+    int64_t m_LogHistorySequence        = 0;
+    int64_t m_LogHistoryOldestTimestamp = 0;
+    off_t   m_LogHistoryFilePosition    = -1;
+    bool    m_LogHistoryActive          = false;
 };
 
 } // namespace

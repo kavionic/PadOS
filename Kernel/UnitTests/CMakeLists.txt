@@ -9,6 +9,7 @@ target_sources(PadOS_Kernel_Unconditional PRIVATE
 	USBHIDReportParser_unittest.cpp
 	MemoryProtection_unittest.cpp
 	FileAccess_unittest.cpp
+	LogArchiveIndex_unittest.cpp
 	DisplayFont_unittest.cpp
 	DisplayBrush_unittest.cpp
 	DisplayResources_unittest.cpp

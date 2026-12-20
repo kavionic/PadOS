@@ -17,9 +17,8 @@
 #include <GUI/Style/GUIStyleInfo.h>
 #include <GUI/Style/ScrollBarStyleData.h>
 #include <GUI/Style/TabViewStyleData.h>
+#include <Storage/Path.h>
 #include <Utils/String.h>
-
-class PPath;
 
 namespace pugi
 {
@@ -254,7 +253,7 @@ struct PProgressBarSkin
 class PSkinnableGUIStyle : public PGUIStyle
 {
 public:
-    // Load Style.xml, widget XML files and their assets for this instance.
+    // Load the palette, effects and frames now. Widget skins are loaded on first renderer lookup.
     explicit PSkinnableGUIStyle(const PPath& directory, PApplication* application = nullptr);
 
     virtual PRect GetFrameInsets(PGUIFrameStyle frameStyle, PGUIFrameMode mode) const override;
@@ -272,6 +271,9 @@ private:
     static constexpr std::array<const char*, std::to_underlying(PDropdownMenuRowState::Count)> DROPDOWN_ROW_STATE_NAMES = {"Normal", "Selected", "Pressed"};
 
     static constexpr std::array<const char*, std::to_underlying(PTextBoxSkinState::Count)> TEXT_BOX_STATE_NAMES = {"Normal", "ReadOnly"};
+
+    virtual void    CreateRenderer(PGUIComponentID componentID, PApplication* application) const override;
+    void            CreateDropdownMenuRenderers(PApplication* application) const;
 
     static PGUIStyleVariantInfo LoadVariantInfo(const PString& variant, const PPath& directory);
     static void ValidateIndicatorSkin(const PButtonIndicatorSkin& skin);
@@ -317,6 +319,8 @@ private:
         PApplication* application,
         const PPoint& imageSize = PPoint(1.0f),
         PImageLayoutMode imageLayout = PImageLayoutMode::ViewRelative);
+
+    const PPath m_Directory;
 
     std::array<PBrush, std::to_underlying(PGUIFrameStyle::Count)> m_FrameBrushes;
     std::array<std::array<PRect, std::to_underlying(PGUIFrameMode::Count)>, std::to_underlying(PGUIFrameStyle::Count)> m_FrameInsets;

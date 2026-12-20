@@ -123,7 +123,7 @@ TEST(FontSelection, TextViewsFollowStyleColorsAndPreserveExplicitOverrides)
         root->AddChild(label);
         root->AddChild(xmlLabel);
         root->Hide();
-        ASSERT_TRUE(application.AddView(root, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
         PScopeExit removeRoot([&application, &root] { application.RemoveView(root); });
         EXPECT_EQ(xmlLabel->GetFgColor(), PColor(PNamedColors::white));
 
@@ -136,7 +136,7 @@ TEST(FontSelection, TextViewsFollowStyleColorsAndPreserveExplicitOverrides)
 
         application.RemoveView(root);
         application.SetGUIStyle(ptr_new<PTextViewColorTestStyle>(&application, firstColor));
-        ASSERT_TRUE(application.AddView(root, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
         EXPECT_EQ(label->GetFgColor(), firstColor);
         EXPECT_EQ(xmlLabel->GetFgColor(), firstColor);
     });

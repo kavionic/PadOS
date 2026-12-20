@@ -89,7 +89,7 @@ TEST(ScrollView, AutoCreatesCoupledBarsAndRemovesThemWhenTheContentFits)
         view->SetScrollBarMode(POrientation::Vertical, PScrollBarMode::Auto);
         content->SetContentSize(PPoint(300.0f, 201.0f));
         view->SetScrolledView(content);
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
 
@@ -140,7 +140,7 @@ TEST(ScrollView, AutoReserveKeepsItsBarsAndViewportWhileVisibilityChanges)
         view->SetScrollBarMode(POrientation::Vertical, PScrollBarMode::AutoReserve);
         content->SetContentSize(PPoint(100.0f, 100.0f));
         view->SetScrolledView(content);
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit      removeView([&application, &view] { application.RemoveView(view); });
         Ptr<PScrollBar> horizontalBar   = content->GetHScrollBar();
         Ptr<PScrollBar> verticalBar     = content->GetVScrollBar();

@@ -7,15 +7,17 @@
 
 #pragma once
 
-#include <array>
 #include <cerrno>
 #include <functional>
+#include <initializer_list>
+#include <set>
 
 #include <gtest/gtest.h>
 #include <pugixml.hpp>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <GUI/Styles/SkinnableGUIStyle.h>
 #include <Storage/File.h>
 #include <Storage/Path.h>
 #include <Storage/StandardPaths.h>
@@ -25,20 +27,17 @@
 class PSkinnableGUIStyleTestDirectory
 {
 public:
-    explicit PSkinnableGUIStyleTestDirectory(const char* testName)
+    explicit PSkinnableGUIStyleTestDirectory(const char* testName, std::initializer_list<const char*> widgetFiles = {})
         : m_Path(PStandardPaths::GetPath(PStandardPath::GUI, PString::format_string("Styles/Skinned/{}", testName)))
     {
-        for (size_t index = 0; index < FILE_NAMES.size(); ++index)
-        {
-            m_FilePaths[index] = m_Path;
-            m_FilePaths[index].Append(FILE_NAMES[index]);
-        }
         if (mkdir(m_Path.c_str(), S_IRWXU) != 0) {
             PERROR_THROW_CODE(PErrorCode(errno));
         }
         m_OwnsDirectory = true;
         PScopeFail cleanup([this]() { Cleanup(); });
-        for (const char* fileName : FILE_NAMES) {
+        WriteFile("Style.xml");
+        WriteFile("Frames.xml");
+        for (const char* fileName : widgetFiles) {
             WriteFile(fileName);
         }
     }
@@ -49,6 +48,13 @@ public:
     PSkinnableGUIStyleTestDirectory& operator=(const PSkinnableGUIStyleTestDirectory&) = delete;
 
     const PPath& GetPath() const { return m_Path; }
+
+    template<typename TRenderer>
+    bool HasRenderer(PApplication& application, PGUIComponentID componentID) const
+    {
+        const PSkinnableGUIStyle style(m_Path, &application);
+        return style.GetRenderer<TRenderer>(componentID) != nullptr;
+    }
 
     // Each edit starts from the original XML so invalid values do not accumulate.
     void WriteFile(const char* fileName, const std::function<void(pugi::xml_node)>& edit = {})
@@ -72,6 +78,8 @@ public:
         document.save(writer);
         PPath targetPath(m_Path);
         targetPath.Append(fileName);
+        // Register the path before creating the file so cleanup also covers failed writes.
+        m_FilePaths.insert(targetPath.GetPath());
         PFile target(targetPath.GetPath(), O_WRONLY | O_CREAT | O_TRUNC);
         if (!target.IsValid() || !target.Write(output)) {
             PERROR_THROW_CODE_WHAT(PErrorCode::IO, "Unable to write test skin XML");
@@ -111,7 +119,7 @@ private:
     {
         if (m_OwnsDirectory)
         {
-            for (const PPath& path : m_FilePaths)
+            for (const PString& path : m_FilePaths)
             {
                 if (unlink(path.c_str()) != 0) {
                     EXPECT_EQ(errno, ENOENT);
@@ -122,12 +130,7 @@ private:
         }
     }
 
-    static constexpr std::array<const char*, 13> FILE_NAMES = {
-        "Style.xml", "Frames.xml", "Button.xml", "CheckBox.xml", "RadioButton.xml", "Slider.xml",
-        "ScrollBar.xml", "TabView.xml", "DropdownMenu.xml", "GroupView.xml", "ProgressBar.xml", "TextBox.xml", "ColumnView.xml"
-    };
-
-    PPath m_Path;
-    std::array<PPath, FILE_NAMES.size()> m_FilePaths;
-    bool m_OwnsDirectory = false;
+    PPath               m_Path;
+    std::set<PString>   m_FilePaths;
+    bool                m_OwnsDirectory = false;
 };

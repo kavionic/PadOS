@@ -71,7 +71,7 @@ TEST(ServerView, DISABLED_SwappingSiblingsRepaintsOverwrittenSubtrees)
             parent->AddChild(first);
             parent->AddChild(overwritten);
             overwritten->AddChild(grandchild);
-            ASSERT_TRUE(application.AddView(parent, PViewDockType::TopLevelView));
+            ASSERT_TRUE(application.AddView(parent, PViewDockType::RootLevelView));
             PScopeExit removeView([&application, &parent] { application.RemoveView(parent); });
             ASSERT_NO_FATAL_FAILURE(DrainServerViewMovePaints(application));
             ASSERT_GT(first->GetPaintCount(), 0u);
@@ -109,7 +109,7 @@ TEST(ServerView, DISABLED_PartialSiblingOverwritesRepaintOnlyLostPixels)
         parent->AddChild(first);
         parent->AddChild(overwritten);
         overwritten->AddChild(grandchild);
-        ASSERT_TRUE(application.AddView(parent, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(parent, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &parent] { application.RemoveView(parent); });
         ASSERT_NO_FATAL_FAILURE(DrainServerViewMovePaints(application));
         ASSERT_GT(first->GetPaintCount(), 0u);
@@ -143,7 +143,7 @@ TEST(ServerView, DISABLED_OverwrittenPixelsReachMovingDescendantsOfStationaryVie
         parent->AddChild(stationary);
         parent->AddChild(moving);
         stationary->AddChild(grandchild);
-        ASSERT_TRUE(application.AddView(parent, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(parent, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &parent] { application.RemoveView(parent); });
         ASSERT_NO_FATAL_FAILURE(DrainServerViewMovePaints(application));
         ASSERT_GT(stationary->GetPaintCount(), 0u);
@@ -174,7 +174,7 @@ TEST(ServerView, DISABLED_TransparentSiblingSwapRepaintsOnlyTheLostBacking)
         Ptr<PServerViewMoveTestView>    overwritten = ptr_new<PServerViewMoveTestView>(PRect(0, 16, 40, 32), PNamedColors::blue, PViewFlag::Transparent);
         parent->AddChild(first);
         parent->AddChild(overwritten);
-        ASSERT_TRUE(application.AddView(parent, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(parent, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &parent] { application.RemoveView(parent); });
         ASSERT_NO_FATAL_FAILURE(DrainServerViewMovePaints(application));
         ASSERT_GT(first->GetPaintCount(), 0u);
@@ -207,7 +207,7 @@ TEST(ServerView, DISABLED_CrossSubtreeSwapsRepaintOnlyOverwrittenChildPixels)
         parent->AddChild(upper);
         lower->AddChild(first);
         upper->AddChild(overwritten);
-        ASSERT_TRUE(application.AddView(parent, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(parent, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &parent] { application.RemoveView(parent); });
         ASSERT_NO_FATAL_FAILURE(DrainServerViewMovePaints(application));
         ASSERT_GT(lower->GetPaintCount(), 0u);
@@ -241,7 +241,7 @@ TEST(ServerView, DISABLED_NonoverlappingMovesReuseExistingPixels)
         Ptr<PServerViewMoveTestView>    second  = ptr_new<PServerViewMoveTestView>(PRect(0, 16, 40, 32), PNamedColors::blue);
         parent->AddChild(first);
         parent->AddChild(second);
-        ASSERT_TRUE(application.AddView(parent, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(parent, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &parent] { application.RemoveView(parent); });
         ASSERT_NO_FATAL_FAILURE(DrainServerViewMovePaints(application));
         ASSERT_GT(first->GetPaintCount(), 0u);

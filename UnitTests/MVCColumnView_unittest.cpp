@@ -381,7 +381,7 @@ TEST(MVCColumnView, HeaderReorderingWaitsUntilThePointerCrossesAnAdjacentColumn)
         view->InsertColumn("First", 100.0f, 101);
         view->InsertColumn("Second", 100.0f, 202);
         view->InsertColumn("Third", 100.0f, 303);
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
         Ptr<PView> header = view->FindChild("column_header", false);
@@ -426,7 +426,7 @@ TEST(MVCColumnView, HeaderResizeIgnoresScrollOffsetChangesDuringTheDrag)
         view->MoveTo(PApplication::GetScreenFrame().BottomRight());
         view->InsertColumn("First", 200.0f, 101);
         view->InsertColumn("Second", 200.0f, 202);
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
         view->GetScrollContainer()->ScrollScrolledViewTo(PPoint(-view->GetContentSize().x, 0.0f));
@@ -474,7 +474,7 @@ TEST(MVCColumnView, RowSelectionIgnoresOtherButtonsAndCancelsWhenScrollingTakesC
             view->AddItem(ptr_new<PMVCColumnViewTestItem>(index));
         }
         view->EndUpdate();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
         Ptr<PView> content = view->GetContentView();
@@ -531,7 +531,7 @@ TEST(MVCColumnView, PointerClickFollowsItemIdentityThroughContentChanges)
         view->AddItem(pressedItem);
         view->AddItem(ptr_new<PMVCColumnViewTestItem>(10));
         view->AddItem(ptr_new<PMVCColumnViewTestItem>(20));
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
         Ptr<PView>                  content     = view->GetContentView();
@@ -592,7 +592,7 @@ TEST(MVCColumnView, PointerReleaseDoesNotClickAnotherOrRemovedItem)
         view->SetUniformItemHeight(true, 24.0f);
         view->AddItem(ptr_new<PMVCColumnViewTestItem>(10));
         view->AddItem(ptr_new<PMVCColumnViewTestItem>(20));
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
         Ptr<PView>  content     = view->GetContentView();
@@ -659,7 +659,7 @@ TEST(MVCColumnView, CapturingRowsAndChildControlsDoNotToggleRowSelection)
             return row;
         });
         view->AddItem(ptr_new<PMVCColumnViewTestItem>(0));
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
         Ptr<PButton>    row     = view->FindChild<PButton>("interactive_row");
@@ -724,7 +724,7 @@ TEST(MVCColumnView, TouchSelectionOwnsCaptureAndEndsWhenAnotherViewTakesIt)
             return row;
         });
         view->AddItem(ptr_new<PMVCColumnViewTestItem>(0));
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
         Ptr<PView>  content     = view->GetContentView();
@@ -917,7 +917,7 @@ TEST(MVCColumnView, SortingPreservesAttachedRowsWithoutRebindingOrRecreatingServ
             view->AddItem(ptr_new<PMVCColumnViewTestItem>(index));
         }
         view->EndUpdate();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
 
@@ -972,7 +972,7 @@ TEST(MVCColumnView, DISABLED_CellInvalidationRepaintsOnlyTheRequestedColumnAfter
         view->AddItem(ptr_new<PMVCColumnViewTestItem>(0));
         view->AddItem(ptr_new<PMVCColumnViewTestItem>(1));
         view->EndUpdate();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         ASSERT_NO_FATAL_FAILURE(DrainMVCColumnViewPaints(application));
 
@@ -1074,7 +1074,7 @@ TEST(MVCColumnView, SortingPreservesViewportOffsetWhileHoveringTheScrollBar)
             view->AddItem(ptr_new<PMVCColumnViewTestItem>(index));
         }
         view->EndUpdate();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
         view->GetScrollContainer()->ScrollScrolledViewTo(PPoint(-120.0f, -400.0f));
@@ -1131,7 +1131,7 @@ TEST(MVCColumnView, ScrollBarKnobDragsSynchronizeContentAndHeaderBeforeRelease)
             view->AddItem(ptr_new<PMVCColumnViewTestItem>(index));
         }
         view->EndUpdate();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->RefreshLayout(5, true);
         Ptr<PScrollBar> horizontal  = view->GetScrollContainer()->FindChild<PScrollBar>("horizontal_scroll", false);

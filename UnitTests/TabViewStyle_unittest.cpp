@@ -334,7 +334,7 @@ TEST(TabViewStyle, TouchSelectsOnDownAndReleaseDoesNotChangeSelection)
         tabs->SetSelection(0, false);
         tabs->SetFrame(PRect(0.0f, 0.0f, 400.0f, 120.0f));
         tabs->MoveTo(PApplication::GetScreenFrame().BottomRight());
-        ASSERT_TRUE(application.AddView(tabs, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(tabs, PViewDockType::RootLevelView));
         PScopeExit removeTabs([&application, &tabs] { application.RemoveView(tabs); });
         ASSERT_NE(tabs->GetServerHandle(), INVALID_HANDLE);
         Ptr<PScrollView> topView = tabs->GetChildAt<PScrollView>(size_t(0));
@@ -388,7 +388,7 @@ TEST(TabViewStyle, MouseHoverDoesNotSelectAndScrollPreservesSelection)
         tabs->SetSelection(1, false);
         tabs->SetFrame(PRect(0.0f, 0.0f, 160.0f, 120.0f));
         tabs->MoveTo(PApplication::GetScreenFrame().BottomRight());
-        ASSERT_TRUE(application.AddView(tabs, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(tabs, PViewDockType::RootLevelView));
         PScopeExit removeTabs([&application, &tabs] { application.RemoveView(tabs); });
         ASSERT_NE(tabs->GetServerHandle(), INVALID_HANDLE);
         Ptr<PScrollView> topView = tabs->GetChildAt<PScrollView>(size_t(0));
@@ -448,7 +448,7 @@ TEST(TabViewStyle, CancelAndWheelPreserveSelectionAndTabEditsCancelInteraction)
         tabs->SetSelection(1, false);
         tabs->SetFrame(PRect(0.0f, 0.0f, 160.0f, 120.0f));
         tabs->MoveTo(PApplication::GetScreenFrame().BottomRight());
-        ASSERT_TRUE(application.AddView(tabs, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(tabs, PViewDockType::RootLevelView));
         PScopeExit removeTabs([&application, &tabs] { application.RemoveView(tabs); });
         ASSERT_NE(tabs->GetServerHandle(), INVALID_HANDLE);
         Ptr<PScrollView> topView = tabs->GetChildAt<PScrollView>(size_t(0));
@@ -506,7 +506,7 @@ TEST(TabViewStyle, ScrollPreservesSelectionChangedByNotification)
         tabs->SetSelection(2, false);
         tabs->SetFrame(PRect(0.0f, 0.0f, 160.0f, 120.0f));
         tabs->MoveTo(PApplication::GetScreenFrame().BottomRight());
-        ASSERT_TRUE(application.AddView(tabs, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(tabs, PViewDockType::RootLevelView));
         PScopeExit removeTabs([&application, &tabs] { application.RemoveView(tabs); });
         ASSERT_NE(tabs->GetServerHandle(), INVALID_HANDLE);
         Ptr<PScrollView> topView = tabs->GetChildAt<PScrollView>(size_t(0));
@@ -590,7 +590,7 @@ TEST(TabViewStyle, PressedAppearanceClearsOnReleaseEvenWhenTheTabRemainsHovered)
         tabs->SetSelection(0, false);
         tabs->SetFrame(PRect(0, 0, 400, 140));
         tabs->MoveTo(PApplication::GetScreenFrame().BottomRight());
-        ASSERT_TRUE(application.AddView(tabs, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(tabs, PViewDockType::RootLevelView));
         PScopeExit removeTabs([&application, &tabs] { application.RemoveView(tabs); });
         const Ptr<PScrollView> topView = tabs->GetChildAt<PScrollView>(size_t(0));
         ASSERT_NE(topView, nullptr);

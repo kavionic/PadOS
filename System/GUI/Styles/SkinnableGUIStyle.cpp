@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <exception>
 #include <string_view>
 
 #include <App/Application.h>
@@ -94,7 +95,7 @@ PRect PSliderKnobSkin::GetBounds() const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PSkinnableGUIStyle::PSkinnableGUIStyle(const PPath& directory, PApplication* application) : PGUIStyle(application)
+PSkinnableGUIStyle::PSkinnableGUIStyle(const PPath& directory, PApplication* application) : PGUIStyle(application), m_Directory(directory)
 {
     if (application == nullptr) {
         application = PApplication::GetCurrentApplication();
@@ -104,73 +105,6 @@ PSkinnableGUIStyle::PSkinnableGUIStyle(const PPath& directory, PApplication* app
     }
     LoadStyle(directory, application);
     LoadFrames(directory, application);
-    const PBrush background = GetBrush(PGUIColorID::Background);
-    const PButtonSkin buttonSkin = LoadButtonSkin(directory, application);
-    const PCheckBoxSkin checkBoxSkin = LoadCheckBoxSkin(directory, application);
-    const PColumnViewSkin columnViewSkin = LoadColumnViewSkin(directory, application);
-    const PRadioButtonSkin radioButtonSkin = LoadRadioButtonSkin(directory, application);
-    const PSliderSkin sliderSkin = LoadSliderSkin(directory, application);
-    const PScrollBarSkin scrollBarSkin = LoadScrollBarSkin(directory, application);
-    const PTabViewSkin tabViewSkin = LoadTabViewSkin(directory, application);
-    const PDropdownMenuSkin dropdownMenuSkin = LoadDropdownMenuSkin(directory, application);
-    const PTextBoxSkin textBoxSkin = LoadTextBoxSkin(directory, application);
-    const PGroupViewSkin groupViewSkin = LoadGroupViewSkin(directory, application);
-    const PProgressBarSkin progressBarSkin = LoadProgressBarSkin(directory, application);
-
-    if (buttonSkin.LabelPadding.left < 0.0f || buttonSkin.LabelPadding.top < 0.0f
-        || buttonSkin.LabelPadding.right < 0.0f || buttonSkin.LabelPadding.bottom < 0.0f) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    ValidateIndicatorSkin(checkBoxSkin);
-    ValidateColumnViewSkin(columnViewSkin);
-    ValidateIndicatorSkin(radioButtonSkin);
-    ValidateSliderSkin(sliderSkin);
-    ValidateScrollBarSkin(scrollBarSkin);
-    ValidateTabViewSkin(tabViewSkin);
-    ValidateDropdownMenuSkin(dropdownMenuSkin);
-    ValidateTextBoxSkin(textBoxSkin);
-    ValidateGroupViewSkin(groupViewSkin);
-    ValidateProgressBarSkin(progressBarSkin);
-    if (!PMath::is_finite(radioButtonSkin.LabelVerticalSpacing)) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    if (buttonSkin.States[0].Background.IsValid()) {
-        SetRenderer(PGUIComponentID::Button, ptr_new<PViewRendererButtonSkinned>(buttonSkin));
-    }
-    if (checkBoxSkin.States[0].Background.IsValid()) {
-        SetRenderer(PGUIComponentID::CheckBox, ptr_new<PViewRendererCheckBoxSkinned>(checkBoxSkin));
-    }
-    SetRenderer(PGUIComponentID::ColumnView, ptr_new<PViewRendererColumnViewSkinned>(columnViewSkin));
-    if (radioButtonSkin.States[0].Background.IsValid()) {
-        SetRenderer(PGUIComponentID::RadioButton, ptr_new<PViewRendererRadioButtonSkinned>(radioButtonSkin));
-    }
-    if (sliderSkin.Horizontal.Track.IsValid() && sliderSkin.Vertical.Track.IsValid()) {
-        SetRenderer(PGUIComponentID::Slider, ptr_new<PViewRendererSliderSkinned>(sliderSkin));
-    }
-    if (scrollBarSkin.Horizontal.Track.States[0].Image.IsValid() && scrollBarSkin.Vertical.Track.States[0].Image.IsValid()) {
-        SetRenderer(PGUIComponentID::ScrollBar, ptr_new<PViewRendererScrollBarSkinned>(scrollBarSkin));
-    }
-    if (dropdownMenuSkin.States[0].Background.IsValid()) {
-        SetRenderer(PGUIComponentID::DropdownMenu, ptr_new<PViewRendererDropdownMenuSkinned>(dropdownMenuSkin));
-    }
-    if (dropdownMenuSkin.PopupFrame.IsValid()) {
-        SetRenderer(PGUIComponentID::DropdownMenuPopupFrame, ptr_new<PViewRendererDropdownMenuPopupFrameSkinned>(dropdownMenuSkin, background));
-    }
-    if (dropdownMenuSkin.PopupFrame.IsValid()) {
-        SetRenderer(PGUIComponentID::DropdownMenuPopup, ptr_new<PViewRendererDropdownMenuPopupSkinned>(dropdownMenuSkin));
-    }
-    if (textBoxSkin.States[0].IsValid()) {
-        SetRenderer(PGUIComponentID::TextBox, ptr_new<PViewRendererTextBoxSkinned>(textBoxSkin));
-    }
-    if (groupViewSkin.Frame.IsValid()) {
-        SetRenderer(PGUIComponentID::GroupView, ptr_new<PViewRendererGroupViewSkinned>(groupViewSkin));
-    }
-    if (progressBarSkin.Horizontal.Track.IsValid()) {
-        SetRenderer(PGUIComponentID::ProgressBar, ptr_new<PViewRendererProgressBarSkinned>(progressBarSkin));
-    }
-    if (tabViewSkin.Frame.IsValid()) {
-        SetRenderer(PGUIComponentID::TabView, ptr_new<PViewRendererTabViewSkinned>(tabViewSkin, background));
-    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -287,6 +221,144 @@ Ptr<const PGUIStyle> PSkinnableGUIStyle::CreateStyle(PApplication* application, 
     }
     const PPath directory(PStandardPaths::GetPath(PStandardPath::GUI, PString::format_string("Styles/{}/{}", GetName(), variant)));
     return ptr_new<PSkinnableGUIStyle>(directory, application);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PSkinnableGUIStyle::CreateRenderer(PGUIComponentID componentID, PApplication* application) const
+{
+    const char* skinName = "widget";
+    try
+    {
+        if (application == nullptr) {
+            PERROR_THROW_CODE(PErrorCode::NOENT);
+        }
+        switch (componentID)
+        {
+            case PGUIComponentID::Button:
+            {
+                skinName = "Button";
+                const PButtonSkin skin = LoadButtonSkin(m_Directory, application);
+                CacheRenderer(componentID, ptr_new<PViewRendererButtonSkinned>(skin));
+                break;
+            }
+            case PGUIComponentID::CheckBox:
+            {
+                skinName = "CheckBox";
+                const PCheckBoxSkin skin = LoadCheckBoxSkin(m_Directory, application);
+                ValidateIndicatorSkin(skin);
+                CacheRenderer(componentID, ptr_new<PViewRendererCheckBoxSkinned>(skin));
+                break;
+            }
+            case PGUIComponentID::ColumnView:
+            {
+                skinName = "ColumnView";
+                const PColumnViewSkin skin = LoadColumnViewSkin(m_Directory, application);
+                ValidateColumnViewSkin(skin);
+                CacheRenderer(componentID, ptr_new<PViewRendererColumnViewSkinned>(skin));
+                break;
+            }
+            case PGUIComponentID::RadioButton:
+            {
+                skinName = "RadioButton";
+                const PRadioButtonSkin skin = LoadRadioButtonSkin(m_Directory, application);
+                ValidateIndicatorSkin(skin);
+                if (!PMath::is_finite(skin.LabelVerticalSpacing)) {
+                    PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Radio button label spacing must be finite");
+                }
+                CacheRenderer(componentID, ptr_new<PViewRendererRadioButtonSkinned>(skin));
+                break;
+            }
+            case PGUIComponentID::Slider:
+            {
+                skinName = "Slider";
+                const PSliderSkin skin = LoadSliderSkin(m_Directory, application);
+                ValidateSliderSkin(skin);
+                CacheRenderer(componentID, ptr_new<PViewRendererSliderSkinned>(skin));
+                break;
+            }
+            case PGUIComponentID::ScrollBar:
+            {
+                skinName = "ScrollBar";
+                const PScrollBarSkin skin = LoadScrollBarSkin(m_Directory, application);
+                ValidateScrollBarSkin(skin);
+                CacheRenderer(componentID, ptr_new<PViewRendererScrollBarSkinned>(skin));
+                break;
+            }
+            case PGUIComponentID::DropdownMenu:
+            case PGUIComponentID::DropdownMenuPopupFrame:
+            case PGUIComponentID::DropdownMenuPopup:
+                skinName = "DropdownMenu";
+                CreateDropdownMenuRenderers(application);
+                break;
+            case PGUIComponentID::GroupView:
+            {
+                skinName = "GroupView";
+                const PGroupViewSkin skin = LoadGroupViewSkin(m_Directory, application);
+                ValidateGroupViewSkin(skin);
+                CacheRenderer(componentID, ptr_new<PViewRendererGroupViewSkinned>(skin));
+                break;
+            }
+            case PGUIComponentID::ProgressBar:
+            {
+                skinName = "ProgressBar";
+                const PProgressBarSkin skin = LoadProgressBarSkin(m_Directory, application);
+                ValidateProgressBarSkin(skin);
+                CacheRenderer(componentID, ptr_new<PViewRendererProgressBarSkinned>(skin));
+                break;
+            }
+            case PGUIComponentID::TabView:
+            {
+                skinName = "TabView";
+                const PTabViewSkin skin = LoadTabViewSkin(m_Directory, application);
+                ValidateTabViewSkin(skin);
+                CacheRenderer(componentID, ptr_new<PViewRendererTabViewSkinned>(skin, GetBrush(PGUIColorID::Background)));
+                break;
+            }
+            case PGUIComponentID::TextBox:
+            {
+                skinName = "TextBox";
+                const PTextBoxSkin skin = LoadTextBoxSkin(m_Directory, application);
+                ValidateTextBoxSkin(skin);
+                CacheRenderer(componentID, ptr_new<PViewRendererTextBoxSkinned>(skin));
+                break;
+            }
+            default:
+                break;
+        }
+    }
+    catch (const std::exception& error)
+    {
+        p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Using default renderer for {} in '{}'. {}", skinName, m_Directory.GetPath(), error.what());
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PSkinnableGUIStyle::CreateDropdownMenuRenderers(PApplication* application) const
+{
+    // Cache a failed load for all three components to avoid retrying the same XML file.
+    PScopeFail fallback([this]()
+    {
+        CacheRenderer(PGUIComponentID::DropdownMenu, nullptr);
+        CacheRenderer(PGUIComponentID::DropdownMenuPopupFrame, nullptr);
+        CacheRenderer(PGUIComponentID::DropdownMenuPopup, nullptr);
+    });
+
+    const PDropdownMenuSkin skin = LoadDropdownMenuSkin(m_Directory, application);
+    ValidateDropdownMenuSkin(skin);
+
+    Ptr<const PViewRenderer>    menu    = ptr_new<PViewRendererDropdownMenuSkinned>(skin);
+    Ptr<const PViewRenderer>    frame   = ptr_new<PViewRendererDropdownMenuPopupFrameSkinned>(skin, GetBrush(PGUIColorID::Background));
+    Ptr<const PViewRenderer>    popup   = ptr_new<PViewRendererDropdownMenuPopupSkinned>(skin);
+
+    CacheRenderer(PGUIComponentID::DropdownMenu, std::move(menu));
+    CacheRenderer(PGUIComponentID::DropdownMenuPopupFrame, std::move(frame));
+    CacheRenderer(PGUIComponentID::DropdownMenuPopup, std::move(popup));
 }
 
 ///////////////////////////////////////////////////////////////////////////////

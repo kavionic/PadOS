@@ -160,7 +160,7 @@ TEST(DropdownMenuStyle, StyleChangesRefreshEditorColors)
         menu->AppendItem("A sufficiently long item to exceed the skin minimum width");
         menu->SetFrame(PRect(0.0f, 0.0f, 200.0f, 40.0f));
         menu->Hide();
-        ASSERT_TRUE(application.AddView(menu, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(menu, PViewDockType::RootLevelView));
         PScopeExit removeMenu([&application, &menu] { application.RemoveView(menu); });
         const Ptr<PTextEditView> editor = menu->GetChildAt<PTextEditView>(size_t(0));
         ASSERT_NE(editor, nullptr);
@@ -388,7 +388,7 @@ TEST(DropdownMenuStyle, SkinnedPopupsShareGeometryForPaintingScrollingAndHitTest
             target->SetFont(ptr_new<PFont>(PFontID::e_FontSmall));
             target->SetFrame(PRect(0, 0, 200, 80));
             target->Hide();
-            ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
+            ASSERT_TRUE(application.AddView(target, PViewDockType::RootLevelView));
             PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
             std::vector<PString>& items = target->GetPopupItems();
             items = {"First", "Second", "Third"};

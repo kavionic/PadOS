@@ -40,7 +40,14 @@ class PView;
 class PApplication : public PLooper, public SignalTarget, public PtrTarget
 {
 public:
-    PApplication(const PString& name);
+    enum class GUIStyleMode : uint8_t
+    {
+        System,
+        Default
+    };
+
+    // Default keeps the built-in style as a local override until SetGUIStyle(nullptr).
+    PApplication(const PString& name, GUIStyleMode styleMode = GUIStyleMode::System);
     ~PApplication();
 
     static PApplication* GetDefaultApplication();
@@ -48,12 +55,17 @@ public:
 
     static PApplication* GetCurrentApplication() { return dynamic_cast<PApplication*>(GetCurrentThread()); }
 
-    // Install an application-local style while holding the application mutex.
-    // Use SetGUIStyleConfiguration() to change the server's selection for all applications.
+    // Hold the application mutex. A local style overrides subsequent system changes.
+    // Pass nullptr to apply the latest system selection and follow future changes.
+    // If loading the selection throws, the previous style and override remain in effect.
+    // Use SetGUIStyleConfiguration() to change the system selection.
     void SetGUIStyle(Ptr<const PGUIStyle> style);
+
     const PGUIStyle* GetGUIStyle() const { return ptr_raw_pointer_cast(m_GUIStyle); }
-    const PString& GetGUIStyleName() const { return m_GUIStyleName; }
-    const PString& GetGUIStyleVariant() const { return m_GUIStyleVariant; }
+
+    // Local overrides have no registered name or variant.
+    const PString&  GetGUIStyleName() const { return m_ActiveGUIStyle.Name; }
+    const PString&  GetGUIStyleVariant() const { return m_ActiveGUIStyle.Variant; }
 
     virtual void Idle() override;
     static PIRect    GetScreenIFrame();
@@ -174,7 +186,8 @@ public:
     // Modifier snapshot for the most recently dispatched keyboard or pointer event.
     uint32_t GetQualifiers() const { return m_KeyQualifiers; }
 
-    // Emitted on this application's looper after attempting a server-selected style.
+    // Reports server broadcasts on the application looper while following the system.
+    // Direct SetGUIStyle() calls notify views without emitting this signal.
     // On failure the previous style remains installed; style and variant identify the failed selection.
     Signal<void(PErrorCode error, const PString& style, const PString& variant)> SignalGUIStyleChanged;
 
@@ -225,10 +238,12 @@ private:
         PPointerCaptureID   CaptureID;
     };
     
-    struct RegistrationReply
+    struct GUIStyleSelection
     {
-        PString Style;
+        PString Name;
         PString Variant;
+
+        bool operator==(const GUIStyleSelection& rhs) const = default;
     };
 
     void NotifyGUIStyleChanged(Ptr<PView> view);
@@ -236,7 +251,7 @@ private:
     void DetachView(Ptr<PView> view, bool detachChildren);
     void RemoveViewFromPointerState(Ptr<PView> view);
     
-    RegistrationReply   ConnectToServer();
+    GUIStyleSelection   ConnectToServer();
     void                PublishRegistration(pid_t processID);
 
     void*   AllocMessageBuffer(int32_t messageID, size_t size);
@@ -321,9 +336,12 @@ private:
     static PApplication* s_DefaultApplication;
     // Outlive members that may release published images during destruction.
     std::set<PImageID> m_AllocatedImageIDs;
-    Ptr<const PGUIStyle> m_GUIStyle;
-    PString m_GUIStyleName = DEFAULT_GUI_STYLE_NAME;
-    PString m_GUIStyleVariant = DEFAULT_GUI_STYLE_VARIANT;
+
+    // Registered names are nonempty. An empty active name identifies a local override.
+    Ptr<const PGUIStyle>    m_GUIStyle;
+    GUIStyleSelection       m_ActiveGUIStyle;
+    GUIStyleSelection       m_SystemGUIStyle;
+
     std::array<PBrush, std::to_underlying(PStandardColorID::Count)> m_StandardBrushes;
     std::map<PNamedColors, PBrush> m_NamedBrushes;
 

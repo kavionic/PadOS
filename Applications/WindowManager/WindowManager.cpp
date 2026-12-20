@@ -79,7 +79,7 @@ void WindowManager::SlotRegisterView(handler_id viewHandle, PViewDockType dockTy
         parent = m_ClientsView;
     } else if (dockType == PViewDockType::StatusBarIcon) {
         parent = m_SidebarView;
-    } else if (dockType == PViewDockType::PopupWindow) {
+    } else if (dockType == PViewDockType::PopupWindow || dockType == PViewDockType::FullscreenWindow) {
         parent = m_TopView;
     }
     if (parent != nullptr)

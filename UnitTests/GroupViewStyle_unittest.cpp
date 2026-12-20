@@ -13,6 +13,7 @@
 #include <GUI/LayoutNode.h>
 #include <GUI/Style/GUIStyle.h>
 #include <GUI/Style/ViewRendererGroupView.h>
+#include <GUI/Styles/Default/ViewRendererGroupViewDefault.h>
 #include <GUI/Styles/SkinnableGUIStyle.h>
 #include <GUI/Styles/Skinned/ViewRendererGroupViewSkinned.h>
 #include <GUI/ViewFactoryContext.h>
@@ -197,7 +198,7 @@ TEST(GroupViewStyle, SkinnedPaintingPreservesBackgroundInheritanceAndDrawingStat
             Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("group_paint_target", PViewFlag::WillDraw);
             parent->AddChild(target);
             parent->Hide();
-            ASSERT_TRUE(application.AddView(parent, PViewDockType::TopLevelView));
+            ASSERT_TRUE(application.AddView(parent, PViewDockType::RootLevelView));
             PScopeExit removeParent([&application, &parent] { application.RemoveView(parent); });
             const Ptr<const PRegion> clip = ptr_new<PRegion>(PIRect(2, 3, 238, 158));
             target->SetDrawingRegion(clip);
@@ -276,18 +277,18 @@ TEST(GroupViewStyle, XMLSkinAllowsSignedSpacingAndRejectsInvalidMetrics)
 {
     RunGUITest([](PApplication& application)
     {
-        PSkinnableGUIStyleTestDirectory directory("GroupViewMetrics");
-        ASSERT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
+        PSkinnableGUIStyleTestDirectory directory("GroupViewMetrics", {"GroupView.xml"});
+        ASSERT_TRUE(directory.HasRenderer<PViewRendererGroupViewSkinned>(application, PGUIComponentID::GroupView));
         directory.WriteFile("GroupView.xml", [](pugi::xml_node root)
         {
             root.attribute("frame_insets") = "Rect(-2, 3, 4, -5)";
             root.attribute("label_padding") = "Rect(-3, -2, 7, 6)";
             root.attribute("label_gap") = "-1";
         });
-        EXPECT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
+        EXPECT_TRUE(directory.HasRenderer<PViewRendererGroupViewSkinned>(application, PGUIComponentID::GroupView));
         directory.WriteFile("GroupView.xml", [](pugi::xml_node root) { root.attribute("label_gap") = "nan"; });
-        EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+        EXPECT_TRUE(directory.HasRenderer<PViewRendererGroupViewDefault>(application, PGUIComponentID::GroupView));
         directory.WriteFile("GroupView.xml", [](pugi::xml_node root) { root.attribute("minimum_size") = "Point(0, 50)"; });
-        EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+        EXPECT_TRUE(directory.HasRenderer<PViewRendererGroupViewDefault>(application, PGUIComponentID::GroupView));
     });
 }

@@ -170,6 +170,7 @@ void PGUIStyle::SetRenderer(PGUIComponentID componentID, Ptr<const PViewRenderer
         PERROR_THROW_CODE(PErrorCode::INVAL);
     }
     m_Renderers[index] = std::move(renderer);
+    m_ConfiguredRenderers[index] = true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -183,8 +184,28 @@ Ptr<const PViewRenderer> PGUIStyle::GetRenderer(PGUIComponentID componentID) con
         return nullptr;
     }
     Ptr<const PViewRenderer>& renderer = m_Renderers[index];
-    if (renderer == nullptr) {
-        renderer = CreateDefaultRenderer(componentID);
+    if (renderer == nullptr)
+    {
+        if (!m_ConfiguredRenderers[index]) {
+            CreateRenderer(componentID, ptr_raw_pointer_cast(m_Application));
+        }
+        if (renderer == nullptr) {
+            renderer = CreateDefaultRenderer(componentID);
+        }
     }
     return renderer;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PGUIStyle::CacheRenderer(PGUIComponentID componentID, Ptr<const PViewRenderer> renderer) const noexcept
+{
+    const size_t index = std::to_underlying(componentID);
+    if (!m_ConfiguredRenderers[index])
+    {
+        m_Renderers[index] = std::move(renderer);
+        m_ConfiguredRenderers[index] = true;
+    }
 }

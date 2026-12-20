@@ -467,7 +467,7 @@ TEST(GUIStyle, AttachedWidgetsTeardownPreviousRendererBeforeRebinding)
         const Ptr<PSlider> slider = ptr_new<PSlider>("style_switch_slider");
         slider->SetFrame(PRect::FromSize(240.0f, 80.0f));
         slider->Hide();
-        ASSERT_TRUE(application.AddView(slider, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(slider, PViewDockType::RootLevelView));
         PScopeExit removeSlider([&application, &slider]() { application.RemoveView(slider); });
         slider->PreferredSizeChanged();
         const WeakPtr<PtrTarget> previousPayload = firstStyle->GetLastPayload();
@@ -554,7 +554,7 @@ TEST(GUIStyle, GenericViewStyleMixinReceivesLifecycleCallbacksThroughPView)
         EXPECT_EQ(firstState->PaintCount, 1u);
         view->MoveTo(PApplication::GetScreenFrame().BottomRight());
         view->Hide();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view]()
         {
             if (view != nullptr && view->HasFlags(PViewFlag::IsAttachedToScreen)) {
@@ -768,7 +768,7 @@ TEST(GUIStyle, RendererActivationTracksAttachmentAndVisibilityWithoutRecreatingC
         slider->MoveTo(PApplication::GetScreenFrame().BottomRight());
         slider->Hide();
         const WeakPtr<PtrTarget> context = style->GetLastPayload();
-        ASSERT_TRUE(application.AddView(slider, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(slider, PViewDockType::RootLevelView));
         PScopeExit removeSlider([&application, &slider]
         {
             if (slider->HasFlags(PViewFlag::IsAttachedToScreen)) {
@@ -830,19 +830,19 @@ TEST(GUIStyle, OnlyRegisteredRootsAndTheirChildrenReceiveStyleChanges)
         });
 
         notifications.clear();
-        application.SetGUIStyle(nullptr);
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
         EXPECT_EQ(notifications, std::vector<PString>({"root", "child"}));
 
         ASSERT_TRUE(application.RemoveView(root));
         ASSERT_TRUE(application.AddHandler(root));
         notifications.clear();
-        application.SetGUIStyle(nullptr);
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
         EXPECT_TRUE(notifications.empty());
 
         ASSERT_TRUE(application.RemoveHandler(root));
         ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
         notifications.clear();
-        application.SetGUIStyle(nullptr);
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
         EXPECT_EQ(notifications, std::vector<PString>({"root", "child"}));
         application.Sync();
     });
@@ -886,7 +886,7 @@ TEST(GUIStyle, StyleCallbacksCanCloseAnotherRootWithoutKeepingItAlive)
         removedRoot->SignalStyleChanged.Connect([&notifications]() { notifications.emplace_back("removed"); });
         lastRoot->SignalStyleChanged.Connect([&notifications]() { notifications.emplace_back("last"); });
 
-        application.SetGUIStyle(nullptr);
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
         EXPECT_EQ(notifications, std::vector<PString>({"first", "last"}));
         EXPECT_EQ(weakRemovedRoot.Lock(), nullptr);
         application.Sync();
@@ -940,11 +940,11 @@ TEST(GUIStyle, RemovingSelfAndQueuedSiblingsAdvancesCursorsAtEveryDepth)
         lastChild->SignalStyleChanged.Connect(&callbacks, [&notifications]() { notifications.emplace_back("last_child"); });
         lastSibling->SignalStyleChanged.Connect(&callbacks, [&notifications]() { notifications.emplace_back("last_sibling"); });
 
-        application.SetGUIStyle(nullptr);
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
         EXPECT_EQ(notifications, std::vector<PString>({"active", "last_child", "last_sibling"}));
         EXPECT_EQ(weakActive.Lock(), nullptr);
         notifications.clear();
-        application.SetGUIStyle(nullptr);
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
         EXPECT_EQ(notifications, std::vector<PString>({"last_child", "last_sibling"}));
         application.Sync();
     });
@@ -996,7 +996,7 @@ TEST(GUIStyle, QueuedViewsCanBeDetachedDirectlyOrUnlinkedAsEavesdroppers)
             removed->SignalStyleChanged.Connect(&callbacks, [&notifications]() { notifications.emplace_back("removed"); });
             last->SignalStyleChanged.Connect(&callbacks, [&notifications]() { notifications.emplace_back("last"); });
 
-            application.SetGUIStyle(nullptr);
+            application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
             EXPECT_EQ(notifications, std::vector<PString>({"first", "last"}));
             if (!eavesdropper) {
                 root->RemoveChild(removed);
@@ -1041,7 +1041,7 @@ TEST(GUIStyle, AddingSiblingsDuringNotificationPreservesTraversal)
         inserted->SignalStyleChanged.Connect(&callbacks, [&insertedCount]() { ++insertedCount; });
         appended->SignalStyleChanged.Connect(&callbacks, [&appendedCount]() { ++appendedCount; });
 
-        application.SetGUIStyle(nullptr);
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
         EXPECT_EQ(firstCount, 1u);
         EXPECT_EQ(lastCount, 1u);
         EXPECT_GE(insertedCount, 1u);
@@ -1054,7 +1054,7 @@ TEST(GUIStyle, AddingSiblingsDuringNotificationPreservesTraversal)
         lastCount = 0;
         insertedCount = 0;
         appendedCount = 0;
-        application.SetGUIStyle(nullptr);
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
         EXPECT_EQ(firstCount, 1u);
         EXPECT_EQ(lastCount, 1u);
         EXPECT_EQ(insertedCount, 1u);
@@ -1093,7 +1093,7 @@ TEST(GUIStyle, NestedTabsDeferLayoutUntilAllWidgetsHaveChangedStyles)
         outerTabs->SetTopBarClientView(topBar);
         outerTabs->SetFrame(PRect::FromSize(640.0f, 400.0f));
         outerTabs->Hide();
-        ASSERT_TRUE(application.AddView(outerTabs, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(outerTabs, PViewDockType::RootLevelView));
         PScopeExit removeTabs([&application, &outerTabs]() { application.RemoveView(outerTabs); });
         application.Idle();
         const std::array<PGUIStyleInfo, 3> selections = {{
@@ -1148,6 +1148,53 @@ static bool wait_for_gui_callback(PApplication& application, const bool& replied
         }
     }
     return replied;
+}
+
+TEST(GUIStyle, NullRestoresTheSystemSelectionAfterALocalOverride)
+{
+    RunGUITest([](PApplication& application)
+    {
+        ASSERT_NE(dynamic_cast<const PDefaultGUIStyle*>(application.GetGUIStyle()), nullptr);
+        EXPECT_TRUE(application.GetGUIStyleName().empty());
+        EXPECT_TRUE(application.GetGUIStyleVariant().empty());
+
+        PString selectedStyle;
+        PString selectedVariant;
+        bool    replied = false;
+        application.RequestGUIStyleConfiguration(
+            [&selectedStyle, &selectedVariant, &replied](PErrorCode error, const PString& style, const PString& variant)
+            {
+                replied = true;
+                EXPECT_EQ(error, PErrorCode::Success);
+                selectedStyle = style;
+                selectedVariant = variant;
+            });
+        ASSERT_TRUE(wait_for_gui_callback(application, replied));
+
+        application.SetGUIStyle(nullptr);
+        EXPECT_EQ(application.GetGUIStyleName(), selectedStyle);
+        EXPECT_EQ(application.GetGUIStyleVariant(), selectedVariant);
+        if (selectedStyle == PSkinnableGUIStyle::GetName()) {
+            EXPECT_NE(dynamic_cast<const PSkinnableGUIStyle*>(application.GetGUIStyle()), nullptr);
+        }
+
+        const Ptr<const PGUIStyle> systemStyle = ptr_tmp_cast(application.GetGUIStyle());
+        application.SetGUIStyle(nullptr);
+        EXPECT_EQ(application.GetGUIStyle(), systemStyle);
+
+        application.SetGUIStyle(systemStyle);
+        EXPECT_EQ(application.GetGUIStyle(), systemStyle);
+        EXPECT_TRUE(application.GetGUIStyleName().empty());
+        EXPECT_TRUE(application.GetGUIStyleVariant().empty());
+
+        const Ptr<const PGUIStyle> localStyle = ptr_new<PDefaultGUIStyle>(&application);
+        application.SetGUIStyle(localStyle);
+        EXPECT_EQ(application.GetGUIStyle(), localStyle);
+        application.SetGUIStyle(nullptr);
+        EXPECT_NE(application.GetGUIStyle(), localStyle);
+        EXPECT_EQ(application.GetGUIStyleName(), selectedStyle);
+        EXPECT_EQ(application.GetGUIStyleVariant(), selectedVariant);
+    });
 }
 
 TEST(GUIStyle, ServerAPIsListStylesAndRejectInvalidSelections)
@@ -1226,7 +1273,7 @@ TEST(GUIStyle, DefaultFramesUseExplicitBoundsAndPreserveDrawingState)
         Ptr<PView> target = ptr_new<PView>("frame_surface", PViewFlag::WillDraw);
         target->SetFrame(PRect::FromSize(160.0f, 96.0f));
         target->Hide();
-        ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(target, PViewDockType::RootLevelView));
         PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
         const PBrush background = style->GetBrush(PGUIColorID::Background);
         const PBrush drawingBrush(PColor(13, 27, 41), &application);
@@ -1290,11 +1337,11 @@ TEST(GUIStyle, ListsKeepTheirChosenBackgroundColorWhenChangingStyle)
     {
         Ptr<PMVCListView> list = ptr_new<PMVCListView>("layered_list");
         list->Hide();
-        ASSERT_TRUE(application.AddView(list, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(list, PViewDockType::RootLevelView));
         PScopeExit removeList([&application, &list] { application.RemoveView(list); });
         EXPECT_EQ(list->GetContentBackground(), PGUIColorID::Background);
         list->SetContentBackground(PGUIColorID::TextBoxBackgroundNormal);
-        application.SetGUIStyle(nullptr);
+        application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
         EXPECT_EQ(list->GetContentBackground(), PGUIColorID::TextBoxBackgroundNormal);
         const Ptr<PScrollView> scroller = list->GetChildAt<PScrollView>(size_t(0));
         ASSERT_NE(scroller, nullptr);
@@ -1309,7 +1356,7 @@ TEST(GUIStyle, ListsKeepExplicitContentBrushesWhenChangingStyleAndCanRestoreColo
     {
         Ptr<PMVCListView> list = ptr_new<PMVCListView>("custom_background_list");
         list->Hide();
-        ASSERT_TRUE(application.AddView(list, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(list, PViewDockType::RootLevelView));
         PScopeExit removeList([&application, &list] { application.RemoveView(list); });
         const PBrush solid(PColor(13, 27, 41), &application);
         for (const PBrush& brush : {solid, PBrush::zero})
@@ -1317,12 +1364,12 @@ TEST(GUIStyle, ListsKeepExplicitContentBrushesWhenChangingStyleAndCanRestoreColo
             list->SetContentBackground(brush);
             EXPECT_FALSE(list->GetContentBackground().has_value());
             EXPECT_EQ(list->GetContentBackgroundBrush(), brush);
-            application.SetGUIStyle(nullptr);
+            application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
             EXPECT_FALSE(list->GetContentBackground().has_value());
             EXPECT_EQ(list->GetContentBackgroundBrush(), brush);
             list->SetContentBackground(PGUIColorID::Background);
             EXPECT_EQ(list->GetContentBackground(), PGUIColorID::Background);
-            application.SetGUIStyle(nullptr);
+            application.SetGUIStyle(ptr_new<PDefaultGUIStyle>(&application));
             EXPECT_EQ(list->GetContentBackgroundBrush(), application.GetGUIStyle()->GetBrush(PGUIColorID::Background));
         }
         application.Sync();

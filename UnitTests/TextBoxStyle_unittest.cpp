@@ -26,7 +26,7 @@ TEST(TextBoxStyle, EditorSizeChangesUpdateTheWidgetWithoutTextNotifications)
         ASSERT_NE(textBox->GetRenderer(), nullptr);
         textBox->SetFrame(PRect(0.0f, 0.0f, 200.0f, 40.0f));
         textBox->Hide();
-        ASSERT_TRUE(application.AddView(textBox, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(textBox, PViewDockType::RootLevelView));
         PScopeExit removeTextBox([&application, &textBox] { application.RemoveView(textBox); });
         EXPECT_EQ(editor->GetFrame(), PRect(4.0f, 4.0f, 196.0f, 36.0f));
         EXPECT_EQ(textBox->GetScrolledView(), editor);
@@ -84,7 +84,7 @@ TEST(TextBoxStyle, XmlFlagsAndEnabledStateAreReadyBeforeRendererSetup)
         EXPECT_FALSE(editor->HasFlags(PViewFlag::IgnoreParentColorTransform));
         EXPECT_FALSE(editor->HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform));
         textBox->Hide();
-        ASSERT_TRUE(application.AddView(textBox, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(textBox, PViewDockType::RootLevelView));
         PScopeExit removeTextBox([&application, &textBox] { application.RemoveView(textBox); });
         textBox->SetEnable(true);
         EXPECT_TRUE(editor->IsEnabled());
@@ -107,7 +107,7 @@ TEST(TextBoxStyle, ThemeChangesUpdateGeometryAndEveryEditorColorState)
         const Ptr<PTextBox> textBox = ptr_new<PTextBox>("styled_text_box", "Text survives style changes");
         textBox->SetFrame(PRect(0.0f, 0.0f, 200.0f, 40.0f));
         textBox->Hide();
-        ASSERT_TRUE(application.AddView(textBox, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(textBox, PViewDockType::RootLevelView));
         PScopeExit removeTextBox([&application, &textBox] { application.RemoveView(textBox); });
         const Ptr<PTextEditView> editor = textBox->GetChildAt<PTextEditView>(size_t(0));
         ASSERT_NE(editor, nullptr);

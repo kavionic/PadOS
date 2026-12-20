@@ -12,6 +12,7 @@
 
 #include <GUI/Style/GUIStyle.h>
 #include <GUI/Style/ViewRendererProgressBar.h>
+#include <GUI/Styles/Default/ViewRendererProgressBarDefault.h>
 #include <GUI/Styles/DefaultGUIStyle.h>
 #include <GUI/Styles/SkinnableGUIStyle.h>
 #include <GUI/Styles/Skinned/ViewRendererProgressBarSkinned.h>
@@ -155,7 +156,7 @@ TEST(ProgressBarStyle, SkinnedPaintingRestoresBrushesOriginsModeAndClipping)
         Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("progress_skin_paint", PViewFlag::WillDraw);
         target->SetFrame(PRect(0, 0, 220, 40));
         target->Hide();
-        ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(target, PViewDockType::RootLevelView));
         PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
         PBrush background(PColor(40, 60, 80));
         PBrush drawing(PColor(80, 60, 40));
@@ -262,19 +263,19 @@ TEST(ProgressBarStyle, XMLSkinAllowsSignedInsetsAndRejectsIncompleteImagesAndInv
 {
     RunGUITest([](PApplication& application)
     {
-        PSkinnableGUIStyleTestDirectory directory("ProgressBarMetrics");
-        ASSERT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
+        PSkinnableGUIStyleTestDirectory directory("ProgressBarMetrics", {"ProgressBar.xml"});
+        ASSERT_TRUE(directory.HasRenderer<PViewRendererProgressBarSkinned>(application, PGUIComponentID::ProgressBar));
         directory.WriteFile("ProgressBar.xml", [](pugi::xml_node root)
         {
             root.child("Horizontal").attribute("fill_insets") = "Rect(-2, 3, 4, -5)";
             root.child("Vertical").attribute("fill_insets") = "Rect(-2, 3, 4, -5)";
         });
-        EXPECT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
+        EXPECT_TRUE(directory.HasRenderer<PViewRendererProgressBarSkinned>(application, PGUIComponentID::ProgressBar));
         directory.WriteFile("ProgressBar.xml", [](pugi::xml_node root) { root.child("Vertical").remove_child("Fill"); });
-        EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+        EXPECT_TRUE(directory.HasRenderer<PViewRendererProgressBarDefault>(application, PGUIComponentID::ProgressBar));
         directory.WriteFile("ProgressBar.xml", [](pugi::xml_node root) { root.child("Horizontal").attribute("fill_insets") = "Rect(nan, 3, 4, -5)"; });
-        EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+        EXPECT_TRUE(directory.HasRenderer<PViewRendererProgressBarDefault>(application, PGUIComponentID::ProgressBar));
         directory.WriteFile("ProgressBar.xml", [](pugi::xml_node root) { root.child("Vertical").attribute("thickness") = "0"; });
-        EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+        EXPECT_TRUE(directory.HasRenderer<PViewRendererProgressBarDefault>(application, PGUIComponentID::ProgressBar));
     });
 }

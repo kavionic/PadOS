@@ -79,7 +79,6 @@ namespace PViewDebugDrawFlags
 
 enum class PViewDockType : int32_t
 {
-    TopLevelView,
     RootLevelView,
     ChildView,
     PopupWindow,

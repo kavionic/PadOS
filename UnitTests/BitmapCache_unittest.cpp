@@ -36,8 +36,8 @@ static int bitmap_peer_main(int argumentCount, char* arguments[])
     const int   requestDescriptor   = atoi(arguments[1]);
     const int   replyDescriptor     = atoi(arguments[2]);
 
-    Ptr<PApplication> application = ptr_new<PApplication>("bitmap_cache_peer");
-    application->SetGUIStyle(nullptr);
+    Ptr<PApplication> application = ptr_new<PApplication>("bitmap_cache_peer", PApplication::GUIStyleMode::Default);
+
     const PPath             path(PStandardPaths::GetPath(PStandardPath::GUI, "Styles/Skinned/Normal/Button/ButtonNormal.png"));
     Ptr<const PBitmap>      bitmap  = application->LoadBitmap(path);
     const PBitmapRasterRO   raster  = bitmap->LockRaster();

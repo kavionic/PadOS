@@ -56,9 +56,12 @@ void PApplication::SetDefaultApplication(PApplication* application)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PApplication::PApplication(const PString& name) : PLooper(name, 1000, PAPPSERVER_MSG_BUFFER_SIZE)
+PApplication::PApplication(const PString& name, GUIStyleMode styleMode) : PLooper(name, 1000, PAPPSERVER_MSG_BUFFER_SIZE)
 {
     m_GUIStyle = ptr_new<PDefaultGUIStyle>(this);
+    if (styleMode == GUIStyleMode::System) {
+        m_ActiveGUIStyle = {DEFAULT_GUI_STYLE_NAME, DEFAULT_GUI_STYLE_VARIANT};
+    }
 
     RegisterServerHandler<ASPaintView>(this, &PApplication::HandlePaint);
     RegisterServerHandler<ASViewFrameChanged>(this, &PApplication::HandleViewFrameChanged);
@@ -84,9 +87,9 @@ PApplication::PApplication(const PString& name) : PLooper(name, 1000, PAPPSERVER
     m_ReplyDispatcher.AddHandler<ASCreateFontReply>(this, &PApplication::HandleReply<MsgCreateFontReply>);
     m_ReplyDispatcher.AddHandler<ASMeasureFontReply>(this, &PApplication::HandleReply<MsgMeasureFontReply>);
 
-    PScopeFail connectionGuard([this]() { CloseServerConnection(); RemoveServerFIFOs(); });
-    const RegistrationReply reply = ConnectToServer();
-    HandleGUIStyleChanged(reply.Style, reply.Variant);
+    PScopeFail              connectionGuard([this]() { CloseServerConnection(); RemoveServerFIFOs(); });
+    const GUIStyleSelection reply = ConnectToServer();
+    HandleGUIStyleChanged(reply.Name, reply.Variant);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -127,28 +130,37 @@ PApplication::~PApplication()
 void PApplication::SetGUIStyle(Ptr<const PGUIStyle> style)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
-    if (style == nullptr) {
-        style = ptr_new<PDefaultGUIStyle>(this);
-    }
-    if (m_GUIStyle != style)
+    GUIStyleSelection selection;
+    if (style == nullptr)
     {
-        // Snapshot weak references so callbacks can modify the root view list or destroy views during notification.
-        const std::vector<WeakPtr<PView>> rootViews(m_RootViews.begin(), m_RootViews.end());
-
-        const Ptr<const PGUIStyle> previousStyle = std::move(m_GUIStyle);
-        m_GUIStyle = std::move(style);
-        m_GUIStyleName.clear();
-        m_GUIStyleVariant.clear();
-
-        for (const WeakPtr<PView>& root : rootViews)
-        {
-            const Ptr<PView> view = root.Lock();
-            if (view != nullptr) {
-                NotifyGUIStyleChanged(view);
-            }
+        if (m_ActiveGUIStyle == m_SystemGUIStyle) {
+            return;
         }
-        InvalidatePointerPaths();
+        selection = m_SystemGUIStyle;
+        style = PGUIStyleFactory::Get().CreateStyle(selection.Name, selection.Variant, this);
     }
+    if (m_GUIStyle == style)
+    {
+        // Explicitly selecting the current instance still makes it a local override.
+        m_ActiveGUIStyle = std::move(selection);
+        return;
+    }
+
+    // Snapshot weak references so callbacks can modify the root view list or destroy views during notification.
+    const std::vector<WeakPtr<PView>> rootViews(m_RootViews.begin(), m_RootViews.end());
+
+    const Ptr<const PGUIStyle> previousStyle = std::move(m_GUIStyle);
+    m_GUIStyle = std::move(style);
+    m_ActiveGUIStyle = std::move(selection);
+
+    for (const WeakPtr<PView>& root : rootViews)
+    {
+        const Ptr<PView> view = root.Lock();
+        if (view != nullptr) {
+            NotifyGUIStyleChanged(view);
+        }
+    }
+    InvalidatePointerPaths();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -949,7 +961,7 @@ void PApplication::RemoveViewFromPointerState(Ptr<PView> view)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PApplication::RegistrationReply PApplication::ConnectToServer()
+PApplication::GUIStyleSelection PApplication::ConnectToServer()
 {
     const pid_t processID       = getpid();
     PString     directoryPath   = PString::format_string("{}/{}", PAppserverTransport::DIRECTORY_PATH, processID);
@@ -1005,7 +1017,7 @@ PApplication::RegistrationReply PApplication::ConnectToServer()
     m_EventWaitRegistered = true;
     PublishRegistration(processID);
 
-    RegistrationReply reply;
+    GUIStyleSelection reply;
     ReceiveReply(ASRegisterApplicationReply::HandlerID, &reply);
     if (m_ServerHandle == INVALID_HANDLE) {
         PERROR_THROW_CODE(PErrorCode::INVAL);
@@ -1174,8 +1186,8 @@ void PApplication::ReceiveReply(int32_t expectedCode, void* reply)
 void PApplication::HandleRegistrationReply(handler_id serverHandle, const PString& style, const PString& variant)
 {
     m_ServerHandle = serverHandle;
-    RegistrationReply& reply = *static_cast<RegistrationReply*>(m_ReplyDestination);
-    reply.Style = style;
+    GUIStyleSelection& reply = *static_cast<GUIStyleSelection*>(m_ReplyDestination);
+    reply.Name = style;
     reply.Variant = variant;
 }
 
@@ -1756,24 +1768,22 @@ void PApplication::HandleGUIStyleConfiguration(uint32_t requestID, PErrorCode er
 
 void PApplication::HandleGUIStyleChanged(const PString& style, const PString& variant)
 {
-    PErrorCode error = PErrorCode::Success;
+    const bool  followSystem    = !m_ActiveGUIStyle.Name.empty();
+    PErrorCode  error           = PErrorCode::Success;
     try
     {
-        if (style != m_GUIStyleName || variant != m_GUIStyleVariant)
-        {
-            PString selectedStyle = style;
-            PString selectedVariant = variant;
-            Ptr<const PGUIStyle> selected = PGUIStyleFactory::Get().CreateStyle(style, variant, this);
-            SetGUIStyle(std::move(selected));
-            m_GUIStyleName.swap(selectedStyle);
-            m_GUIStyleVariant.swap(selectedVariant);
+        m_SystemGUIStyle = {style, variant};
+        if (followSystem) {
+            SetGUIStyle(nullptr);
         }
     }
     PERROR_CATCH([&error](PErrorCode result) { error = result; });
     if (error != PErrorCode::Success) {
         p_system_log<PLogSeverity::ERROR>(LogCategoryGUITK, "Unable to apply GUI style '{}' / '{}': {}", style, variant, strerror(std::to_underlying(error)));
     }
-    SignalGUIStyleChanged(error, style, variant);
+    if (followSystem) {
+        SignalGUIStyleChanged(error, style, variant);
+    }
 }
 
 void PApplication::HandlePointerEvent(

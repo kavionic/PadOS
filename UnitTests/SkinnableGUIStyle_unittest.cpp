@@ -21,14 +21,28 @@
 #include <GUI/Style/ViewRendererScrollBar.h>
 #include <GUI/Style/ViewRendererSlider.h>
 #include <GUI/Style/ViewRendererTabView.h>
+#include <GUI/Styles/Default/ViewRendererButtonDefault.h>
+#include <GUI/Styles/Default/ViewRendererCheckBoxDefault.h>
+#include <GUI/Styles/Default/ViewRendererDropdownMenuDefault.h>
+#include <GUI/Styles/Default/ViewRendererDropdownMenuPopupDefault.h>
+#include <GUI/Styles/Default/ViewRendererDropdownMenuPopupFrameDefault.h>
+#include <GUI/Styles/Default/ViewRendererRadioButtonDefault.h>
+#include <GUI/Styles/Default/ViewRendererSliderDefault.h>
 #include <GUI/Styles/DefaultGUIStyle.h>
 #include <GUI/Styles/SkinnableGUIStyle.h>
 #include <GUI/Styles/Skinned/ViewRendererButtonSkinned.h>
 #include <GUI/Styles/Skinned/ViewRendererCheckBoxSkinned.h>
+#include <GUI/Styles/Skinned/ViewRendererColumnViewSkinned.h>
+#include <GUI/Styles/Skinned/ViewRendererDropdownMenuPopupFrameSkinned.h>
+#include <GUI/Styles/Skinned/ViewRendererDropdownMenuPopupSkinned.h>
+#include <GUI/Styles/Skinned/ViewRendererDropdownMenuSkinned.h>
+#include <GUI/Styles/Skinned/ViewRendererGroupViewSkinned.h>
+#include <GUI/Styles/Skinned/ViewRendererProgressBarSkinned.h>
 #include <GUI/Styles/Skinned/ViewRendererRadioButtonSkinned.h>
 #include <GUI/Styles/Skinned/ViewRendererScrollBarSkinned.h>
 #include <GUI/Styles/Skinned/ViewRendererSliderSkinned.h>
 #include <GUI/Styles/Skinned/ViewRendererTabViewSkinned.h>
+#include <GUI/Styles/Skinned/ViewRendererTextBoxSkinned.h>
 #include <GUI/View.h>
 #include <Storage/File.h>
 #include <Storage/StandardPaths.h>
@@ -81,6 +95,55 @@ public:
     }
 };
 
+TEST(SkinnableGUIStyle, WidgetSkinsLoadOnFirstLookupAndCacheTheSelectedRenderer)
+{
+    RunGUITest([](PApplication& application)
+    {
+        PSkinnableGUIStyleTestDirectory directory("LazyWidgetSkins", {"Button.xml", "CheckBox.xml"});
+        const PSkinnableGUIStyle        style(directory.GetPath(), &application);
+
+        directory.WriteFile("Button.xml", [](pugi::xml_node root) { root.child("Normal").attribute("image") = "Missing.png"; });
+        const Ptr<const PViewRendererButtonDefault> button = style.GetRenderer<PViewRendererButtonDefault>(PGUIComponentID::Button);
+        ASSERT_NE(button, nullptr);
+        directory.WriteFile("Button.xml");
+        EXPECT_EQ(style.GetRenderer(PGUIComponentID::Button), button);
+
+        const Ptr<const PViewRendererCheckBoxSkinned> checkBox = style.GetRenderer<PViewRendererCheckBoxSkinned>(PGUIComponentID::CheckBox);
+        ASSERT_NE(checkBox, nullptr);
+        directory.WriteFile("CheckBox.xml", [](pugi::xml_node root) { root.attribute("size") = "0"; });
+        EXPECT_EQ(style.GetRenderer(PGUIComponentID::CheckBox), checkBox);
+        EXPECT_TRUE(directory.HasRenderer<PViewRendererButtonSkinned>(application, PGUIComponentID::Button));
+    });
+}
+
+TEST(SkinnableGUIStyle, DropdownRenderersShareOneLoadAndRespectExplicitSelections)
+{
+    RunGUITest([](PApplication& application)
+    {
+        PSkinnableGUIStyleTestDirectory directory("LazyDropdownSkin", {"DropdownMenu.xml"});
+        const PSkinnableGUIStyle        style(directory.GetPath(), &application);
+
+        ASSERT_NE(style.GetRenderer<PViewRendererDropdownMenuPopupSkinned>(PGUIComponentID::DropdownMenuPopup), nullptr);
+        directory.WriteFile("DropdownMenu.xml", [](pugi::xml_node root) { root.remove_child("Popup"); });
+        EXPECT_NE(style.GetRenderer<PViewRendererDropdownMenuSkinned>(PGUIComponentID::DropdownMenu), nullptr);
+        EXPECT_NE(style.GetRenderer<PViewRendererDropdownMenuPopupFrameSkinned>(PGUIComponentID::DropdownMenuPopupFrame), nullptr);
+
+        const PSkinnableGUIStyle broken(directory.GetPath(), &application);
+        ASSERT_NE(broken.GetRenderer<PViewRendererDropdownMenuDefault>(PGUIComponentID::DropdownMenu), nullptr);
+        directory.WriteFile("DropdownMenu.xml");
+        EXPECT_NE(broken.GetRenderer<PViewRendererDropdownMenuPopupDefault>(PGUIComponentID::DropdownMenuPopup), nullptr);
+        EXPECT_NE(broken.GetRenderer<PViewRendererDropdownMenuPopupFrameDefault>(PGUIComponentID::DropdownMenuPopupFrame), nullptr);
+
+        PSkinnableGUIStyle              custom(directory.GetPath(), &application);
+        const Ptr<const PViewRenderer>  menu = PGUIStyle::CreateDefaultRenderer(PGUIComponentID::DropdownMenu);
+        custom.SetRenderer(PGUIComponentID::DropdownMenu, menu);
+        custom.SetRenderer(PGUIComponentID::DropdownMenuPopup, nullptr);
+        ASSERT_NE(custom.GetRenderer<PViewRendererDropdownMenuPopupFrameSkinned>(PGUIComponentID::DropdownMenuPopupFrame), nullptr);
+        EXPECT_EQ(custom.GetRenderer(PGUIComponentID::DropdownMenu), menu);
+        EXPECT_NE(custom.GetRenderer<PViewRendererDropdownMenuPopupDefault>(PGUIComponentID::DropdownMenuPopup), nullptr);
+    });
+}
+
 TEST(SkinnableGUIStyle, XMLThemesLoadAllStatesWithOpaqueNineSliceCenters)
 {
     RunGUITest([](PApplication& application)
@@ -99,6 +162,21 @@ TEST(SkinnableGUIStyle, XMLThemesLoadAllStatesWithOpaqueNineSliceCenters)
         {
             const PPath directory(PStandardPaths::GetPath(PStandardPath::GUI, PString::format_string("Styles/Skinned/{}", THEMES[themeIndex])));
             const Ptr<const PSkinnableGUIStyle> style = ptr_new<PSkinnableGUIStyle>(directory, &application);
+            // Check the concrete renderers so a fallback cannot hide a broken asset in a bundled theme.
+            EXPECT_NE(style->GetRenderer<PViewRendererButtonSkinned>(PGUIComponentID::Button), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererCheckBoxSkinned>(PGUIComponentID::CheckBox), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererColumnViewSkinned>(PGUIComponentID::ColumnView), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererRadioButtonSkinned>(PGUIComponentID::RadioButton), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererSliderSkinned>(PGUIComponentID::Slider), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererScrollBarSkinned>(PGUIComponentID::ScrollBar), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererDropdownMenuSkinned>(PGUIComponentID::DropdownMenu), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererDropdownMenuPopupFrameSkinned>(PGUIComponentID::DropdownMenuPopupFrame), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererDropdownMenuPopupSkinned>(PGUIComponentID::DropdownMenuPopup), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererGroupViewSkinned>(PGUIComponentID::GroupView), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererProgressBarSkinned>(PGUIComponentID::ProgressBar), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererTabViewSkinned>(PGUIComponentID::TabView), nullptr);
+            EXPECT_NE(style->GetRenderer<PViewRendererTextBoxSkinned>(PGUIComponentID::TextBox), nullptr);
+
             application.SetGUIStyle(style);
             const PBrush background = style->GetBrush(PGUIColorID::Background);
             ASSERT_TRUE(background.IsValid());
@@ -159,6 +237,37 @@ TEST(SkinnableGUIStyle, XMLThemesLoadAllStatesWithOpaqueNineSliceCenters)
                 EXPECT_EQ(target->GetBackgroundBrush(), brush);
             }
         }
+    });
+}
+
+TEST(SkinnableGUIStyle, XMLButtonsUseNegativeLabelPaddingInPreferredSize)
+{
+    RunGUITest([](PApplication& application)
+    {
+        PSkinnableGUIStyleTestDirectory directory("ButtonLabelPadding");
+        directory.WriteFile("Button.xml", [](pugi::xml_node root) { root.attribute("label_padding") = "Rect(-4, -3, -2, -1)"; });
+
+        const PSkinnableGUIStyle                    style(directory.GetPath(), &application);
+        const Ptr<const PViewRendererButtonSkinned> renderer = style.GetRenderer<PViewRendererButtonSkinned>(PGUIComponentID::Button);
+        ASSERT_NE(renderer, nullptr);
+
+        Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("button_padding", PViewFlag::WillDraw);
+        ASSERT_TRUE(application.AddHandler(target));
+        PScopeExit removeTarget([&application, &target] { application.RemoveHandler(target); });
+
+        PButtonStyleData& data = target->GetButtonStyleData();
+        data.Label = "Negative padding";
+
+        PViewRendererTestBinding<PViewRendererButton>   binding(*target, renderer);
+        PPoint                                          minimum;
+        PPoint                                          maximum;
+        binding->GetPreferredSize(*target, &minimum, &maximum, binding.GetContext());
+
+        const PPoint labelSize = GetSkinnedTestButtonLabelSize(*target, data);
+        EXPECT_EQ(minimum.x, labelSize.x - 6.0f);
+        // The Normal skin reserves 12 pixels for each of the top and bottom slices.
+        EXPECT_EQ(minimum.y, std::max(24.0f, labelSize.y - 4.0f));
+        EXPECT_EQ(maximum, minimum);
     });
 }
 
@@ -340,11 +449,16 @@ TEST(SkinnableGUIStyle, XMLIndicatorsRequirePositiveSizesAndAllowNegativeSpacing
     RunGUITest([](PApplication& application)
     {
         PSkinnableGUIStyleTestDirectory directory("IndicatorSizes");
-        ASSERT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
-        for (const char* fileName : {"CheckBox.xml", "RadioButton.xml"})
+        for (PGUIComponentID componentID : {PGUIComponentID::CheckBox, PGUIComponentID::RadioButton})
         {
+            const char* fileName = (componentID == PGUIComponentID::CheckBox) ? "CheckBox.xml" : "RadioButton.xml";
+            SCOPED_TRACE(fileName);
             directory.WriteFile(fileName, [](pugi::xml_node root) { root.attribute("size").set_value("0"); });
-            EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+            if (componentID == PGUIComponentID::CheckBox) {
+                EXPECT_TRUE(directory.HasRenderer<PViewRendererCheckBoxDefault>(application, componentID));
+            } else {
+                EXPECT_TRUE(directory.HasRenderer<PViewRendererRadioButtonDefault>(application, componentID));
+            }
             directory.WriteFile(fileName, [](pugi::xml_node root)
             {
                 root.attribute("label_spacing").set_value("-1");
@@ -352,7 +466,11 @@ TEST(SkinnableGUIStyle, XMLIndicatorsRequirePositiveSizesAndAllowNegativeSpacing
                     root.attribute("label_vertical_spacing").set_value("-1");
                 }
             });
-            EXPECT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
+            if (componentID == PGUIComponentID::CheckBox) {
+                EXPECT_TRUE(directory.HasRenderer<PViewRendererCheckBoxSkinned>(application, componentID));
+            } else {
+                EXPECT_TRUE(directory.HasRenderer<PViewRendererRadioButtonSkinned>(application, componentID));
+            }
             directory.WriteFile(fileName);
         }
     });
@@ -467,7 +585,7 @@ TEST(SkinnableGUIStyle, NegativeSpacingKeepsBothElementsWithinPreferredBoundsAnd
         Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("overlapping_indicators", PViewFlag::WillDraw);
         target->SetFrame(PRect::FromSize(320.0f, 256.0f));
         target->Hide();
-        ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(target, PViewDockType::RootLevelView));
         PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
         target->ScrollBy(PPoint(-3, -5));
         const Ptr<const PRegion> originalClip = ptr_new<PRegion>(PIRect(4, 6, 300, 240));
@@ -563,15 +681,20 @@ TEST(SkinnableGUIStyle, XMLIndicatorSkinsRejectNonFiniteMetrics)
     RunGUITest([](PApplication& application)
     {
         PSkinnableGUIStyleTestDirectory directory("IndicatorMetrics");
-        ASSERT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
-        for (const char* fileName : {"CheckBox.xml", "RadioButton.xml"})
+        for (PGUIComponentID componentID : {PGUIComponentID::CheckBox, PGUIComponentID::RadioButton})
         {
+            const char* fileName = (componentID == PGUIComponentID::CheckBox) ? "CheckBox.xml" : "RadioButton.xml";
+            SCOPED_TRACE(fileName);
             for (const char* metric : {"size", "label_spacing", "label_vertical_offset"})
             {
                 for (const char* value : {"inf", "-inf", "nan"})
                 {
                     directory.WriteFile(fileName, [metric, value](pugi::xml_node root) { root.attribute(metric).set_value(value); });
-                    EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+                    if (componentID == PGUIComponentID::CheckBox) {
+                        EXPECT_TRUE(directory.HasRenderer<PViewRendererCheckBoxDefault>(application, componentID));
+                    } else {
+                        EXPECT_TRUE(directory.HasRenderer<PViewRendererRadioButtonDefault>(application, componentID));
+                    }
                 }
             }
             directory.WriteFile(fileName);
@@ -579,7 +702,7 @@ TEST(SkinnableGUIStyle, XMLIndicatorSkinsRejectNonFiniteMetrics)
         for (const char* value : {"inf", "-inf", "nan"})
         {
             directory.WriteFile("RadioButton.xml", [value](pugi::xml_node root) { root.attribute("label_vertical_spacing").set_value(value); });
-            EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+            EXPECT_TRUE(directory.HasRenderer<PViewRendererRadioButtonDefault>(application, PGUIComponentID::RadioButton));
         }
     });
 }
@@ -627,7 +750,7 @@ TEST(SkinnableGUIStyle, XMLSlidersKeepGeometryAndDrawingStateStableAcrossStatesF
         Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("slider_skins", PViewFlag::WillDraw);
         target->SetFrame(PRect::FromSize(240.0f, 200.0f));
         target->Hide();
-        ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(target, PViewDockType::RootLevelView));
         PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
         const Ptr<const PRegion> clip = ptr_new<PRegion>(PIRect(2, 3, 238, 198));
         constexpr std::array<PPoint, 4> ANCHORS = {PPoint(7, 10), PPoint(7, 15), PPoint(7, 11), PPoint(7, 16)};
@@ -785,14 +908,14 @@ TEST(SkinnableGUIStyle, XMLSliderAnchorsAllowOffsetsOutsideTheBitmapAndRejectNon
         appearance.Bitmap = ptr_new<PBitmap>(31, 19, PEColorSpace::RGBA32);
         appearance.Anchor = PPoint(-4.0f, 23.0f);
         EXPECT_EQ(appearance.GetBounds(), PRect(4.0f, -23.0f, 35.0f, -4.0f));
-        PSkinnableGUIStyleTestDirectory directory("SliderAnchors");
-        ASSERT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
+        PSkinnableGUIStyleTestDirectory directory("SliderAnchors", {"Slider.xml"});
+        ASSERT_TRUE(directory.HasRenderer<PViewRendererSliderSkinned>(application, PGUIComponentID::Slider));
         directory.WriteFile("Slider.xml", [](pugi::xml_node root) { root.child("Horizontal").child("Plain").attribute("anchor").set_value("Point(-4, 23)"); });
-        EXPECT_NO_THROW(PSkinnableGUIStyle(directory.GetPath(), &application));
+        EXPECT_TRUE(directory.HasRenderer<PViewRendererSliderSkinned>(application, PGUIComponentID::Slider));
         for (const char* anchor : {"Point(inf, 0)", "Point(-inf, 0)", "Point(nan, 0)", "Point(0, inf)", "Point(0, -inf)", "Point(0, nan)"})
         {
             directory.WriteFile("Slider.xml", [anchor](pugi::xml_node root) { root.child("Horizontal").child("Plain").attribute("anchor").set_value(anchor); });
-            EXPECT_THROW(PSkinnableGUIStyle(directory.GetPath(), &application), std::system_error);
+            EXPECT_TRUE(directory.HasRenderer<PViewRendererSliderDefault>(application, PGUIComponentID::Slider));
         }
     });
 }
@@ -860,7 +983,7 @@ TEST(SkinnableGUIStyle, XMLScrollBarsUseSkinGeometryForBothOrientationsAndAllSta
         Ptr<PViewRendererTestView> target = ptr_new<PViewRendererTestView>("scrollbar_skins", PViewFlag::WillDraw);
         target->SetFrame(PRect::FromSize(200, 20));
         target->Hide();
-        ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(target, PViewDockType::RootLevelView));
         PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
         for (const char* theme : {"Normal", "Dark"})
         {
@@ -1630,7 +1753,7 @@ TEST(SkinnableGUIStyle, XMLTabViewsUseTheSameFramesForPaintingScrollingAndHitTes
             target->SetFrame(PRect(0, 0, 240, 140));
             target->AddChild(tabsTarget);
             target->Hide();
-            ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
+            ASSERT_TRUE(application.AddView(target, PViewDockType::RootLevelView));
             PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
             PTabViewStyleData& data = target->GetTabViewStyleData();
             data = PTabViewStyleData();
@@ -1742,7 +1865,7 @@ TEST(SkinnableGUIStyle, TabViewMetricsAreDataDrivenAndSharedImagesRemainUnchange
         target->SetFrame(PRect(0, 0, 600, 200));
         target->AddChild(tabsTarget);
         target->Hide();
-        ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(target, PViewDockType::RootLevelView));
         PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
         PTabViewStyleData& data = target->GetTabViewStyleData();
         data = PTabViewStyleData();
@@ -1777,7 +1900,7 @@ TEST(SkinnableGUIStyle, TabViewMetricsAreDataDrivenAndSharedImagesRemainUnchange
         otherTarget->SetFrame(PRect(0, 0, 180, 80));
         otherTarget->AddChild(otherTabsTarget);
         otherTarget->Hide();
-        ASSERT_TRUE(application.AddView(otherTarget, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(otherTarget, PViewDockType::RootLevelView));
         PScopeExit removeOtherTarget([&application, &otherTarget] { application.RemoveView(otherTarget); });
         PTabViewStyleData& otherData = otherTarget->GetTabViewStyleData();
         otherData.Titles = {"A different view"};
@@ -1799,7 +1922,7 @@ TEST(SkinnableGUIStyle, FramesKeepCallerBrushesAndImageMappingsAcrossModesAndSiz
         Ptr<PView> target = ptr_new<PView>("skinned_frame", PViewFlag::WillDraw);
         target->SetFrame(PRect::FromSize(240.0f, 112.0f));
         target->Hide();
-        ASSERT_TRUE(application.AddView(target, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(target, PViewDockType::RootLevelView));
         PScopeExit removeTarget([&application, &target] { application.RemoveView(target); });
         const std::array<PRect, 4> frames = {
             PRect(11.0f, 17.0f, 187.0f, 97.0f),

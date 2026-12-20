@@ -356,7 +356,7 @@ TEST(ScrollBarStyle, KnobDraggingNotifiesLiveChangesAndOneFinalValue)
             scrollBar->MoveTo(PApplication::GetScreenFrame().BottomRight());
             scrollBar->SetProportion(0.25f);
             scrollBar->SetValue(25.0f);
-            ASSERT_TRUE(application.AddView(scrollBar, PViewDockType::TopLevelView));
+            ASSERT_TRUE(application.AddView(scrollBar, PViewDockType::RootLevelView));
             PScopeExit removeView([&application, &scrollBar] { application.RemoveView(scrollBar); });
             const PViewRendererScrollBar* renderer = scrollBar->GetRenderer();
             ASSERT_NE(renderer, nullptr);
@@ -423,7 +423,7 @@ TEST(ScrollBarStyle, ArrowAndPageActionsNotifyEachCompletedStep)
             scrollBar->MoveTo(PApplication::GetScreenFrame().BottomRight());
             scrollBar->SetProportion(0.2f);
             scrollBar->SetSteps(7.0f, 20.0f);
-            ASSERT_TRUE(application.AddView(scrollBar, PViewDockType::TopLevelView));
+            ASSERT_TRUE(application.AddView(scrollBar, PViewDockType::RootLevelView));
             PScopeExit removeView([&application, &scrollBar] { application.RemoveView(scrollBar); });
             const PViewRendererScrollBar* renderer = scrollBar->GetRenderer();
             ASSERT_NE(renderer, nullptr);

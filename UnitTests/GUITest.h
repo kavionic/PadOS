@@ -20,11 +20,10 @@ class PGUITestApplication : public PApplication
 {
 public:
     explicit PGUITestApplication(std::function<void(PApplication&)> test)
-        : PApplication("gui_test")
+        : PApplication("gui_test", GUIStyleMode::Default)
         , m_Test(std::move(test))
     {
         SetDeleteOnExit(false);
-        SetGUIStyle(nullptr);
     }
 
     virtual void* Run() override

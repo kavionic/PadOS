@@ -8,6 +8,7 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <utility>
 
 #include <GUI/ColorTransform.h>
@@ -142,6 +143,11 @@ public:
     }
 
 protected:
+    // CreateRenderer may populate several slots from one resource. CacheRenderer preserves
+    // explicit selections, including a null renderer requesting the default.
+    virtual void    CreateRenderer(PGUIComponentID componentID, PApplication* application) const {}
+    void            CacheRenderer(PGUIComponentID componentID, Ptr<const PViewRenderer> renderer) const noexcept;
+
     // Configure colors, optional brushes and transforms during construction, before the style is installed.
     void SetColor(PGUIColorID colorID, PColor color) { m_Colors[std::to_underlying(colorID)] = color; }
     void SetBrush(PGUIColorID colorID, PBrush brush) { m_Brushes[std::to_underlying(colorID)] = std::move(brush); }
@@ -155,5 +161,8 @@ private:
     std::array<PColor, std::to_underlying(PGUIColorID::Count)> m_Colors;
     std::array<PColorTransform, std::to_underlying(PGUIColorTransformID::Count)> m_ColorTransforms;
     mutable std::array<PBrush, std::to_underlying(PGUIColorID::Count)> m_Brushes;
-    mutable std::array<Ptr<const PViewRenderer>, std::to_underlying(PGUIComponentID::Count)> m_Renderers;
+
+    // A configured null slot selects the default even when a related renderer is loaded later.
+    mutable std::array<Ptr<const PViewRenderer>, std::to_underlying(PGUIComponentID::Count)>    m_Renderers;
+    mutable std::bitset<std::to_underlying(PGUIComponentID::Count)>                             m_ConfiguredRenderers;
 };

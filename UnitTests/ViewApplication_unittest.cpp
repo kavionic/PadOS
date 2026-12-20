@@ -103,7 +103,7 @@ TEST(ViewApplication, TextBackgroundOverridesPreserveSelectedBrushes)
         view->SetBackgroundBrushOrigin(PPoint(3, 5));
         view->SetBrushOrigin(PPoint(7, 9));
         view->Hide();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         const PPoint baseline(2, view->GetFontHeight().ascender);
         for (const PBrush& brush : {PBrush::zero, overrideBrush})
@@ -210,7 +210,7 @@ TEST(ViewApplication, AttachedLayoutOnlyChildrenDoNotNeedAServerHandle)
         root->SetFrame(PRect::FromSize(100.0f, 100.0f));
         root->AddChild(child);
         root->Hide();
-        ASSERT_TRUE(application.AddView(root, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
         PScopeExit removeRoot([&application, &root] { application.RemoveView(root); });
         EXPECT_TRUE(child->HasFlags(PViewFlag::IsAttachedToScreen));
         EXPECT_EQ(child->GetServerHandle(), INVALID_HANDLE);
@@ -243,7 +243,7 @@ TEST(ViewApplication, ExplicitRectangleFillsPreserveDrawingState)
         const PBrush explicitBrush(PColor(PNamedColors::blue), &application);
         const PBrush noFill(PBrushStyle::None, &application);
         view->Hide();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
 
         const PRect rect(8.0f, 8.0f, 56.0f, 56.0f);
@@ -289,7 +289,7 @@ TEST(ViewApplication, ExplicitLayoutRectangleFillsPreserveDrawingStateAndImageDe
         view->SetBrushOrigin(PPoint(3, 5));
         const PBrush background = view->GetBackgroundBrush();
         view->Hide();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->ScrollBy(PPoint(-3.5f, -5.25f));
         const Ptr<const PRegion> clip = ptr_new<PRegion>(PIRect(0, 0, 48, 48));
@@ -329,7 +329,7 @@ TEST(ViewApplication, DrawingRegionsPreserveSnapshotsAcrossAttachmentAndScrollin
         ASSERT_EQ(saved->m_Rects.size(), 1u);
         EXPECT_EQ(saved->m_Rects[0], PIRect(4, 6, 40, 50));
         view->Hide();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->ScrollBy(PPoint(-7, -9));
         EXPECT_EQ(view->GetDrawingRegion(), saved);
@@ -368,14 +368,14 @@ TEST(ViewApplication, ShapeRegionsPreserveSnapshotsAcrossAttachmentAndScrolling)
         state.ShapeRegion.Clear();
         EXPECT_EQ(saved->GetClipCount(), 1);
         view->Hide();
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &view] { application.RemoveView(view); });
         view->ScrollBy(PPoint(-7, -9));
         EXPECT_EQ(view->GetShapeRegion(), saved);
         EXPECT_EQ(view->GetFullState().ShapeRegion, *saved);
         application.RemoveView(view);
         EXPECT_EQ(view->GetServerHandle(), INVALID_HANDLE);
-        ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
         EXPECT_EQ(view->GetShapeRegion(), saved);
         EXPECT_EQ(saved->m_Rects[0], PIRect(4, 6, 40, 50));
         view->SetShapeRegion(PRegion());
@@ -435,7 +435,7 @@ TEST(ViewApplication, ShapeHolesExcludeDescendantsAndRefreshHoverAfterScrolling)
                 }
             });
         }
-        ASSERT_TRUE(application.AddView(root, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
         PScopeExit removeView([&application, &root] { application.RemoveView(root); });
         application.Idle();
         PPointerEvent mouse;
@@ -510,7 +510,7 @@ TEST(ViewApplication, CaptureDuringRepeatedMovementKeepsTheCurrentDispatchPath)
             });
         }
 
-        ASSERT_TRUE(application.AddView(root, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
         PScopeExit removeRoot([&application, &root] { application.RemoveView(root); });
         application.Idle();
 
@@ -574,7 +574,7 @@ TEST(ViewApplication, ColorTransformsRemainLocalAcrossAttachmentAndReparenting)
         root->AddChild(secondParent);
         firstParent->AddChild(child);
         root->Hide();
-        ASSERT_TRUE(application.AddView(root, PViewDockType::TopLevelView));
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
         PScopeExit removeRoot([&application, &root] { application.RemoveView(root); });
         EXPECT_EQ(firstParent->GetServerHandle(), INVALID_HANDLE);
         EXPECT_EQ(secondParent->GetServerHandle(), INVALID_HANDLE);
@@ -723,7 +723,7 @@ TEST(ViewApplication, FullStateCreationFallsBackToSeparateRegions)
                 PViewFullState state = view->GetFullState();
                 const auto createSize = [&state]()
                 {
-                    return PAppserverInvoker<ASCreateView>::GetSize(INVALID_HANDLE, INVALID_HANDLE, PViewDockType::TopLevelView, INVALID_INDEX, state);
+                    return PAppserverInvoker<ASCreateView>::GetSize(INVALID_HANDLE, INVALID_HANDLE, PViewDockType::RootLevelView, INVALID_INDEX, state);
                 };
                 ASSERT_GT(createSize(), PAPPSERVER_MSG_PAYLOAD_SIZE);
                 ASSERT_LE(PAppserverInvoker<ASViewSetDrawRegion>::GetSize(INVALID_HANDLE, true, state.DrawingRegion), PAPPSERVER_MSG_PAYLOAD_SIZE);
@@ -734,7 +734,7 @@ TEST(ViewApplication, FullStateCreationFallsBackToSeparateRegions)
                 state.HasShapeRegion = false;
                 ASSERT_LE(createSize(), PAPPSERVER_MSG_PAYLOAD_SIZE);
                 PScopeExit removeView([&application, &view] { application.RemoveView(view); });
-                ASSERT_TRUE(application.AddView(view, PViewDockType::TopLevelView));
+                ASSERT_TRUE(application.AddView(view, PViewDockType::RootLevelView));
                 ASSERT_NE(view->GetServerHandle(), INVALID_HANDLE);
                 view->FillRect(view->GetBounds(), PNamedColors::red);
                 application.Sync();
@@ -779,7 +779,7 @@ TEST(ViewApplication, OversizedFullStateOrRegionFailsBeforeServerCreation)
             PErrorCode error = PErrorCode::Success;
             try
             {
-                application.AddView(view, PViewDockType::TopLevelView);
+                application.AddView(view, PViewDockType::RootLevelView);
             }
             PERROR_CATCH([&error](PErrorCode result) { error = result; });
             EXPECT_EQ(error, PErrorCode::OVERFLOW);

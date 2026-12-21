@@ -11,6 +11,7 @@
 #include <bitset>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -40,6 +41,10 @@ public:
     uint32_t        GetQualifiers() const { return m_Qualifiers; }
     void            SetLayout(const PString& layout, const PString& variant, const PString& options, bool persist = true);
 
+    // Reuse a configured manager's layout without saving it. Held keys and locks belong to the receiving manager.
+    // Managers sharing XKB data must be used and destroyed on the same thread.
+    void SetLayout(const PKeyboardManager& configuration);
+
     void AddDevice(int32_t sourceID);
     void RemoveDevice(int32_t sourceID);
     void HandleKeyEvent(const PRawKeyEvent& event);
@@ -56,6 +61,9 @@ private:
     {
         std::vector<PKeyboardLayoutInfo> Layouts;
         std::set<PString> Options;
+
+        std::optional<uint32_t> SourceSignature;
+        bool                    HasOverrides = false;
     };
 
     struct DeviceState
@@ -67,6 +75,8 @@ private:
     void                    LoadCatalog();
     void                    LoadConfiguration();
     void                    SaveConfiguration(const PString& layout, const PString& variant, const PString& options);
+    Keymap                  LoadKeymap(const PString& layout, const PString& variant, const PString& options);
+    void                    ApplyLayout(Keymap keymap, const PhysicalKeyMap& physicalKeyMap, PString layout, PString variant, PString options, bool persist);
     static PhysicalKeyMap   BuildPhysicalKeyMap(xkb_keymap* keymap);
     void                    RestoreState(xkb_state* state, const PhysicalKeyMap& physicalKeyMap) const;
     PString                 TranslateText(xkb_keycode_t keycode, xkb_keysym_t keysym, bool feedCompose, bool& composedResult);

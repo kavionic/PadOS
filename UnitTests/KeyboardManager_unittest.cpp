@@ -5,14 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
 #include <cstring>
+#include <optional>
 
+#include <gtest/gtest.h>
+
+#include <ApplicationServer/KeyboardManager.h>
 #include <ApplicationServer/Protocol.h>
 #include <System/ExceptionHandling.h>
 #include <Threads/Looper.h>
-
-#include <ApplicationServer/KeyboardManager.h>
 
 class PKeyboardManagerTest : public testing::Test, public SignalTarget
 {
@@ -46,6 +47,17 @@ protected:
     {
         m_Manager.AddDevice(1);
         m_Manager.SetFocused(true);
+    }
+
+    static const PKeyboardManager& GetGermanLayout()
+    {
+        if (!s_Configuration->GermanManager.has_value())
+        {
+            s_Configuration->GermanManager.emplace(s_Configuration->Looper, s_Configuration->Manager);
+            PScopeFail reset([] { s_Configuration->GermanManager.reset(); });
+            s_Configuration->GermanManager->SetLayout("de", "", "", false);
+        }
+        return *s_Configuration->GermanManager;
     }
 
     void Send(PKeyCodes keyCode, bool pressed, int32_t sourceID = 1)
@@ -103,8 +115,9 @@ protected:
 private:
     struct SharedConfiguration : public PtrTarget
     {
-        PLooper Looper{"keyboard_test_configuration", 4};
-        PKeyboardManager Manager{Looper};
+        PLooper                         Looper{"keyboard_test_configuration", 4};
+        PKeyboardManager                Manager{Looper};
+        std::optional<PKeyboardManager> GermanManager;
     };
 
     inline static Ptr<SharedConfiguration> s_Configuration;
@@ -138,6 +151,14 @@ TEST_F(PKeyboardManagerTest, ReusedConfigurationHasIndependentKeyState)
     EXPECT_EQ(m_Received.back().Text, "A");
     EXPECT_NE(manager.GetQualifiers() & QUAL_SHIFT, 0U);
     EXPECT_EQ(m_Manager.GetQualifiers() & QUAL_SHIFT, 0U);
+
+    m_Manager.SetLayout(manager);
+    EXPECT_NE(m_Manager.GetQualifiers() & QUAL_CAPS_LOCK, 0U);
+    EXPECT_EQ(m_Manager.GetQualifiers() & QUAL_SHIFT, 0U);
+
+    manager.SetLayout(m_Manager);
+    EXPECT_NE(manager.GetQualifiers() & QUAL_SHIFT, 0U);
+    EXPECT_EQ(manager.GetQualifiers() & QUAL_CAPS_LOCK, 0U);
 }
 
 TEST_F(PKeyboardManagerTest, ShiftCapsAndControl)
@@ -239,7 +260,8 @@ TEST_F(PKeyboardManagerTest, NorwegianLayoutAndHeldModifierSurviveLayoutChange)
 
 TEST_F(PKeyboardManagerTest, GermanLayoutAndAltGr)
 {
-    m_Manager.SetLayout("de", "", "", false);
+    m_Manager.SetLayout(GetGermanLayout());
+    EXPECT_EQ(m_Manager.GetLayout(), "de");
     Send(PKeyCodes::Y, true);
     EXPECT_EQ(m_Received.back().Text, "z");
     EXPECT_EQ(m_Received.back().Event.KeyCode, PKeyCodes::Y);
@@ -310,7 +332,7 @@ TEST_F(PKeyboardManagerTest, PhysicalKeyAndPressSymbolSurviveLayoutChange)
     Send(PKeyCodes::Y, true);
     EXPECT_EQ(m_Received.back().Event.KeyCode, PKeyCodes::Y);
     EXPECT_EQ(m_Received.back().Event.KeySymbol, PKeySymbol(U'y'));
-    m_Manager.SetLayout("de", "", "", false);
+    m_Manager.SetLayout(GetGermanLayout());
     Send(PKeyCodes::Y, false);
     EXPECT_EQ(m_Received.back().Event.KeyCode, PKeyCodes::Y);
     EXPECT_EQ(m_Received.back().Event.KeySymbol, PKeySymbol(U'y'));
@@ -339,7 +361,7 @@ TEST_F(PKeyboardManagerTest, EachDeviceRetainsItsPressSymbolThroughRemoval)
 {
     m_Manager.AddDevice(2);
     Send(PKeyCodes::Y, true, 1);
-    m_Manager.SetLayout("de", "", "", false);
+    m_Manager.SetLayout(GetGermanLayout());
     Send(PKeyCodes::Y, true, 2);
     EXPECT_EQ(m_Received.back().Event.KeySymbol, PKeySymbol(U'z'));
     Send(PKeyCodes::Y, false, 1);

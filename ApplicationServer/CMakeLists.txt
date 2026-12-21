@@ -38,4 +38,5 @@ set_source_files_properties(ServerView.cpp
     PROPERTIES UNITY_GROUP views
 )
 
+target_compile_definitions(PadOS_ApplicationServer PRIVATE PADOS_XKBCOMMON_VERSION="${xkbcommon_VERSION}")
 target_link_libraries(PadOS_ApplicationServer PUBLIC xkbcommon::xkbcommon freetype)

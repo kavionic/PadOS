@@ -8,8 +8,16 @@
 #include <ApplicationServer/KeyboardManager.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <set>
+#include <string_view>
+#include <utility>
+
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <pugixml.hpp>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -17,9 +25,22 @@
 
 #include <ApplicationServer/ApplicationServer.h>
 #include <PadOS/Time.h>
+#include <Storage/Directory.h>
+#include <Storage/File.h>
 #include <Storage/Path.h>
 #include <Storage/StandardPaths.h>
+#include <Storage/TempFile.h>
 #include <System/ExceptionHandling.h>
+#include <Utils/HashCalculator.h>
+#include <Utils/Logging.h>
+
+static constexpr xkb_context_flags KEYBOARD_CONTEXT_FLAGS = xkb_context_flags(XKB_CONTEXT_NO_DEFAULT_INCLUDES | XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
+
+static constexpr xkb_keymap_format KEYBOARD_KEYMAP_FORMAT = XKB_KEYMAP_FORMAT_TEXT_V2;
+
+static constexpr const char*    KEYBOARD_XKB_ROOT       = "/usr/share/X11/xkb";
+static constexpr const char*    KEYBOARD_XKB_SYMBOLS    = "/usr/share/X11/xkb/symbols";
+static constexpr const char*    KEYBOARD_XKB_OVERRIDES  = "/etc/xkb";
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
@@ -28,7 +49,7 @@
 PKeyboardManager::PKeyboardManager(PLooper& looper)
     : m_Looper(looper)
 {
-    m_Context.reset(xkb_context_new(xkb_context_flags(XKB_CONTEXT_NO_DEFAULT_INCLUDES | XKB_CONTEXT_NO_ENVIRONMENT_NAMES)));
+    m_Context.reset(xkb_context_new(KEYBOARD_CONTEXT_FLAGS));
     if (m_Context == nullptr) {
         PERROR_THROW_CODE(PErrorCode::NOMEM);
     }
@@ -42,25 +63,7 @@ PKeyboardManager::PKeyboardManager(PLooper& looper)
 PKeyboardManager::PKeyboardManager(PLooper& looper, const PKeyboardManager& configuration)
     : PKeyboardManager(looper)
 {
-    if (!configuration.IsConfigured()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    m_Keymap.reset(xkb_keymap_ref(configuration.m_Keymap.get()));
-    m_ComposeTable.reset(xkb_compose_table_ref(configuration.m_ComposeTable.get()));
-    m_State.reset(xkb_state_new(m_Keymap.get()));
-    if (m_State == nullptr) {
-        PERROR_THROW_CODE(PErrorCode::NOMEM);
-    }
-    m_ComposeState.reset(xkb_compose_state_new(m_ComposeTable.get(), XKB_COMPOSE_STATE_NO_FLAGS));
-    if (m_ComposeState == nullptr) {
-        PERROR_THROW_CODE(PErrorCode::NOMEM);
-    }
-    m_PhysicalKeyMap = configuration.m_PhysicalKeyMap;
-    m_Catalog = configuration.m_Catalog;
-    m_Layout = configuration.m_Layout;
-    m_Variant = configuration.m_Variant;
-    m_Options = configuration.m_Options;
-    m_Qualifiers = CalculateQualifiers();
+    SetLayout(configuration);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -100,74 +103,28 @@ const std::vector<PKeyboardLayoutInfo>& PKeyboardManager::GetLayouts()
 
 void PKeyboardManager::SetLayout(const PString& layout, const PString& variant, const PString& options, bool persist)
 {
-    const std::vector<PKeyboardLayoutInfo>& layouts = GetLayouts();
-    const auto selected = std::find_if(layouts.begin(), layouts.end(), [&layout, &variant](const PKeyboardLayoutInfo& entry)
-    {
-        return entry.Layout == layout && entry.Variant == variant;
-    });
-    if (selected == layouts.end()) {
+    Keymap                  keymap          = LoadKeymap(layout, variant, options);
+    const PhysicalKeyMap    physicalKeyMap  = BuildPhysicalKeyMap(keymap.get());
+    ApplyLayout(std::move(keymap), physicalKeyMap, layout, variant, options, persist);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PKeyboardManager::SetLayout(const PKeyboardManager& configuration)
+{
+    if (!configuration.IsConfigured()) {
         PERROR_THROW_CODE(PErrorCode::INVAL);
     }
-    for (size_t offset = 0; offset < options.size();)
-    {
-        const size_t end = options.find(',', offset);
-        const PString option = options.substr(offset, (end == PString::npos) ? end : end - offset);
-        if (!m_Catalog->Options.contains(option)) {
-            PERROR_THROW_CODE(PErrorCode::INVAL);
-        }
-        offset = (end == PString::npos) ? options.size() : end + 1;
+    if (m_Catalog == nullptr) {
+        m_Catalog = configuration.m_Catalog;
     }
-
-    PString newLayout = layout;
-    PString newVariant = variant;
-    PString newOptions = options;
-    xkb_context_include_path_clear(m_Context.get());
-    if (access("/etc/xkb", R_OK) == 0) {
-        xkb_context_include_path_append(m_Context.get(), "/etc/xkb");
+    if (m_ComposeTable == nullptr) {
+        m_ComposeTable.reset(xkb_compose_table_ref(configuration.m_ComposeTable.get()));
     }
-    if (xkb_context_include_path_append(m_Context.get(), "/usr/share/X11/xkb") == 0) {
-        PERROR_THROW_CODE(PErrorCode::NOENT);
-    }
-    const xkb_rule_names names{"evdev", "pc105", layout.c_str(), variant.c_str(), options.c_str()};
-    Keymap keymap(
-        xkb_keymap_new_from_names2(m_Context.get(), &names, XKB_KEYMAP_FORMAT_TEXT_V2, XKB_KEYMAP_COMPILE_NO_FLAGS),
-        xkb_keymap_unref);
-    if (keymap == nullptr) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    State state(xkb_state_new(keymap.get()), xkb_state_unref);
-    if (state == nullptr) {
-        PERROR_THROW_CODE(PErrorCode::NOMEM);
-    }
-    if (m_ComposeTable == nullptr)
-    {
-        m_ComposeTable.reset(xkb_compose_table_new_from_locale(m_Context.get(), "en_US.UTF-8", XKB_COMPOSE_COMPILE_NO_FLAGS));
-        if (m_ComposeTable == nullptr) {
-            PERROR_THROW_CODE(PErrorCode::NOENT);
-        }
-    }
-    if (m_ComposeState == nullptr)
-    {
-        m_ComposeState.reset(xkb_compose_state_new(m_ComposeTable.get(), XKB_COMPOSE_STATE_NO_FLAGS));
-        if (m_ComposeState == nullptr) {
-            PERROR_THROW_CODE(PErrorCode::NOMEM);
-        }
-    }
-    const PhysicalKeyMap physicalKeyMap = BuildPhysicalKeyMap(keymap.get());
-    RestoreState(state.get(), physicalKeyMap);
-    if (persist) {
-        SaveConfiguration(layout, variant, options);
-    }
-
-    m_RepeatTimer.Stop();
-    xkb_compose_state_reset(m_ComposeState.get());
-    m_State = std::move(state);
-    m_Keymap = std::move(keymap);
-    m_PhysicalKeyMap = physicalKeyMap;
-    m_Layout.swap(newLayout);
-    m_Variant.swap(newVariant);
-    m_Options.swap(newOptions);
-    m_Qualifiers = CalculateQualifiers();
+    Keymap keymap(xkb_keymap_ref(configuration.m_Keymap.get()), xkb_keymap_unref);
+    ApplyLayout(std::move(keymap), configuration.m_PhysicalKeyMap, configuration.m_Layout, configuration.m_Variant, configuration.m_Options, false);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -288,18 +245,132 @@ void PKeyboardManager::SetFocused(bool focused)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// Both registries can reference the same symbols. Scan the directory once
+/// to avoid resolving a separate path for every layout.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+static std::set<PString> read_keyboard_symbol_names()
+{
+    PDirectory directory(KEYBOARD_XKB_SYMBOLS);
+    if (!directory.IsValid()) {
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+
+    std::set<PString>   names;
+    PString             name;
+    for (;;)
+    {
+        errno = 0;
+        if (!directory.GetNextEntry(name))
+        {
+            if (errno != 0) {
+                PERROR_THROW_CODE(PErrorCode(errno));
+            }
+            break;
+        }
+        if (!name.is_dot_or_dot_dot()) {
+            names.insert(std::move(name));
+        }
+    }
+    return names;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// A catalog owns one snapshot of the XKB inputs. The directory order can
+/// change the checksum, which only causes an extra compilation.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+static std::optional<uint32_t> scan_keyboard_sources(const std::set<PString>& symbolNames, bool& hasOverrides)
+{
+    PHashCalculator<PHashAlgorithm::CRC32>  checksum;
+    std::vector<PString>                    pending{KEYBOARD_XKB_ROOT};
+    hasOverrides = access(KEYBOARD_XKB_OVERRIDES, R_OK) == 0;
+    if (hasOverrides) {
+        pending.emplace_back(KEYBOARD_XKB_OVERRIDES);
+    } else if (errno != ENOENT) {
+        return std::nullopt;
+    }
+
+    while (!pending.empty())
+    {
+        PString path = std::move(pending.back());
+        pending.pop_back();
+        PDirectory directory(path);
+        if (!directory.IsValid()) {
+            return std::nullopt;
+        }
+        checksum.AddData(path.c_str(), path.size() + 1);
+
+        const bool  useCatalogNames = path == KEYBOARD_XKB_SYMBOLS;
+        auto        symbol          = symbolNames.begin();
+        PString     name;
+        for (;;)
+        {
+            if (useCatalogNames)
+            {
+                if (symbol == symbolNames.end()) {
+                    break;
+                }
+                name = *symbol++;
+            }
+            else
+            {
+                errno = 0;
+                if (!directory.GetNextEntry(name))
+                {
+                    if (errno != 0) {
+                        return std::nullopt;
+                    }
+                    break;
+                }
+                if (name.is_dot_or_dot_dot()) {
+                    continue;
+                }
+            }
+
+            struct stat metadata;
+            if (fstatat(directory.GetFileDescriptor(), name.c_str(), &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
+                return std::nullopt;
+            }
+            if (S_ISDIR(metadata.st_mode))
+            {
+                pending.emplace_back(path + "/" + name);
+            }
+            else if (S_ISREG(metadata.st_mode))
+            {
+                checksum.AddData(name.c_str(), name.size() + 1);
+                checksum.AddData(&metadata.st_size, sizeof(metadata.st_size));
+                checksum.AddData(&metadata.st_mtim.tv_sec, sizeof(metadata.st_mtim.tv_sec));
+                checksum.AddData(&metadata.st_mtim.tv_nsec, sizeof(metadata.st_mtim.tv_nsec));
+            }
+            else
+            {
+                return std::nullopt;
+            }
+        }
+    }
+    return checksum.Finalize();
+}
+
+///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
 void PKeyboardManager::LoadCatalog()
 {
+    const std::set<PString> symbolNames = read_keyboard_symbol_names();
+
     Ptr<LayoutCatalog> catalog = ptr_new<LayoutCatalog>();
     std::vector<PKeyboardLayoutInfo>& layouts = catalog->Layouts;
     std::set<PString>& options = catalog->Options;
     for (const char* filename : {"/usr/share/X11/xkb/rules/evdev.xml", "/usr/share/X11/xkb/rules/evdev.extras.xml"})
     {
-        pugi::xml_document document;
-        const pugi::xml_parse_result result = document.load_file(filename);
+        pugi::xml_document              document;
+        const pugi::xml_parse_result    result = document.load_file(filename);
         if (!result) {
             PERROR_THROW_CODE((result.status == pugi::status_file_not_found) ? PErrorCode::NOENT : PErrorCode::INVAL);
         }
@@ -309,7 +380,7 @@ void PKeyboardManager::LoadCatalog()
             const pugi::xml_node item = layout.child("configItem");
             const PString name = item.child_value("name");
             // The upstream custom entry is a placeholder until its symbols file exists.
-            if (access((PString("/usr/share/X11/xkb/symbols/") + name).c_str(), R_OK) != 0) {
+            if (!symbolNames.contains(name)) {
                 continue;
             }
             layouts.push_back({name, PString(), PString(item.child_value("description"))});
@@ -342,6 +413,15 @@ void PKeyboardManager::LoadCatalog()
             return lhs.Layout == rhs.Layout && lhs.Variant == rhs.Variant;
         });
     layouts.erase(end, layouts.end());
+
+    try
+    {
+        catalog->SourceSignature = scan_keyboard_sources(symbolNames, catalog->HasOverrides);
+    }
+    PERROR_CATCH([&catalog](PErrorCode) { catalog->SourceSignature.reset(); });
+    if (!catalog->SourceSignature.has_value()) {
+        p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Cannot scan XKB sources, disabling the keymap cache for this catalog");
+    }
     m_Catalog = catalog;
 }
 
@@ -368,10 +448,7 @@ void PKeyboardManager::LoadConfiguration()
     }
     PERROR_CATCH([this](PErrorCode error)
     {
-        p_system_log<PLogSeverity::WARNING>(
-            LogCategoryAppServer,
-            "Cannot load saved keyboard configuration: {}",
-            std::to_underlying(error));
+        p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Cannot load saved keyboard configuration: {}", std::to_underlying(error));
         SetLayout("us", "", "", false);
     });
 }
@@ -402,6 +479,233 @@ void PKeyboardManager::SaveConfiguration(const PString& layout, const PString& v
         PERROR_THROW_CODE(PErrorCode(errno));
     }
     cleanup.release();
+}
+
+static constexpr size_t KEYMAP_CACHE_SLOT_COUNT = 64;
+static constexpr size_t KEYMAP_CACHE_MAX_BYTES  = 128 * 1024;
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+static uint32_t keymap_crc32(std::string_view data)
+{
+    PHashCalculator<PHashAlgorithm::CRC32> checksum;
+    checksum.AddData(data.data(), data.size());
+    return checksum.Finalize();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// The slot only limits storage. Check the full identity before parsing the
+/// payload so two selections sharing a slot cannot use each other's keymap.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+static bool read_cached_keymap(const PString& path, std::string_view identity, PString& contents)
+{
+    PFile file;
+    if (!file.Open(path) || !file.IsFile()) {
+        return false;
+    }
+    const off64_t size = file.GetSize(false);
+    if (size <= off64_t(identity.size() + sizeof(uint32_t)) || size > off64_t(KEYMAP_CACHE_MAX_BYTES)) {
+        return false;
+    }
+    if (!file.Read(contents, ssize_t(size)) || contents.size() != size_t(size) || !std::string_view(contents).starts_with(identity)) {
+        return false;
+    }
+
+    uint32_t        checksum;
+    const size_t    payloadEnd = contents.size() - sizeof(checksum);
+    std::memcpy(&checksum, contents.data() + payloadEnd, sizeof(checksum));
+    contents.resize(payloadEnd);
+    return keymap_crc32(std::string_view(contents).substr(identity.size())) == checksum;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+static bool write_cached_keymap(const PString& path, const PString& identity, std::string_view payload)
+{
+    PPath target(path);
+    if (identity.size() + payload.size() + sizeof(uint32_t) > KEYMAP_CACHE_MAX_BYTES || !target.CreateFolders(false)) {
+        return false;
+    }
+    PTempFile file("xkb", target.GetDir());
+    if (!file.IsValid()) {
+        return false;
+    }
+    const uint32_t checksum = keymap_crc32(payload);
+    if (!file.Write(identity) || file.Write(payload.data(), ssize_t(payload.size())) != ssize_t(payload.size())
+        || file.Write(&checksum, sizeof(checksum)) != sizeof(checksum)) {
+        return false;
+    }
+    file.Close();
+    if (rename(file.GetPath().c_str(), path.c_str()) != 0) {
+        return false;
+    }
+    file.Detatch();
+    return true;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+static xkb_keymap* load_cached_keymap(xkb_context* context, const xkb_rule_names& names, uint32_t signature, PString& path, PString& identity)
+{
+    try
+    {
+        for (const char* value : {names.layout, names.variant, names.options})
+        {
+            identity += value;
+            identity += '\0';
+        }
+        const size_t slot = keymap_crc32(identity) % KEYMAP_CACHE_SLOT_COUNT;
+        identity += PString::format_string(
+            "xkb1:{}:{}:{}:{}:{:08x}\n",
+            names.rules,
+            names.model,
+            PADOS_XKBCOMMON_VERSION,
+            std::to_underlying(KEYBOARD_KEYMAP_FORMAT),
+            signature);
+        path = PString::format_string("/var/cache/xkb/{}.map", slot);
+
+        PString contents;
+        if (read_cached_keymap(path, identity, contents))
+        {
+            const std::string_view text = std::string_view(contents).substr(identity.size());
+            return xkb_keymap_new_from_buffer(context, text.data(), text.size(), KEYBOARD_KEYMAP_FORMAT, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        }
+    }
+    PERROR_CATCH([&path](PErrorCode) { path.clear(); });
+    return nullptr;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+static void save_cached_keymap(xkb_keymap* keymap, const PString& path, const PString& identity)
+{
+    std::unique_ptr<char, decltype(&std::free)> text(xkb_keymap_get_as_string(keymap, KEYBOARD_KEYMAP_FORMAT), &std::free);
+
+    bool saved = false;
+    if (text != nullptr)
+    {
+        try {
+            saved = write_cached_keymap(path, identity, text.get());
+        }
+        PERROR_CATCH([&saved](PErrorCode) { saved = false; });
+    }
+    if (!saved) {
+        p_system_log<PLogSeverity::WARNING>(LogCategoryAppServer, "Cannot cache XKB keymap in {}", path);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+PKeyboardManager::Keymap PKeyboardManager::LoadKeymap(const PString& layout, const PString& variant, const PString& options)
+{
+    const std::vector<PKeyboardLayoutInfo>& layouts     = GetLayouts();
+    const auto                              selected    = std::find_if(layouts.begin(), layouts.end(), [&layout, &variant](const PKeyboardLayoutInfo& entry)
+    {
+        return entry.Layout == layout && entry.Variant == variant;
+    });
+    if (selected == layouts.end()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    for (size_t offset = 0; offset < options.size();)
+    {
+        const size_t    end     = options.find(',', offset);
+        const PString   option  = options.substr(offset, (end == PString::npos) ? end : end - offset);
+        if (!m_Catalog->Options.contains(option)) {
+            PERROR_THROW_CODE(PErrorCode::INVAL);
+        }
+        offset = (end == PString::npos) ? options.size() : end + 1;
+    }
+
+    xkb_context_include_path_clear(m_Context.get());
+    const bool  hasOverrides    = access(KEYBOARD_XKB_OVERRIDES, R_OK) == 0;
+    bool        cacheable       = m_Catalog->SourceSignature.has_value() && hasOverrides == m_Catalog->HasOverrides;
+    if (hasOverrides)
+    {
+        if (xkb_context_include_path_append(m_Context.get(), KEYBOARD_XKB_OVERRIDES) == 0) {
+            cacheable = false;
+        }
+    }
+    else if (errno != ENOENT)
+    {
+        cacheable = false;
+    }
+    if (xkb_context_include_path_append(m_Context.get(), KEYBOARD_XKB_ROOT) == 0) {
+        PERROR_THROW_CODE(PErrorCode::NOENT);
+    }
+
+    const xkb_rule_names    names{"evdev", "pc105", layout.c_str(), variant.c_str(), options.c_str()};
+    Keymap                  keymap(nullptr, xkb_keymap_unref);
+    PString                 path;
+    PString                 identity;
+    if (cacheable) {
+        keymap.reset(load_cached_keymap(m_Context.get(), names, *m_Catalog->SourceSignature, path, identity));
+    }
+    if (keymap == nullptr)
+    {
+        keymap.reset(xkb_keymap_new_from_names2(m_Context.get(), &names, KEYBOARD_KEYMAP_FORMAT, XKB_KEYMAP_COMPILE_NO_FLAGS));
+        if (keymap == nullptr) {
+            PERROR_THROW_CODE(PErrorCode::INVAL);
+        }
+        if (!path.empty()) {
+            save_cached_keymap(keymap.get(), path, identity);
+        }
+    }
+    return keymap;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PKeyboardManager::ApplyLayout(Keymap keymap, const PhysicalKeyMap& physicalKeyMap, PString layout, PString variant, PString options, bool persist)
+{
+    State state(xkb_state_new(keymap.get()), xkb_state_unref);
+    if (state == nullptr) {
+        PERROR_THROW_CODE(PErrorCode::NOMEM);
+    }
+    if (m_ComposeTable == nullptr)
+    {
+        m_ComposeTable.reset(xkb_compose_table_new_from_locale(m_Context.get(), "en_US.UTF-8", XKB_COMPOSE_COMPILE_NO_FLAGS));
+        if (m_ComposeTable == nullptr) {
+            PERROR_THROW_CODE(PErrorCode::NOENT);
+        }
+    }
+    if (m_ComposeState == nullptr)
+    {
+        m_ComposeState.reset(xkb_compose_state_new(m_ComposeTable.get(), XKB_COMPOSE_STATE_NO_FLAGS));
+        if (m_ComposeState == nullptr) {
+            PERROR_THROW_CODE(PErrorCode::NOMEM);
+        }
+    }
+    if (m_State != nullptr || !m_Devices.empty()) {
+        RestoreState(state.get(), physicalKeyMap);
+    }
+    if (persist) {
+        SaveConfiguration(layout, variant, options);
+    }
+
+    m_RepeatTimer.Stop();
+    xkb_compose_state_reset(m_ComposeState.get());
+    m_State = std::move(state);
+    m_Keymap = std::move(keymap);
+    m_PhysicalKeyMap = physicalKeyMap;
+    m_Layout.swap(layout);
+    m_Variant.swap(variant);
+    m_Options.swap(options);
+    m_Qualifiers = CalculateQualifiers();
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -5,7 +5,11 @@
 
 """Archive a PadOS kernel/application profile pair and generate gprof reports.
 
-Run from the profiles directory with a prefix or the two profile filenames:
+Run from the profiles directory. Omit the profile name to process the newest
+complete YYMMDD_HHMMSS pair whose prefix is absent from the output directory.
+    process_profile.py
+
+You can also specify a prefix or both filenames.
     process_profile.py 261023_024434
     process_profile.py 261023_024434-kernel.gmon 261023_024434-application.gmon
 
@@ -17,6 +21,7 @@ The current ELF files must still match the firmware used for the capture.
 """
 
 import argparse
+from datetime import datetime
 import os
 from pathlib import Path
 import shutil
@@ -75,8 +80,24 @@ def find_gprof():
     return executable
 
 
+def find_newest_profile(output):
+    # Fixed-width timestamps sort chronologically by filename.
+    for kernel in sorted(Path(".").glob("??????_??????-kernel.gmon"), reverse=True):
+        prefix = kernel.name.removesuffix("-kernel.gmon")
+        if (output / prefix).exists():
+            continue
+        try:
+            datetime.strptime(prefix, "%y%m%d_%H%M%S")
+        except ValueError:
+            continue
+        if kernel.is_file() and Path(prefix + "-application.gmon").is_file():
+            return kernel
+    raise FileNotFoundError(f"No complete timestamped profile in {Path.cwd()} remains to be archived in {output}.")
+
+
 def process_profile(args):
-    requested = shell_path(args.profile)
+    output = shell_path(args.output).resolve()
+    requested = shell_path(args.profile) if args.profile is not None else find_newest_profile(output)
     suffix = "-kernel.gmon"
     prefix = requested.name[:-len(suffix)] if requested.name.endswith(suffix) else requested.name
     if not prefix or prefix in (".", ".."):
@@ -87,6 +108,8 @@ def process_profile(args):
     }
     if profiles["application"].name != prefix + "-application.gmon":
         raise ValueError("Kernel and application filenames must have the same profile prefix.")
+
+    print(f"Processing profile {prefix}", flush=True)
     call_graphs = {image: profile_has_call_graph(path) for image, path in profiles.items()}
     has_call_graph = any(call_graphs.values())
     build = args.build
@@ -105,7 +128,6 @@ def process_profile(args):
         if not (build_directory / filename).is_file():
             raise FileNotFoundError(f"Missing ELF: {build_directory / filename}")
     gprof = find_gprof()
-    output = shell_path(args.output).resolve()
     destination = output / prefix
     if destination.exists():
         raise FileExistsError(f"Output folder already exists: {destination}")
@@ -131,7 +153,7 @@ def process_profile(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("profile", help="Profile prefix or PREFIX-kernel.gmon filename")
+    parser.add_argument("profile", nargs="?", help="Profile prefix or PREFIX-kernel.gmon filename (default: newest unarchived pair)")
     parser.add_argument("application", nargs="?", help="Matching PREFIX-application.gmon filename; inferred when omitted")
     parser.add_argument("-o", "--output", default=os.environ.get("PADOS_PROFILE_OUTPUT") or ".", help="Archive parent directory")
     parser.add_argument("--build", choices=("auto", "Debug", "Profile"), default="auto", help="ELF build (default: auto)")

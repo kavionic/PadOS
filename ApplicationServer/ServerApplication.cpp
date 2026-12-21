@@ -67,6 +67,7 @@ ServerApplication::ServerApplication(
     RegisterCommand<ASDeleteBitmap, &ServerApplication::SlotDeleteBitmap>();
     RegisterCommand<ASDefineImage, &ServerApplication::SlotDefineImage>();
     RegisterCommand<ASDeleteImage, &ServerApplication::SlotDeleteImage>();
+    RegisterCommand<ASGetFontFamilies, &ServerApplication::SlotGetFontFamilies>();
     RegisterCommand<ASCreateFont, &ServerApplication::SlotCreateFont>();
     RegisterCommand<ASDeleteFont, &ServerApplication::SlotDeleteFont>();
     RegisterCommand<ASMeasureFont, &ServerApplication::SlotMeasureFont>();
@@ -877,6 +878,17 @@ void ServerApplication::SlotDefineImage(PImageID imageID, handle_id bitmapHandle
 void ServerApplication::SlotDeleteImage(PImageID imageID)
 {
     m_ImageMap.erase(imageID);
+}
+
+void ServerApplication::SlotGetFontFamilies(size_t firstFace)
+{
+    MsgGetFontFamiliesReply reply;
+    try
+    {
+        reply = MsgGetFontFamiliesReply::MakePage(m_Server->GetFontFaces(), firstFace, PAPPSERVER_MSG_PAYLOAD_SIZE);
+    }
+    PERROR_CATCH([&reply](PErrorCode error) { reply.Error = error; });
+    SendReply<ASGetFontFamiliesReply>(reply);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

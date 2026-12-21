@@ -14,6 +14,17 @@
 #include <GUI/Font.h>
 #include <System/ExceptionHandling.h>
 
+std::vector<PFontFamilyInfo> PFont::GetFamilies(PApplication* application)
+{
+    if (application == nullptr) {
+        application = PApplication::GetCurrentApplication();
+    }
+    if (application == nullptr) {
+        PERROR_THROW_CODE(PErrorCode::NOENT);
+    }
+    return application->GetFontFamilies();
+}
+
 PFont::PFont(PFontID font, PApplication* application) : PFont(GetDefaultDescription(font), application)
 {
 }

@@ -144,6 +144,9 @@ public:
     PImageID DefineImage(const PImageDescription& description, handle_id bitmapHandle);
     void DeleteImage(PImageID imageID);
 
+    // Hold the application mutex while reading the server's font catalog.
+    std::vector<PFontFamilyInfo> GetFontFamilies();
+
     // Font handles belong to this application. Hold its mutex while calling these methods.
     handle_id CreateFont(const PFontDescription& description, PFontHeight& outHeight);
     void DeleteFont(handle_id fontHandle);
@@ -258,6 +261,7 @@ private:
     void    WriteServerMessage(std::span<const uint8_t> message = {});
     void    ReceiveReply(int32_t expectedCode, void* reply = nullptr);
     void    HandleRegistrationReply(handler_id serverHandle, const PString& style, const PString& variant);
+    void    HandleFontFamiliesReply(MsgGetFontFamiliesReply& reply);
     void    HandleEmptyReply() {}
 
     template<typename TReply>

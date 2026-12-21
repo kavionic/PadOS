@@ -99,6 +99,9 @@ private:
     void SlotDeleteBitmap(handle_id bitmapHandle);
     void SlotDefineImage(PImageID imageID, handle_id bitmapHandle, const PImageDescription& description);
     void SlotDeleteImage(PImageID imageID);
+
+    void SlotGetFontFamilies(size_t firstFace);
+
     void SlotCreateFont(const PFontDescription& description);
     void SlotDeleteFont(handle_id fontHandle);
     void SlotMeasureFont(handle_id fontHandle, const PString& text, float width, bool includeLast, uint32_t previousGlyph);

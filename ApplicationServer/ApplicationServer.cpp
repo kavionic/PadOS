@@ -681,17 +681,14 @@ Ptr<PServerView> ApplicationServer::FindView(handler_id handle) const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+const std::vector<PFontFaceInfo>& ApplicationServer::GetFontFaces()
+{
+    return GetFontManager().GetFaces();
+}
+
 Ptr<PServerFontInstance> ApplicationServer::GetFont(const PFontDescription& description)
 {
-    assert(!IsRunning() || GetMutex().IsLocked());
-
-    if (m_FontManager == nullptr)
-    {
-        Ptr<PFontManager> manager = ptr_new<PFontManager>();
-        manager->ScanFonts();
-        m_FontManager = std::move(manager);
-    }
-    return m_FontManager->GetFont(description);
+    return GetFontManager().GetFont(description);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1243,6 +1240,19 @@ void ApplicationServer::BroadcastGUIStyleConfiguration()
             }
         }
     }
+}
+
+PFontManager& ApplicationServer::GetFontManager()
+{
+    assert(!IsRunning() || GetMutex().IsLocked());
+
+    if (m_FontManager == nullptr)
+    {
+        Ptr<PFontManager> manager = ptr_new<PFontManager>();
+        manager->ScanFonts();
+        m_FontManager = std::move(manager);
+    }
+    return *m_FontManager;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

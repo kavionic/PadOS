@@ -5,15 +5,29 @@
 // SPDX-License-Identifier: Apache-2.0
 ///////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <array>
-#include <string>
-#include <gtest/gtest.h>
-#include <ApplicationServer/Fonts/FontManager.h>
-#include <ApplicationServer/Fonts/ServerFontGlyphTable.h>
-#include <System/ExceptionHandling.h>
-#include <Utils/UTF8Utils.h>
+#include <cstdint>
+#include <limits>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+#include <vector>
 
+#include <gtest/gtest.h>
+
+#include <App/Application.h>
 #include <ApplicationServer/Fonts/FontGlyphCache.h>
+#include <ApplicationServer/Fonts/ServerFontGlyphTable.h>
+#include <GUI/Bitmap.h>
+#include <GUI/Color.h>
+#include <GUI/Font.h>
+#include <GUI/View.h>
+#include <Math/Misc.h>
+#include <System/ExceptionHandling.h>
+#include <Utils/String.h>
+
+#include "GUITest.h"
 
 class FontGlyphCacheTest : public ::testing::Test
 {
@@ -605,143 +619,247 @@ TEST_F(FontGlyphCacheTest, DestroyingAFontUnregistersItsGlyphsFromTheGlobalLru)
     EXPECT_EQ(cache->GetMemoryUsage(), memoryUsage);
 }
 
-// This integration test requires the bundled fonts on the mounted filesystem.
-TEST(ServerFontStorage, MeasurementRendersGlyphsAndDrawingKeepsTheirAddresses)
+namespace pados_tests_server_font_storage
 {
-    PFontManager manager;
-    manager.ScanFonts();
-    Ptr<PServerFontInstance> font = manager.GetFont(PFontDescription());
-    const PFontTextMetrics expected = font->MeasureText("A\xc3\x85 ");
-    const PDisplayFontCache* view = &font->GetDisplayCache();
-    const PDisplayFontGlyph* ascii = view->FindGlyph('A');
-    const PDisplayFontGlyph* unicode = view->FindGlyph(0xc5);
-    ASSERT_NE(ascii, nullptr);
-    ASSERT_NE(unicode, nullptr);
-    ASSERT_NE(ascii->Raster, nullptr);
-    ASSERT_NE(unicode->Raster, nullptr);
-    ASSERT_NE(view->FindGlyph(' '), nullptr);
-    EXPECT_EQ(view->FindGlyph(' ')->Raster, nullptr);
-    PServerPreparedText first = font->PrepareText("A\xc3\x85 ");
-    EXPECT_EQ(first.Cache->GetDisplayCache(), view);
-    EXPECT_EQ(view->FindGlyph('A'), ascii);
-    EXPECT_EQ(view->FindGlyph(0xc5), unicode);
-    std::string text;
-    // Noncharacters use glyph zero without adding aliases to either lookup table.
-    for (uint32_t character = 0xfdd0; character <= 0xfdef; ++character)
+
+static constexpr size_t BITMAP_WIDTH    = 64;
+static constexpr size_t BITMAP_HEIGHT   = 28;
+static constexpr size_t BASELINE_Y      = 20;
+
+struct TextDrawing
+{
+    using Column = std::array<uint8_t, BITMAP_HEIGHT>;
+
+    size_t InkRight() const
     {
-        char encoded[4];
-        const size_t length = unicode_to_utf8(encoded, character);
-        text.append(encoded, length);
+        size_t right = Columns.size();
+        while (right != 0 && Columns[right - 1] == Column{}) {
+            --right;
+        }
+        return right;
     }
-    // Warm previously unseen supported characters after the missing-glyph fallback.
-    for (uint32_t character = 32; character < 127; ++character) {
-        text.push_back(char(character));
+
+    void ExpectClipped(const TextDrawing& reference, float width) const
+    {
+        for (size_t x = 0; x < Columns.size(); ++x)
+        {
+            const Column expected = (float(x) + 0.5f < width) ? reference.Columns[x] : Column{};
+            ASSERT_EQ(Columns[x], expected) << "Column " << x;
+        }
     }
-    PServerPreparedText grown = font->PrepareText(text);
-    EXPECT_EQ(grown.Cache, first.Cache);
-    EXPECT_EQ(grown.Cache->GetDisplayCache(), view);
-    EXPECT_EQ(view->FindGlyph('A'), ascii);
-    EXPECT_EQ(view->FindGlyph(0xc5), unicode);
-    const PDisplayFontGlyph* missing = view->GetMissingGlyph();
-    ASSERT_NE(missing, nullptr);
-    EXPECT_EQ(missing->GlyphIndex, 0);
-    EXPECT_TRUE(missing->GetCharacters().empty());
-    for (uint32_t character = 0xfdd0; character <= 0xfdef; ++character) {
-        EXPECT_EQ(view->FindGlyph(character), nullptr);
+
+    std::vector<Column> Columns;
+    float               PenX;
+};
+
+class FontCanvas
+{
+public:
+    explicit FontCanvas(const PFontDescription& description = PFontDescription())
+        : m_Bitmap(ptr_new<PBitmap>(BITMAP_WIDTH, BITMAP_HEIGHT, PEColorSpace::RGB32, PBitmap::ACCEPT_VIEWS | PBitmap::SHARE_FRAMEBUFFER))
+        , m_View(ptr_new<PView>("font_test", PViewFlag::WillDraw))
+    {
+        if (!m_Bitmap->IsValid()) {
+            throw std::runtime_error("Failed to create font test bitmap");
+        }
+        m_View->SetFrame(PRect(m_Bitmap->GetBounds()));
+        m_View->SetFont(ptr_new<PFont>(description));
+        m_View->SetBackgroundBrush(PNamedColors::black);
+        m_Bitmap->AddChild(m_View);
     }
-    ASSERT_NE(view->FindGlyph('Z'), nullptr);
-    EXPECT_NE(view->FindGlyph('Z')->GlyphIndex, 0);
-    first.Cache = nullptr;
-    grown.Cache = nullptr;
-    PServerPreparedText next = font->PrepareText("A\xc3\x85 ");
-    EXPECT_EQ(next.Cache->GetDisplayCache(), view);
-    EXPECT_EQ(next.Metrics.Advance, expected.Advance);
-    EXPECT_FLOAT_EQ(next.Metrics.Width, expected.Width);
+
+    PFontTextMetrics Measure(std::string_view text, float width = std::numeric_limits<float>::infinity(), bool includeLast = false) const
+    {
+        return m_Bitmap->GetApplication()->MeasureFont(m_View->GetFont()->GetHandle(), text, width, includeLast);
+    }
+
+    TextDrawing Draw(const PString& text, float width = std::numeric_limits<float>::infinity(), bool allowPartial = true)
+    {
+        m_View->FillRect(m_View->GetBounds(), PNamedColors::black);
+        m_View->SetFgColor(PNamedColors::white);
+        m_View->MovePenTo(0, BASELINE_Y);
+        if (PMath::is_finite(width)) {
+            m_View->DrawString(text, width, allowPartial);
+        } else {
+            m_View->DrawString(text);
+        }
+
+        // DrawString advances the server's pen. Draw a line from that position and use the green channel to isolate the text.
+        m_View->SetFgColor(PNamedColors::red);
+        m_View->DrawLine(BITMAP_WIDTH - 1, BASELINE_Y);
+        m_Bitmap->Sync();
+        return ReadDrawing();
+    }
+
+private:
+    TextDrawing ReadDrawing() const
+    {
+        const PBitmapRasterRO   raster      = std::as_const(*m_Bitmap).LockRaster();
+        const size_t            stride      = m_Bitmap->GetBytesPerRow();
+        const uint32_t*         baseline    = reinterpret_cast<const uint32_t*>(raster.Get() + BASELINE_Y * stride);
+        const uint32_t*         marker      = std::find(baseline, baseline + BITMAP_WIDTH, PColor(PNamedColors::red).GetColor32());
+        EXPECT_NE(marker, baseline + BITMAP_WIDTH);
+
+        TextDrawing drawing;
+        drawing.PenX = float(marker - baseline);
+        drawing.Columns.resize(BITMAP_WIDTH);
+        for (size_t y = 0; y < BITMAP_HEIGHT; ++y)
+        {
+            const uint32_t* row = reinterpret_cast<const uint32_t*>(raster.Get() + y * stride);
+            for (size_t x = 0; x < BITMAP_WIDTH; ++x) {
+                drawing.Columns[x][y] = PColor(row[x]).GetGreen();
+            }
+        }
+        return drawing;
+    }
+
+    Ptr<PBitmap>    m_Bitmap;
+    Ptr<PView>      m_View;
+};
+
+TEST(ServerFontStorage, MeasurementAndDrawingStayConsistentAfterMissingAndPrintableCharacters)
+{
+    RunGUITest([](PApplication&)
+    {
+        FontCanvas canvas;
+
+        const PString           text        = "A\xc3\x85 ";
+        const PFontTextMetrics  expected    = canvas.Measure(text);
+        const TextDrawing       before      = canvas.Draw(text);
+        EXPECT_EQ(expected.ByteCount, text.size());
+        EXPECT_FLOAT_EQ(before.PenX, expected.Advance.x);
+        EXPECT_GT(float(before.InkRight()), canvas.Measure("A").Width);
+        EXPECT_LT(float(before.InkRight()), before.PenX);
+
+        PString characters;
+        for (uint32_t character = 0xfdd0; character <= 0xfdef; ++character) {
+            characters.append_utf32_char(character);
+        }
+        for (uint32_t character = 32; character < 127; ++character) {
+            characters.push_back(char(character));
+        }
+        EXPECT_EQ(canvas.Measure(characters).ByteCount, characters.size());
+
+        const PFontTextMetrics  actual  = canvas.Measure(text);
+        const TextDrawing       after   = canvas.Draw(text);
+        EXPECT_EQ(actual.ByteCount, text.size());
+        EXPECT_EQ(actual.Advance, expected.Advance);
+        EXPECT_FLOAT_EQ(actual.Width, expected.Width);
+        EXPECT_FLOAT_EQ(after.PenX, before.PenX);
+        EXPECT_EQ(after.Columns, before.Columns);
+
+        const TextDrawing   missing     = canvas.Draw("\xef\xb7\x90");
+        const TextDrawing   supported   = canvas.Draw("Z");
+        EXPECT_GT(missing.InkRight(), 0u);
+        EXPECT_GT(supported.InkRight(), 0u);
+        EXPECT_EQ(missing.Columns, canvas.Draw("\xef\xb7\xaf").Columns);
+        EXPECT_NE(supported.Columns, missing.Columns);
+    });
 }
 
-TEST(ServerFontStorage, BoundedPreparationKeepsTheIncludedAdvanceAndUtf8Prefix)
+TEST(ServerFontStorage, BoundedDrawingKeepsTheIncludedAdvanceAndUtf8Prefix)
 {
-    PFontManager manager;
-    manager.ScanFonts();
-    Ptr<PServerFontInstance> font = manager.GetFont(PFontDescription());
-    ASSERT_TRUE(font->GetDisplayCache().HasKerning());
-    const std::string_view text = "A\xc3\x85V";
-    const PFontTextMetrics first = font->MeasureText(text.substr(0, 1));
-    const PFontTextMetrics second = font->MeasureText(text.substr(0, 3));
-    const float width = (first.Width + second.Width) * 0.5f;
-    std::array<int32_t, 4> kernings;
-    kernings.fill(0x123456);
-    const PServerPreparedText partial = font->PrepareText(text, kernings.data(), width, true);
-    EXPECT_EQ(partial.Metrics.ByteCount, 3);
-    EXPECT_EQ(partial.Metrics.Advance, second.Advance);
-    EXPECT_FLOAT_EQ(partial.Metrics.Width, second.Width);
-    EXPECT_EQ(partial.KerningCount, 2);
-    EXPECT_EQ(kernings[2], 0x123456);
-    kernings.fill(0x123456);
-    const PServerPreparedText complete = font->PrepareText(text, kernings.data(), width, false);
-    EXPECT_EQ(complete.Metrics.ByteCount, 1);
-    EXPECT_EQ(complete.Metrics.Advance, first.Advance);
-    EXPECT_FLOAT_EQ(complete.Metrics.Width, first.Width);
-    EXPECT_EQ(complete.KerningCount, 1);
-    EXPECT_EQ(kernings[1], 0x123456);
+    RunGUITest([](PApplication&)
+    {
+        FontCanvas canvas;
+
+        const PString           text    = "A\xc3\x85V";
+        const PFontTextMetrics  first   = canvas.Measure("A");
+        const PFontTextMetrics  second  = canvas.Measure("A\xc3\x85");
+        const float             width   = (first.Width + second.Width) * 0.5f;
+
+        const PFontTextMetrics  partial = canvas.Measure(text, width, true);
+        const TextDrawing       clipped = canvas.Draw(text, width, true);
+        EXPECT_EQ(partial.ByteCount, 3u);
+        EXPECT_EQ(partial.Advance, second.Advance);
+        EXPECT_FLOAT_EQ(partial.Width, second.Width);
+        EXPECT_FLOAT_EQ(clipped.PenX, second.Advance.x);
+        EXPECT_GT(float(clipped.InkRight()), first.Width);
+        clipped.ExpectClipped(canvas.Draw("A\xc3\x85"), width);
+
+        const PFontTextMetrics  complete    = canvas.Measure(text, width, false);
+        const TextDrawing       whole       = canvas.Draw(text, width, false);
+        EXPECT_EQ(complete.ByteCount, 1u);
+        EXPECT_EQ(complete.Advance, first.Advance);
+        EXPECT_FLOAT_EQ(complete.Width, first.Width);
+        EXPECT_FLOAT_EQ(whole.PenX, first.Advance.x);
+        EXPECT_GT(whole.InkRight(), 0u);
+        EXPECT_EQ(whole.Columns, canvas.Draw("A").Columns);
+    });
 }
 
-TEST(ServerFontStorage, BoundedPreparationPreservesKerningAndMissingGlyphs)
+TEST(ServerFontStorage, BoundedDrawingPreservesKerningAndMissingGlyphs)
 {
-    PFontManager manager;
-    manager.ScanFonts();
-    Ptr<PServerFontInstance> font = manager.GetFont(PFontDescription());
-    const std::string_view text = "AV\xef\xb7\x90";
-    std::array<int32_t, 3> expectedKernings{};
-    const PServerPreparedText expected = font->PrepareText(text, expectedKernings.data());
-    std::array<int32_t, 3> kernings{};
-    const PServerPreparedText actual = font->PrepareText(text, kernings.data(), 100.0f, true);
-    EXPECT_EQ(actual.Metrics.ByteCount, text.size());
-    EXPECT_EQ(actual.Metrics.Advance, expected.Metrics.Advance);
-    EXPECT_EQ(actual.KerningCount, 3);
-    EXPECT_EQ(kernings, expectedKernings);
-    EXPECT_LT(kernings[1], 0);
-    ASSERT_NE(actual.Cache->GetDisplayCache()->GetMissingGlyph(), nullptr);
+    RunGUITest([](PApplication&)
+    {
+        FontCanvas canvas;
+
+        const PString           text        = "AV\xef\xb7\x90";
+        const PFontTextMetrics  pair        = canvas.Measure("AV");
+        const PFontTextMetrics  expected    = canvas.Measure(text);
+        const PFontTextMetrics  actual      = canvas.Measure(text, 100.0f, true);
+        EXPECT_LT(pair.Width, canvas.Measure("A").Width + canvas.Measure("V").Width);
+        EXPECT_EQ(actual.ByteCount, text.size());
+        EXPECT_EQ(actual.Advance, expected.Advance);
+        EXPECT_FLOAT_EQ(actual.Width, expected.Width);
+        EXPECT_GT(actual.Width, pair.Width);
+
+        const TextDrawing   unbounded   = canvas.Draw(text);
+        const TextDrawing   bounded     = canvas.Draw(text, 100.0f);
+        EXPECT_GT(float(bounded.InkRight()), pair.Width);
+        EXPECT_EQ(bounded.Columns, unbounded.Columns);
+        EXPECT_FLOAT_EQ(unbounded.PenX, expected.Advance.x);
+        EXPECT_FLOAT_EQ(bounded.PenX, expected.Advance.x);
+    });
 }
 
 TEST(ServerFontStorage, EmptyTextAndPaddingDoNotAddToThePenAdvance)
 {
-    PFontManager manager;
-    manager.ScanFonts();
-    Ptr<PServerFontInstance> font = manager.GetFont(PFontDescription());
-    const PFontTextMetrics space = font->MeasureText(" ");
-    const PServerPreparedText padded = font->PrepareText(" ", nullptr, 100.0f, true);
-    EXPECT_EQ(padded.Metrics.Advance, space.Advance);
-    const PServerPreparedText exact = font->PrepareText("  ", nullptr, space.Width, true);
-    EXPECT_EQ(exact.Metrics.ByteCount, 1);
-    EXPECT_EQ(exact.Metrics.Advance, space.Advance);
-    const PServerPreparedText empty = font->PrepareText("", nullptr, 100.0f, true);
-    EXPECT_EQ(empty.Metrics.Advance, PPoint());
-    EXPECT_EQ(empty.Metrics.ByteCount, 0);
-    EXPECT_EQ(empty.KerningCount, 0);
-    const PServerPreparedText zeroWidth = font->PrepareText("A", nullptr, 0.0f, true);
-    EXPECT_EQ(zeroWidth.Metrics.ByteCount, 0);
-    EXPECT_EQ(zeroWidth.Metrics.Advance, PPoint());
+    RunGUITest([](PApplication&)
+    {
+        FontCanvas canvas;
+
+        const PFontTextMetrics  space       = canvas.Measure(" ");
+        const TextDrawing       padded      = canvas.Draw(" ", 100.0f);
+        const TextDrawing       exact       = canvas.Draw("  ", space.Width);
+        const TextDrawing       empty       = canvas.Draw("", 100.0f);
+        const TextDrawing       zeroWidth   = canvas.Draw("A", 0.0f);
+        EXPECT_GT(space.Advance.x, 0.0f);
+        EXPECT_FLOAT_EQ(padded.PenX, space.Advance.x);
+        EXPECT_FLOAT_EQ(exact.PenX, space.Advance.x);
+        EXPECT_FLOAT_EQ(empty.PenX, 0.0f);
+        EXPECT_FLOAT_EQ(zeroWidth.PenX, 0.0f);
+        EXPECT_EQ(padded.InkRight(), 0u);
+        EXPECT_EQ(exact.InkRight(), 0u);
+        EXPECT_EQ(empty.InkRight(), 0u);
+        EXPECT_EQ(zeroWidth.InkRight(), 0u);
+    });
 }
 
 TEST(ServerFontStorage, WholeCharactersRequireTheirOverhangToFit)
 {
-    PFontManager manager;
-    manager.ScanFonts();
-    PFontDescription description;
-    description.Style = "Oblique";
-    Ptr<PServerFontInstance> font = manager.GetFont(description);
-    const PFontTextMetrics metrics = font->MeasureText("f");
-    const PDisplayFontGlyph* glyph = font->GetDisplayCache().FindGlyph('f');
-    ASSERT_NE(glyph, nullptr);
-    ASSERT_GT(float(glyph->Bounds.right), metrics.Width);
-    const PServerPreparedText omitted = font->PrepareText("f", nullptr, metrics.Width, false);
-    EXPECT_EQ(omitted.Metrics.ByteCount, 0);
-    EXPECT_EQ(omitted.Metrics.Advance, PPoint());
-    const PServerPreparedText partial = font->PrepareText("f", nullptr, metrics.Width, true);
-    EXPECT_EQ(partial.Metrics.ByteCount, 1);
-    EXPECT_EQ(partial.Metrics.Advance, metrics.Advance);
-    const PServerPreparedText fits = font->PrepareText("f", nullptr, float(glyph->Bounds.right), false);
-    EXPECT_EQ(fits.Metrics.ByteCount, 1);
-    EXPECT_EQ(fits.Metrics.Advance, metrics.Advance);
+    RunGUITest([](PApplication&)
+    {
+        PFontDescription description;
+        description.Style = "Oblique";
+        FontCanvas canvas(description);
+
+        const PFontTextMetrics  metrics     = canvas.Measure("f");
+        const TextDrawing       reference   = canvas.Draw("f");
+        const float             right       = float(reference.InkRight());
+        ASSERT_GT(right, metrics.Width);
+
+        const TextDrawing   omitted = canvas.Draw("f", metrics.Width, false);
+        const TextDrawing   partial = canvas.Draw("f", metrics.Width, true);
+        const TextDrawing   fits    = canvas.Draw("f", right, false);
+        EXPECT_EQ(omitted.InkRight(), 0u);
+        EXPECT_FLOAT_EQ(omitted.PenX, 0.0f);
+        EXPECT_GT(partial.InkRight(), 0u);
+        EXPECT_FLOAT_EQ(partial.PenX, metrics.Advance.x);
+        partial.ExpectClipped(reference, metrics.Width);
+        EXPECT_EQ(fits.Columns, reference.Columns);
+        EXPECT_FLOAT_EQ(fits.PenX, metrics.Advance.x);
+    });
 }
+
+} // namespace pados_tests_server_font_storage

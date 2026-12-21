@@ -8,6 +8,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include <GUI/FontDescription.h>
 #include <Ptr/Ptr.h>
@@ -20,6 +21,10 @@ class PApplication;
 class PFont : public PtrTarget
 {
 public:
+    // Return installed families and their styles in name order.
+    // Hold the application mutex. A null application selects the current one.
+    static std::vector<PFontFamilyInfo> GetFamilies(PApplication* application = nullptr);
+
     // Standard font IDs select bundled TrueType presets, also when passed to Set().
     // Defaults to the current application. Hold its mutex while using or releasing the font.
     explicit PFont(PFontID font, PApplication* application = nullptr);

@@ -170,6 +170,8 @@ namespace PAppserverProtocol
         GUI_STYLE_CHANGED,
         REGISTER_WINDOW_MANAGER,
         REGISTER_WINDOW_MANAGER_REPLY,
+        GET_FONT_FAMILIES,
+        GET_FONT_FAMILIES_REPLY,
     };
 }
 
@@ -504,6 +506,7 @@ using ASGUIStyleConfigurationReply = PRPCDefinition<PAppserverProtocol::GUI_STYL
     )>;
 using ASGUIStyleChanged = PRPCDefinition<PAppserverProtocol::GUI_STYLE_CHANGED, false, void(const PString& style, const PString& variant)>;
 
+using ASGetFontFamilies = PRPCDefinition<PAppserverProtocol::GET_FONT_FAMILIES, false, void(size_t firstFace)>;
 using ASCreateFont = PRPCDefinition<PAppserverProtocol::CREATE_FONT, false, void(const PFontDescription& description)>;
 using ASDeleteFont = PRPCDefinition<PAppserverProtocol::DELETE_FONT, false, void(handle_id fontHandle)>;
 using ASMeasureFont = PRPCDefinition<PAppserverProtocol::MEASURE_FONT, false,
@@ -518,6 +521,7 @@ using ASMeasureFont = PRPCDefinition<PAppserverProtocol::MEASURE_FONT, false,
 using ASCreateViewReply = PRPCDefinition<PAppserverProtocol::CREATE_VIEW_REPLY, false, void(const MsgCreateViewReply& reply)>;
 using ASCreateBitmapReply = PRPCDefinition<PAppserverProtocol::CREATE_BITMAP_REPLY, false, void(const MsgCreateBitmapReply& reply)>;
 using ASLoadBitmapReply = PRPCDefinition<PAppserverProtocol::LOAD_BITMAP_REPLY, false, void(const MsgLoadBitmapReply& reply)>;
+using ASGetFontFamiliesReply = PRPCDefinition<PAppserverProtocol::GET_FONT_FAMILIES_REPLY, false, void(MsgGetFontFamiliesReply& reply)>;
 using ASCreateFontReply = PRPCDefinition<PAppserverProtocol::CREATE_FONT_REPLY, false, void(const MsgCreateFontReply& reply)>;
 using ASMeasureFontReply = PRPCDefinition<PAppserverProtocol::MEASURE_FONT_REPLY, false, void(const MsgMeasureFontReply& reply)>;
 using ASRegisterWindowManager = PRPCDefinition<PAppserverProtocol::REGISTER_WINDOW_MANAGER, false, void()>;

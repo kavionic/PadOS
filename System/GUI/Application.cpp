@@ -84,6 +84,7 @@ PApplication::PApplication(const PString& name, GUIStyleMode styleMode) : PLoope
     m_ReplyDispatcher.AddHandler<ASCreateViewReply>(this, &PApplication::HandleReply<MsgCreateViewReply>);
     m_ReplyDispatcher.AddHandler<ASCreateBitmapReply>(this, &PApplication::HandleReply<MsgCreateBitmapReply>);
     m_ReplyDispatcher.AddHandler<ASLoadBitmapReply>(this, &PApplication::HandleReply<MsgLoadBitmapReply>);
+    m_ReplyDispatcher.AddHandler<ASGetFontFamiliesReply>(this, &PApplication::HandleFontFamiliesReply);
     m_ReplyDispatcher.AddHandler<ASCreateFontReply>(this, &PApplication::HandleReply<MsgCreateFontReply>);
     m_ReplyDispatcher.AddHandler<ASMeasureFontReply>(this, &PApplication::HandleReply<MsgMeasureFontReply>);
 
@@ -647,6 +648,28 @@ void PApplication::DeleteImage(PImageID imageID)
     m_AllocatedImageIDs.erase(imageID);
 }
 
+std::vector<PFontFamilyInfo> PApplication::GetFontFamilies()
+{
+    assert(!IsRunning() || GetMutex().IsLocked());
+
+    if (m_ServerHandle == INVALID_HANDLE) {
+        PERROR_THROW_CODE(PErrorCode::NOENT);
+    }
+
+    std::vector<PFontFamilyInfo>    families;
+    size_t                          firstFace = 0;
+    do
+    {
+        SendImmediate<ASGetFontFamilies>(firstFace);
+        MsgGetFontFamiliesReply reply;
+        ReceiveReply(ASGetFontFamiliesReply::HandlerID, &reply);
+        PERROR_ERRORCODE_THROW_ON_FAIL(reply.Error);
+        firstFace = reply.NextFace;
+        std::move(reply).AppendTo(families);
+    } while (firstFace != 0);
+    return families;
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
@@ -1189,6 +1212,12 @@ void PApplication::HandleRegistrationReply(handler_id serverHandle, const PStrin
     GUIStyleSelection& reply = *static_cast<GUIStyleSelection*>(m_ReplyDestination);
     reply.Name = style;
     reply.Variant = variant;
+}
+
+void PApplication::HandleFontFamiliesReply(MsgGetFontFamiliesReply& reply)
+{
+    // The dispatcher owns the decoded page only until this callback returns.
+    *static_cast<MsgGetFontFamiliesReply*>(m_ReplyDestination) = std::move(reply);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

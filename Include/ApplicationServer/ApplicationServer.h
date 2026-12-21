@@ -63,7 +63,8 @@ public:
     Ptr<PServerView> FindView(handler_id handle) const;
 
     // The font catalog is loaded on first use.
-    Ptr<PServerFontInstance> GetFont(const PFontDescription& description);
+    const std::vector<PFontFaceInfo>&   GetFontFaces();
+    Ptr<PServerFontInstance>            GetFont(const PFontDescription& description);
 
     // Cache identity is the opened file's device/inode.
     Ptr<PSrvBitmap> LoadBitmap(const PString& path);
@@ -112,6 +113,8 @@ public:
 
     void            PowerLost(bool hasPower);
 private:
+    PFontManager& GetFontManager();
+
     void    RegisterApplication(pid_t processID, const PString& name);
     void    AcceptApplications();
     void    AddApplicationStreamWait(ServerApplication* application, int descriptor, ObjectWaitMode mode);

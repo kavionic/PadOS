@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <vector>
+
 #include <Math/Point.h>
 #include <Utils/String.h>
 
@@ -55,6 +57,23 @@ struct PFontFaceInfo
     PString Style;
     bool Scalable = false;
     bool FixedWidth = false;
+};
+
+struct PFontStyleInfo
+{
+    PString Style;
+    bool    Scalable    = false;
+    bool    FixedWidth  = false;
+
+    bool operator==(const PFontStyleInfo& rhs) const = default;
+};
+
+struct PFontFamilyInfo
+{
+    PString                     Family;
+    std::vector<PFontStyleInfo> Styles;
+
+    bool operator==(const PFontFamilyInfo& rhs) const = default;
 };
 
 struct PFontTextMetrics

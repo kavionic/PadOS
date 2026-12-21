@@ -6,6 +6,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include <cstdlib>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -139,6 +140,41 @@ TEST(FontSelection, TextViewsFollowStyleColorsAndPreserveExplicitOverrides)
         ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
         EXPECT_EQ(label->GetFgColor(), firstColor);
         EXPECT_EQ(xmlLabel->GetFgColor(), firstColor);
+    });
+}
+
+TEST(FontSelection, EnumeratesInstalledFamiliesAndStyles)
+{
+    RunGUITest([](PApplication& application)
+    {
+        const std::vector<PFontFamilyInfo> families = PFont::GetFamilies();
+        EXPECT_EQ(families, PFont::GetFamilies(&application));
+
+        bool    foundBook   = false;
+        bool    foundMono   = false;
+        for (size_t i = 0; i < families.size(); ++i)
+        {
+            const PFontFamilyInfo& family = families[i];
+            if (i != 0) {
+                EXPECT_LT(families[i - 1].Family, family.Family);
+            }
+            ASSERT_FALSE(family.Styles.empty());
+            for (size_t j = 0; j < family.Styles.size(); ++j)
+            {
+                const PFontStyleInfo& style = family.Styles[j];
+                if (j != 0) {
+                    EXPECT_LT(family.Styles[j - 1].Style, style.Style);
+                }
+                if (family.Family == "DejaVu Sans" && style.Style == "Book") {
+                    foundBook = style.Scalable && !style.FixedWidth;
+                }
+                if (family.Family == "DejaVu Sans Mono" && style.Style == "Book") {
+                    foundMono = style.Scalable && style.FixedWidth;
+                }
+            }
+        }
+        EXPECT_TRUE(foundBook);
+        EXPECT_TRUE(foundMono);
     });
 }
 

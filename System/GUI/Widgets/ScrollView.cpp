@@ -14,7 +14,6 @@
 #include <GUI/Widgets/ScrollBar.h>
 #include <GUI/Widgets/ScrollView.h>
 #include <GUI/Widgets/ScrollableView.h>
-#include <System/ExceptionHandling.h>
 
 class PXMLScrollContentView : public PScrollableView
 {
@@ -148,13 +147,6 @@ void PScrollView::SetScrollBarsEnabled(bool enabled)
 
 void PScrollView::OnLayoutChanged()
 {
-    // Child attachment can synchronously re-enter layout.
-    if (m_IsUpdatingLayout) {
-        return;
-    }
-    m_IsUpdatingLayout = true;
-    PScopeExit finish([this] { m_IsUpdatingLayout = false; });
-
     Ptr<PView>      clientView  = GetScrolledView();
     const PPoint    contentSize = (clientView != nullptr) ? clientView->GetContentSize() : PPoint();
     const PRect     borders     = (clientView != nullptr) ? clientView->GetBorders() : PRect();

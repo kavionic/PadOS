@@ -624,11 +624,9 @@ void PMVCColumnView::OnFrameSized(const PPoint& delta)
 
 void PMVCColumnView::OnLayoutChanged()
 {
-    if (m_IsUpdatingLayout || m_UpdateDepth != 0) {
+    if (m_UpdateDepth != 0) {
         return;
     }
-    m_IsUpdatingLayout = true;
-    PScopeExit finish([this] { m_IsUpdatingLayout = false; });
     PControl::OnLayoutChanged();
     const Anchor anchor = CaptureAnchor();
     m_RowLayout.SetItemSpacing(GetStyleMetrics().RowSpacing);

@@ -75,5 +75,4 @@ private:
     PPoint          m_HitPos;
     PPointerID      m_HitPointerID      = PInvalidPointerID;
     bool            m_ScrollBarsEnabled = true;
-    bool            m_IsUpdatingLayout  = false;
 };

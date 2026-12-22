@@ -1498,6 +1498,8 @@ void PView::HandlePointerEvent(const PPointerEvent& pointerEvent)
         return;
     }
 
+    app->LayoutViews();
+
     const Ptr<const PApplication::PointerPath> path = app->UpdateEffectivePointerPath(ptr_tmp_cast(this), pointerEvent);
     if (path == nullptr) {
         return;
@@ -2221,7 +2223,6 @@ void PView::HandleAddedToParent(Ptr<PView> parent, size_t index)
                 app->InvalidatePointerPaths();
             }
             HandleAttachedToScreen(app);
-            app->LayoutViews();
         }
     }
     OnAttachedToParent(parent);
@@ -2240,6 +2241,9 @@ void PView::HandleRemovedFromParent(Ptr<PView> parent)
     UpdateEffectiveBackgroundColorTransform();
     if (!parent->IsVisible()) {
         Show(true);
+    }
+    if (parent->HasFlags(PViewFlag::IsAttachedToScreen)) {
+        parent->InvalidateLayout();
     }
     OnDetachedFromParent(parent);
     if (HasFlags(PViewFlag::Eavesdropper))
@@ -2561,6 +2565,10 @@ void PView::SetHScrollBar(PScrollBar* scrollBar)
 
 void PView::SetFrameInternal(const PRect& frame, bool notifyServer)
 {
+    if (frame == m_Frame) {
+        return;
+    }
+
     const PPoint deltaSize = frame.Size() - m_Frame.Size();
     const PPoint deltaPos = frame.TopLeft() - m_Frame.TopLeft();
 

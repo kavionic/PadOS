@@ -278,6 +278,19 @@ bool PApplication::RemoveView(Ptr<PView> view)
         RemoveView(child);
     }
     view->ClearFlags(PViewFlag::IsAttachedToScreen);
+
+    if (view->m_IsLayoutPending)
+    {
+        if (m_ViewsNeedingLayout.erase(view) == 0)
+        {
+            assert(m_ActiveLayout != nullptr);
+            m_ActiveLayout->Pending.erase(view);
+        }
+        view->m_IsLayoutPending = false;
+    }
+    if (m_ActiveLayout != nullptr) {
+        m_ActiveLayout->Updated.erase(view);
+    }
     if (view->GetStyle() != previousStyle) {
         view->OnStyleChanged();
     }
@@ -789,6 +802,75 @@ void PApplication::PopMouseCursor(PMouseCursorToken token)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void PApplication::LayoutViews()
+{
+    static constexpr size_t MAX_LAYOUT_PASSES = 100;
+
+    assert(!IsRunning() || GetMutex().IsLocked());
+
+    if (m_ViewsNeedingLayout.empty() || m_ActiveLayout != nullptr) {
+        return;
+    }
+
+    LayoutBatch batch;
+
+    m_ActiveLayout = &batch;
+    PScopeExit  finish([this] { m_ActiveLayout = nullptr; });
+    PScopeFail  restore([this, &batch] { m_ViewsNeedingLayout.merge(batch.Pending); });
+
+    for (size_t pass = 0; pass < MAX_LAYOUT_PASSES && !m_ViewsNeedingLayout.empty(); ++pass)
+    {
+        batch.Pending.swap(m_ViewsNeedingLayout);
+
+        while (!batch.Pending.empty())
+        {
+            auto                entry   = batch.Pending.extract(batch.Pending.begin());
+            const Ptr<PView>    view    = entry.value();
+
+            // Layout can detach views, cancelling both pending work and completion notifications.
+            batch.Updated.insert(batch.Updated.end(), std::move(entry));
+            view->m_IsLayoutPending = false;
+            view->RefreshLayout();
+        }
+    }
+    if (!m_ViewsNeedingLayout.empty())
+    {
+        const std::set<Ptr<PView>> unresolvedViews = std::exchange(m_ViewsNeedingLayout, {});
+
+        // Accept the current frames so the next InvalidateLayout() can queue these views again.
+        for (const Ptr<PView>& view : unresolvedViews)
+        {
+            view->m_IsLayoutPending = false;
+            view->m_IsLayoutValid = true;
+        }
+        PString viewNames;
+
+        for (const Ptr<PView>& view : unresolvedViews)
+        {
+            if (!viewNames.empty()) {
+                viewNames += ", ";
+            }
+            viewNames += PString::format_string("'{}' ({})", view->GetName(), view->GetHandle());
+        }
+        p_system_log<PLogSeverity::ERROR>(
+            LogCategoryGUITK,
+            "Layout did not converge after {} passes. Unresolved views ({}): {}",
+            MAX_LAYOUT_PASSES,
+            unresolvedViews.size(),
+            viewNames);
+    }
+    while (!batch.Updated.empty())
+    {
+        auto entry = batch.Updated.extract(batch.Updated.begin());
+
+        entry.value()->OnLayoutUpdated();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PApplication::Flush()
 {
     assert(!IsRunning() || GetMutex().IsLocked());
@@ -817,7 +899,7 @@ void PApplication::Sync()
 
 void PApplication::WaitForEvents(TimeValNanos deadline)
 {
-    if (m_PendingPointerEvents.empty())
+    if (m_PendingPointerEvents.empty() && m_ViewsNeedingLayout.empty())
     {
         uint8_t readyFlags = 0;
         GetWaitGroup().WaitDeadline(GetMutex(), deadline, &readyFlags, sizeof(readyFlags));
@@ -1363,9 +1445,12 @@ void PApplication::RegisterViewForLayout(Ptr<PView> view, bool recursive)
 
     if (!view->m_IsLayoutValid && !view->m_IsLayoutPending)
     {
-        view->m_IsLayoutPending = true;
         m_ViewsNeedingLayout.insert(view);
-        WakeupLooper();
+        view->m_IsLayoutPending = true;
+
+        if (m_ViewsNeedingLayout.size() == 1 && m_ActiveLayout == nullptr) {
+            WakeupLooper();
+        }
     }
     if (recursive)
     {
@@ -1645,6 +1730,8 @@ PPointerCaptureRequestID PApplication::AllocatePointerCaptureRequestID()
 
 void PApplication::HandlePaint(handler_id viewHandle, const PRect& updateRect)
 {
+    LayoutViews();
+
     Ptr<PView> view = FindView(viewHandle);
     if (view != nullptr) {
         view->HandlePaint(updateRect);
@@ -1964,6 +2051,8 @@ void PApplication::HandlePointerCaptureRequestReply(
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
+    LayoutViews();
+
     auto pointerIterator = m_PointerStateMap.find(pointerID);
     if (pointerIterator == m_PointerStateMap.end()
         || pointerIterator->second.Capture.RequestID != requestID)
@@ -2057,6 +2146,8 @@ void PApplication::HandlePointerRootViewUpdate(
     {
         case PPointerRootViewUpdateType::Reevaluate:
         {
+            LayoutViews();
+
             Ptr<PView> rootView = FindView(rootViewHandle);
             if (rootView != nullptr) {
                 UpdateEffectivePointerPath(rootView, pointerEvent);
@@ -2186,29 +2277,5 @@ void PApplication::RefreshPointerPaths()
                 UpdateEffectivePointerPath(iterator->second.DeliveryRootView, iterator->second.LastEvent);
             }
         }
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void PApplication::LayoutViews()
-{
-    assert(!IsRunning() || GetMutex().IsLocked());
-
-    std::set<Ptr<PView>> updatedViews;
-    for (int i = 0; i < 100 && !m_ViewsNeedingLayout.empty(); ++i)
-    {
-        std::set<Ptr<PView>> list = std::move(m_ViewsNeedingLayout);
-        for (Ptr<PView> view : list)
-        {
-            view->m_IsLayoutPending = false;
-            view->RefreshLayout();
-        }
-        updatedViews.merge(list);
-    }
-    for (Ptr<PView> view : updatedViews) {
-        view->OnLayoutUpdated();
     }
 }

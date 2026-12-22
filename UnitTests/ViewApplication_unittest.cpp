@@ -9,6 +9,7 @@
 #include <array>
 #include <limits>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -27,10 +28,27 @@ class PViewApplicationTestView : public PView
 public:
     using PView::PView;
 
-    void OnLayoutChanged() override
+    virtual void OnLayoutChanged() override
     {
         ++m_LayoutCount;
         PView::OnLayoutChanged();
+
+        if (m_Replacement != nullptr)
+        {
+            const size_t layoutCount = m_LayoutCount;
+
+            RemoveChild(GetChildAt(size_t(0)));
+            AddChild(std::move(m_Replacement));
+            EXPECT_EQ(m_LayoutCount, layoutCount);
+        }
+        if (m_InvalidateDuringLayout) {
+            InvalidateLayout();
+        }
+    }
+
+    virtual void OnLayoutUpdated() override
+    {
+        ++m_UpdateCount;
     }
 
     void DetachedFromScreen() override
@@ -43,9 +61,13 @@ public:
         m_ChangedFlags |= changedFlags;
     }
 
-    size_t m_LayoutCount = 0;
-    size_t m_DetachCount = 0;
-    PViewFlags m_ChangedFlags;
+    Ptr<PView>  m_Replacement;
+    size_t      m_LayoutCount   = 0;
+    size_t      m_UpdateCount   = 0;
+    size_t      m_DetachCount   = 0;
+    PViewFlags  m_ChangedFlags;
+
+    bool m_InvalidateDuringLayout = false;
 };
 
 TEST(ViewApplication, ViewsStartWithoutDrawingOrBackgroundBrushes)
@@ -224,6 +246,137 @@ TEST(ViewApplication, AttachedLayoutOnlyChildrenDoNotNeedAServerHandle)
         EXPECT_EQ(child->GetLooper(), nullptr);
         EXPECT_EQ(child->GetApplication(), &application);
         EXPECT_EQ(child->GetStyle(), application.GetGUIStyle());
+    });
+}
+
+TEST(ViewApplication, ChildLayoutIsBatchedUntilExplicitLayoutOrPointerDispatch)
+{
+    RunGUITest([](PApplication& application)
+    {
+        bool moved = false;
+
+        Ptr<PViewApplicationTestView>   root    = ptr_new<PViewApplicationTestView>("root", PViewFlag::WillDraw);
+        Ptr<PView>                      first   = ptr_new<PView>("first");
+        Ptr<PView>                      second  = ptr_new<PView>("second");
+        Ptr<PView>                      third   = ptr_new<PView>("third");
+
+        root->SetFrame(PRect::FromSize(120.0f, 40.0f));
+        root->MoveTo(PApplication::GetScreenFrame().BottomRight());
+        root->SetLayoutNode(ptr_new<PHLayoutNode>());
+        root->AddChild(first);
+        first->VFPointerMove.Connect([&moved](PView*, PPointerID, const PPoint&, const PPointerEvent&, PEventPhase) { moved = true; });
+
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
+
+        PScopeExit removeRoot([&application, &root] { application.RemoveView(root); });
+
+        ASSERT_EQ(first->Width(), 120.0f);
+
+        const size_t initialLayouts = root->m_LayoutCount;
+
+        second->PreferredSizeChanged();
+        third->PreferredSizeChanged();
+        root->AddChild(second);
+        root->InsertChild(third, 1);
+        application.Flush();
+        application.Sync();
+
+        EXPECT_EQ(root->m_LayoutCount, initialLayouts);
+        EXPECT_EQ(first->Width(), 120.0f);
+
+        application.LayoutViews();
+
+        EXPECT_EQ(root->m_LayoutCount, initialLayouts + 1);
+        EXPECT_EQ(first->Width(), 40.0f);
+
+        root->RemoveChild(third);
+        EXPECT_EQ(first->Width(), 40.0f);
+
+        PPointerEvent mouse;
+
+        mouse.EventType = PPointerEventType::Move;
+        mouse.PointerID = PMousePointerID;
+        mouse.ToolType = PMotionToolType::Mouse;
+        mouse.SupportsHover = true;
+        mouse.ScreenPosition = root->ConvertToScreen(PPoint(50, 20));
+        root->HandlePointerEvent(mouse);
+
+        EXPECT_TRUE(moved);
+        EXPECT_EQ(first->Width(), 60.0f);
+    });
+}
+
+TEST(ViewApplication, LayoutPassLimitRequiresFreshInvalidation)
+{
+    RunGUITest([](PApplication& application)
+    {
+        Ptr<PViewApplicationTestView> root = ptr_new<PViewApplicationTestView>("intentional_layout_limit_test", PViewFlag::WillDraw);
+
+        root->Hide();
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
+
+        PScopeExit removeRoot([&application, &root] { application.RemoveView(root); });
+
+        const size_t    initialLayouts  = root->m_LayoutCount;
+        const size_t    initialUpdates  = root->m_UpdateCount;
+
+        root->m_InvalidateDuringLayout = true;
+        root->InvalidateLayout();
+        application.LayoutViews();
+
+        EXPECT_EQ(root->m_LayoutCount, initialLayouts + 100);
+        EXPECT_EQ(root->m_UpdateCount, initialUpdates + 1);
+
+        root->m_InvalidateDuringLayout = false;
+        application.Idle();
+
+        EXPECT_EQ(root->m_LayoutCount, initialLayouts + 100);
+        EXPECT_EQ(root->m_UpdateCount, initialUpdates + 1);
+
+        root->InvalidateLayout();
+        application.LayoutViews();
+
+        EXPECT_EQ(root->m_LayoutCount, initialLayouts + 101);
+        EXPECT_EQ(root->m_UpdateCount, initialUpdates + 2);
+    });
+}
+
+TEST(ViewApplication, DetachmentCancelsQueuedAndActiveLayoutWork)
+{
+    RunGUITest([](PApplication& application)
+    {
+        Ptr<PViewApplicationTestView>   root    = ptr_new<PViewApplicationTestView>("root", PViewFlag::WillDraw);
+        Ptr<PViewApplicationTestView>   child   = ptr_new<PViewApplicationTestView>("child");
+
+        root->Hide();
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
+
+        PScopeExit removeRoot([&application, &root] { application.RemoveView(root); });
+
+        child->InvalidateLayout();
+        root->AddChild(child);
+        root->RemoveChild(child);
+        application.LayoutViews();
+
+        EXPECT_EQ(child->m_LayoutCount, 0u);
+        EXPECT_EQ(child->m_UpdateCount, 0u);
+
+        root->AddChild(child);
+        application.Idle();
+
+        EXPECT_EQ(child->m_LayoutCount, 1u);
+        EXPECT_EQ(child->m_UpdateCount, 1u);
+
+        const Ptr<PView> replacement = ptr_new<PView>("replacement");
+
+        root->m_Replacement = replacement;
+        child->InvalidateLayout();
+        root->InvalidateLayout();
+        application.LayoutViews();
+
+        EXPECT_EQ(child->GetParent(), nullptr);
+        EXPECT_EQ(child->m_UpdateCount, 1u);
+        EXPECT_EQ(root->GetChildAt(size_t(0)), replacement);
     });
 }
 

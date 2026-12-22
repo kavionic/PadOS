@@ -134,6 +134,5 @@ private:
     float                               m_ExplicitUniformHeight     = 0.0f;
     bool                                m_UniformHeightEnabled      = false;
     bool                                m_ColumnReorderingEnabled   = true;
-    bool                                m_IsUpdatingLayout          = false;
     bool                                m_HeaderVisible             = true;
 };

@@ -92,6 +92,36 @@ TEST(BitmapDrawing, IndependentTargetsPaintOnlyInvalidatedPixels)
     });
 }
 
+TEST(BitmapDrawing, PaintSeesLayoutQueuedByTimer)
+{
+    RunGUITest([](PApplication& application)
+    {
+        PRect observedFrame;
+
+        Ptr<PBitmap>    bitmap  = ptr_new<PBitmap>(16, 16, PEColorSpace::RGB16, BITMAP_FLAGS);
+        Ptr<PView>      parent  = ptr_new<PView>("parent", PViewFlag::WillDraw);
+        Ptr<PView>      child   = ptr_new<PView>("child");
+
+        ASSERT_TRUE(bitmap->IsValid());
+        parent->SetFrame(PRect::FromSize(16.0f, 16.0f));
+        parent->SetLayoutNode(ptr_new<PLayoutNode>());
+        parent->VFPaint.Connect([&observedFrame, child](PView*, const PRect&) { observedFrame = child->GetFrame(); });
+
+        bitmap->AddChild(parent);
+        application.LayoutViews();
+        application.Sync();
+
+        // Timers run after waiting for events and before dispatching the pending paint.
+        PEventTimer timer;
+
+        timer.SignalTrigged.Connect([parent, child](PEventTimer*) { parent->AddChild(child); });
+        ASSERT_TRUE(timer.Start(true, &application));
+        ASSERT_TRUE(application.Tick());
+
+        EXPECT_EQ(observedFrame, parent->GetNormalizedBounds());
+    });
+}
+
 TEST(BitmapDrawing, NestedViewsUseBitmapBoundsAndDetachWithTheirOwner)
 {
     RunGUITest([](PApplication& application)

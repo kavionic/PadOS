@@ -183,6 +183,11 @@ public:
         m_FlushPending = true;
     }
      
+    // Adding children defers layout. Hold the application mutex and call this
+    // before reading frames that must reflect pending layout changes.
+    // Flush() and Sync() submit server commands without running layout.
+    void LayoutViews();
+
     void Flush();
     void Sync();
 
@@ -247,6 +252,12 @@ private:
         PString Variant;
 
         bool operator==(const GUIStyleSelection& rhs) const = default;
+    };
+
+    struct LayoutBatch
+    {
+        std::set<Ptr<PView>>    Pending;
+        std::set<Ptr<PView>>    Updated;
     };
 
     void NotifyGUIStyleChanged(Ptr<PView> view);
@@ -329,8 +340,6 @@ private:
     void    ClearEffectivePointerPath(PPointerID pointerID, const PPointerEvent& pointerEvent);
     void    RefreshPointerPaths();
 
-    void LayoutViews();
-
     static constexpr std::array<const char*, 3> FIFO_NAMES = {
         PAppserverTransport::REQUEST_FIFO_NAME,
         PAppserverTransport::REPLY_FIFO_NAME,
@@ -391,7 +400,9 @@ private:
 
     std::vector<Ptr<PView>> m_RootViews;
     std::vector<Ptr<PView>> m_GUIStyleNotificationStack;
-    std::set<Ptr<PView>>     m_ViewsNeedingLayout;
+
+    std::set<Ptr<PView>>    m_ViewsNeedingLayout;
+    LayoutBatch*            m_ActiveLayout = nullptr;
 
 
     PApplication(const PApplication &) = delete;

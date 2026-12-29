@@ -9,7 +9,8 @@
 #pragma once
 
 #include <sys/pados_syscalls.h>
-#include "System/HandleObject.h"
+#include <System/HandleObject.h>
+#include <Threads/Mutex.h>
 
 class PObjectWaitGroup : public PHandleObject
 {
@@ -33,13 +34,31 @@ public:
 
     // Readiness uses one bit per member in insertion order, least significant bit first in each byte.
     // readyFlagsSize is in bytes; only bits that fit in the buffer are reported.
-    bool Wait(void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)                                  { return ParseResult(object_wait_group_wait(m_Handle, INVALID_HANDLE, readyFlagsBuffer, readyFlagsSize)); }
-    bool WaitTimeout(TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)     { return ParseResult(object_wait_group_wait_timeout_ns(m_Handle, INVALID_HANDLE, timeout.AsNanoseconds(), readyFlagsBuffer, readyFlagsSize)); }
-    bool WaitDeadline(TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)   { return ParseResult(object_wait_group_wait_deadline_ns(m_Handle, INVALID_HANDLE, deadline.AsNanoseconds(), readyFlagsBuffer, readyFlagsSize)); }
+    bool    Wait(void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return ParseResult(object_wait_group_wait(m_Handle, nullptr, readyFlagsBuffer, readyFlagsSize));
+    }
+    bool    WaitTimeout(TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return ParseResult(object_wait_group_wait_timeout_ns(m_Handle, nullptr, timeout.AsNanoseconds(), readyFlagsBuffer, readyFlagsSize));
+    }
+    bool    WaitDeadline(TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return ParseResult(object_wait_group_wait_deadline_ns(m_Handle, nullptr, deadline.AsNanoseconds(), readyFlagsBuffer, readyFlagsSize));
+    }
 
-    bool Wait(PMutex& lock, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)                                 { return ParseResult(object_wait_group_wait(m_Handle, lock.GetHandle(), readyFlagsBuffer, readyFlagsSize)); }
-    bool WaitTimeout(PMutex& lock, TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)    { return ParseResult(object_wait_group_wait_timeout_ns(m_Handle, lock.GetHandle(), timeout.AsNanoseconds(), readyFlagsBuffer, readyFlagsSize)); }
-    bool WaitDeadline(PMutex& lock, TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)  { return ParseResult(object_wait_group_wait_deadline_ns(m_Handle, lock.GetHandle(), deadline.AsNanoseconds(), readyFlagsBuffer, readyFlagsSize)); }
+    bool    Wait(PMutex& lock, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return ParseResult(object_wait_group_wait(m_Handle, lock.GetWaitWord(), readyFlagsBuffer, readyFlagsSize));
+    }
+    bool    WaitTimeout(PMutex& lock, TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return ParseResult(object_wait_group_wait_timeout_ns(m_Handle, lock.GetWaitWord(), timeout.AsNanoseconds(), readyFlagsBuffer, readyFlagsSize));
+    }
+    bool    WaitDeadline(PMutex& lock, TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return ParseResult(object_wait_group_wait_deadline_ns(m_Handle, lock.GetWaitWord(), deadline.AsNanoseconds(), readyFlagsBuffer, readyFlagsSize));
+    }
 
 private:
     bool ParseResult(PErrorCode result) const

@@ -17,6 +17,7 @@
 #include <Kernel/HAL/STM32/ResetAndClockControl.h>
 #include <Kernel/HAL/PeripheralMapping.h>
 #include <Kernel/IRQDispatcher.h>
+#include <System/Sections.h>
 #include <System/TimeValue.h>
 
 namespace kernel
@@ -59,6 +60,10 @@ static constexpr uint32_t USB_DEVICE_ALL_TX_FIFOS = 0x10;
 static constexpr TimeValNanos USB_DEVICE_ENDPOINT_DISABLE_TIMEOUT = TimeValNanos::FromMilliseconds(100);
 static constexpr uint32_t USB_DEVICE_IRQ_REGISTER_WAIT_ITERATIONS = 100000;
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 static bool WaitForRegisterBitsSet(const volatile uint32_t& deviceRegister, uint32_t bitMask)
 {
     for (TimeValNanos endTime = kget_monotonic_time() + USB_DEVICE_ENDPOINT_DISABLE_TIMEOUT; (deviceRegister & bitMask) == 0; ) {
@@ -69,7 +74,11 @@ static bool WaitForRegisterBitsSet(const volatile uint32_t& deviceRegister, uint
     return true;
 }
 
-static bool WaitForRegisterBitsSetFromIRQ(const volatile uint32_t& deviceRegister, uint32_t bitMask)
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+static ITCMC bool WaitForRegisterBitsSetFromIRQ(const volatile uint32_t& deviceRegister, uint32_t bitMask)
 {
     for (uint32_t retry = 0; retry < USB_DEVICE_IRQ_REGISTER_WAIT_ITERATIONS; ++retry) {
         if ((deviceRegister & bitMask) == bitMask) {
@@ -79,7 +88,11 @@ static bool WaitForRegisterBitsSetFromIRQ(const volatile uint32_t& deviceRegiste
     return false;
 }
 
-static bool WaitForRegisterBitsClearFromIRQ(const volatile uint32_t& deviceRegister, uint32_t bitMask)
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+static ITCMC bool WaitForRegisterBitsClearFromIRQ(const volatile uint32_t& deviceRegister, uint32_t bitMask)
 {
     for (uint32_t retry = 0; retry < USB_DEVICE_IRQ_REGISTER_WAIT_ITERATIONS; ++retry) {
         if ((deviceRegister & bitMask) == 0) {
@@ -585,7 +598,7 @@ uint32_t USBDevice_STM32::CalculateRXFIFOSize(uint32_t maxEndpointSize) const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice_STM32::ResetReceived()
+ITCMC void USBDevice_STM32::ResetReceived()
 {
     // Reject old thread-context work immediately, including the interval before ENUMDNE.
     ++m_DeviceGeneration;
@@ -691,7 +704,7 @@ void USBDevice_STM32::ResetReceived()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBDevice_STM32::DisableInEndpointsFromIRQ()
+ITCMC bool USBDevice_STM32::DisableInEndpointsFromIRQ()
 {
     uint32_t enabledEndpoints = 0;
     for (uint8_t endpointNumber = 0; endpointNumber < ENDPOINT_COUNT; ++endpointNumber)
@@ -725,7 +738,7 @@ bool USBDevice_STM32::DisableInEndpointsFromIRQ()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice_STM32::SetTurnaround(USB_Speed speed)
+ITCMC void USBDevice_STM32::SetTurnaround(USB_Speed speed)
 {
     uint32_t turnaround;
     if (speed == USB_Speed::HIGH)
@@ -914,7 +927,7 @@ bool USBDevice_STM32::ResetOutEndpointDataToggle(uint8_t endpointNumber)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBDevice_STM32::StartDMATransfer(uint8_t endpointAddr, uint32_t transferGeneration)
+ITCMC bool USBDevice_STM32::StartDMATransfer(uint8_t endpointAddr, uint32_t transferGeneration)
 {
     const uint8_t endpointNumber = USB_ADDRESS_EPNUM(endpointAddr);
     const bool directionIn = (endpointAddr & USB_ADDRESS_DIR_IN) != 0;
@@ -1021,7 +1034,7 @@ bool USBDevice_STM32::StartDMATransfer(uint8_t endpointAddr, uint32_t transferGe
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBDevice_STM32::FinishDMATransfer(uint8_t endpointAddr, bool commitTransfer, bool* shortPacketReceived)
+ITCMC bool USBDevice_STM32::FinishDMATransfer(uint8_t endpointAddr, bool commitTransfer, bool* shortPacketReceived)
 {
     EndpointTransferState* transfer = GetEndpointTranferState(endpointAddr);
     if (shortPacketReceived != nullptr) {
@@ -1122,7 +1135,7 @@ void USBDevice_STM32::CancelAllEndpointTransfers()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice_STM32::PrepareSetupPackets()
+ITCMC void USBDevice_STM32::PrepareSetupPackets()
 {
     // Newer DWC2 cores retain the active EP0 setup receive across conditions
     // where software may try to rearm it. Do not rewrite active DMA registers.
@@ -1203,7 +1216,7 @@ void USBDevice_STM32::EndpointSchedulePackets(uint8_t endpointAddr, uint32_t pac
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBDevice_STM32::FlushTxFifoFromIRQ(uint32_t fifoIndex)
+ITCMC bool USBDevice_STM32::FlushTxFifoFromIRQ(uint32_t fifoIndex)
 {
     if (!WaitForRegisterBitsSetFromIRQ(m_Port->GRSTCTL, USB_OTG_GRSTCTL_AHBIDL)) {
         return false;
@@ -1216,7 +1229,7 @@ bool USBDevice_STM32::FlushTxFifoFromIRQ(uint32_t fifoIndex)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBDevice_STM32::FlushRxFifoFromIRQ()
+ITCMC bool USBDevice_STM32::FlushRxFifoFromIRQ()
 {
     if (!WaitForRegisterBitsSetFromIRQ(m_Port->GRSTCTL, USB_OTG_GRSTCTL_AHBIDL)) {
         return false;
@@ -1229,7 +1242,7 @@ bool USBDevice_STM32::FlushRxFifoFromIRQ()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult USBDevice_STM32::IRQCallback(IRQn_Type irq, void* userData)
+ITCMC IRQResult USBDevice_STM32::IRQCallback(IRQn_Type irq, void* userData)
 {
     return static_cast<USBDevice_STM32*>(userData)->HandleIRQ();
 }
@@ -1238,7 +1251,7 @@ IRQResult USBDevice_STM32::IRQCallback(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult USBDevice_STM32::HandleIRQ()
+ITCMC IRQResult USBDevice_STM32::HandleIRQ()
 {
     if (m_RecoveryPending) {
         return IRQResult::HANDLED;
@@ -1323,7 +1336,7 @@ IRQResult USBDevice_STM32::HandleIRQ()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice_STM32::HandleOutEndpointIRQ()
+ITCMC void USBDevice_STM32::HandleOutEndpointIRQ()
 {
     for (uint8_t endpointNumber = 0; endpointNumber < ENDPOINT_COUNT; ++endpointNumber)
     {
@@ -1425,7 +1438,7 @@ void USBDevice_STM32::HandleOutEndpointIRQ()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice_STM32::HandleInEndpointIRQ()
+ITCMC void USBDevice_STM32::HandleInEndpointIRQ()
 {
     for (uint8_t endpointNumber = 0; endpointNumber < ENDPOINT_COUNT; ++endpointNumber)
     {

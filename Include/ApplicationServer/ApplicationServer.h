@@ -22,6 +22,7 @@
 #include <ApplicationServer/KeyboardManager.h>
 #include <ApplicationServer/Protocol.h>
 #include <ApplicationServer/ServerBitmap.h>
+#include <ApplicationServer/ViewIDAllocator.h>
 #include <GUI/GUIEvent.h>
 #include <GUI/Style/GUIStyleInfo.h>
 #include <Math/Rect.h>
@@ -59,8 +60,7 @@ public:
 
     Ptr<PServerView> GetTopView();
     
-    bool            RegisterView(Ptr<PServerView> view);
-    Ptr<PServerView> FindView(handler_id handle) const;
+    void InvalidateAllBrushCaches();
 
     // The font catalog is loaded on first use.
     const std::vector<PFontFaceInfo>&   GetFontFaces();
@@ -82,9 +82,11 @@ public:
     void PopMouseCursor(ServerApplication* owner, PMouseCursorToken token);
     void RemoveMouseCursorStackEntries(ServerApplication* owner);
 
-    bool    RegisterViewWithWindowManager(handler_id viewHandle, PViewDockType dockType, const PString& name, const PRect& frame);
-    bool    UnregisterViewFromWindowManager(handler_id viewHandle);
-    bool    NotifyWindowFrameChanged(handler_id managerHandle, const PRect& frame);
+    void            RegisterViewWithWindowManager(PServerView& view, PViewDockType dockType);
+    void            UnregisterViewFromWindowManager(PServerView& view);
+    PServerView*    FindWindow(ServerApplication* manager, PViewID windowID) const;
+    void            AcknowledgeWindow(ServerApplication* manager, PViewID windowID);
+    bool            NotifyWindowFrameChanged(PViewID managerHandle, const PRect& frame);
     void    AddEventStreamWriteWait(ServerApplication* application);
     void    RemoveEventStreamWriteWait(ServerApplication* application);
 
@@ -245,6 +247,7 @@ private:
     std::vector<Ptr<ServerApplication>> m_Applications;
     std::vector<ApplicationStreamWait>  m_ApplicationStreamWaits;
     ServerApplication*                  m_WindowManager             = nullptr;
+    PViewIDAllocator<PServerView>       m_WindowIDs;
 
     PString m_GUIStyleName = DEFAULT_GUI_STYLE_NAME;
     PString m_GUIStyleVariant = DEFAULT_GUI_STYLE_VARIANT;

@@ -11,10 +11,11 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <span>
 
-#include <GUI/View.h>
 #include <ApplicationServer/ServerBrush.h>
+#include <GUI/View.h>
 
 
 class PRenderTarget;
@@ -22,7 +23,7 @@ class PSrvBitmap;
 class ServerApplication;
 class PServerFontInstance;
 
-class PServerView : public PViewBase<PServerView>
+class PServerView : public PtrTarget, public PViewBase<PServerView>
 {
 public:
     PServerView(
@@ -32,19 +33,21 @@ public:
         const PServerBrush& backgroundBrush,
         const PServerBrush& drawingBrush);
 
-    virtual ~PServerView();
-    void        SetClientHandle(handler_id handle, ServerApplication* ownerApplication);
-    handler_id  GetClientHandle() const { return m_ClientHandle; }
-    ServerApplication* GetOwnerApplication() const { return m_OwnerApplication; }
+    virtual ~PServerView() override;
+
+    const PString&      GetName() const { return m_Name; }
+    void                SetClientHandle(PViewID handle, ServerApplication* ownerApplication);
+    PViewID             GetClientHandle() const { return m_ClientHandle; }
+    ServerApplication*  GetOwnerApplication() const { return m_OwnerApplication; }
 
     PRenderTarget&  GetRenderTarget() const { return m_RenderTarget; }
     int             GetLevel() const { return m_Level; }
     bool            IsOnScreen() const;
 
-    void SetIsWindowManagerControlled(bool value)   { m_IsWindowManagerControlled = value; }
-    bool IsWindowManagerControlled() const          { return m_IsWindowManagerControlled; }
-
-    void SetManagerHandle(handler_id handle)              { m_ManagerHandle = handle; }
+    void    SetWindowID(PViewID id) { m_WindowID = id; }
+    PViewID GetWindowID() const { return m_WindowID; }
+    void    SetManagerHandle(PViewID id) { m_ManagerHandle = id; }
+    PViewID GetManagerHandle() const { return m_ManagerHandle; }
 
     void HandleAddedToParent(Ptr<PServerView> parent, size_t index);
     void HandleRemovedFromParent(Ptr<PServerView> parent);
@@ -55,14 +58,13 @@ public:
     bool        SendPointerRootViewUpdate(const PPointerEvent& event, PPointerRootViewUpdateType updateType);
 
     void        AddChild(Ptr<PServerView> child, size_t index);
-    // Detach from the view hierarchy without changing handler registration.
     void        RemoveChild(Ptr<PServerView> child);
     void        RemoveThis();
 
     void        Show(bool show = true);
     bool        IsVisible() const;
 
-    void        SetFrame(const PRect& frame, handler_id requestingClient);
+    void SetFrame(const PRect& frame, bool fromManager);
 
     void        SetDrawRegion(Ptr<PRegion> pcReg);
     void        SetShapeRegion(Ptr<PRegion> pcReg);
@@ -76,7 +78,7 @@ public:
     bool        ExcludeFromRegion(PRegion& region, const PIPoint& offset);
     void        ClearDirtyRegFlags();
     void        HandleDisplayDriverReset();
-    void        UpdateRegions(bool requestPaint = true);
+    bool        UpdateRegions(bool requestPaint = true);
     void        FlushPendingDamage();
     void        DeleteRegions();
     Ptr<PRegion> GetRegion();
@@ -85,7 +87,7 @@ public:
     void        BeginUpdate();
     void        EndUpdate();
     void        Paint(const PIRect& updateRect);
-    
+
     void        RequestPaintIfNeeded();
     void        MarkModified(const PIRect& rect);
     void        SetDirtyRegFlags();
@@ -96,7 +98,6 @@ public:
     void        SetHitMode(PViewHitMode mode);
     void        SetDrawingMode(PDrawingMode mode) { m_DrawingMode = mode; }
     void        InvalidateBrushCaches();
-    static void InvalidateAllBrushCaches();
     void        SetBrush(const PServerBrush& brush);
     void        SetBackgroundBrush(const PServerBrush& brush);
     void        SetBrushOrigin(const PPoint& origin);
@@ -148,6 +149,19 @@ public:
 private:
     friend class PViewBase<PServerView>;
 
+    enum class BackgroundCaptureMode : uint8_t
+    {
+        FrameChange,
+        Scroll
+    };
+
+    struct ColorTransforms
+    {
+        PColorTransform Foreground;
+        PColorTransform DrawingBrush;
+        PColorTransform Background;
+    };
+
     struct PolylineSegData
     {
         PPoint dir;
@@ -177,12 +191,29 @@ private:
 
     static constexpr size_t RECTANGLE_OUTLINE_SEGMENT_COUNT = 5;
 
-    void HandleFlagsChanged(PViewFlags changedFlags) { OnFlagsChanged(changedFlags); }
-    PColor TransformDrawingColor(PColor color) const noexcept { return m_HasColorTransform ? m_ColorTransform.Transform(color) : color; }
+    bool IsConnectedToRenderTarget() const;
 
-    static void AdvanceBackgroundGeneration();
+    static void ClearAncestorSubtreeFlags(Ptr<PServerView> ancestor);
+    static void MarkAncestorSubtreesWithPixels(Ptr<PServerView> ancestor);
+
+    void    HandleFlagsChanged(PViewFlags changedFlags) { OnFlagsChanged(changedFlags); }
+    PColor  TransformDrawingColor(PColor color) const noexcept { return m_HasColorTransform ? m_ColorTransforms->Foreground.Transform(color) : color; }
+
+    const PColorTransform&  GetDrawingBrushColorTransform() const noexcept
+    {
+        return (m_ColorTransforms != nullptr) ? m_ColorTransforms->DrawingBrush : PColorTransform::identity;
+    }
+    const PColorTransform&  GetBackgroundColorTransform() const noexcept
+    {
+        return (m_ColorTransforms != nullptr) ? m_ColorTransforms->Background : PColorTransform::identity;
+    }
+
+    bool UpdateColorTransform(PColorTransform ColorTransforms::* member, const PColorTransform& transform);
+
+    void        AdvanceBackgroundGeneration();
 
     void                        ExcludeFromPreviousRegions(const PRegion& region, const PIPoint& offset);
+    void                        InvalidateExposedAreas();
     void                        InvalidateVisibleSubtree(const PIRect& rect);
     void                        InvalidateSubtree(const PIRect& rect);
     void                        EraseDamage(const PRegion& damage);
@@ -205,7 +236,7 @@ private:
     void                        MarkBackgroundBrushes();
     void                        InvalidateResizedBackground(const PIPoint& previousSize, const PIPoint& newSize);
     bool                        InvalidateBackgroundDependents(bool invalidateSelf, PViewFlags requiredFlags = PViewFlags::zero);
-    void                        CaptureBackgrounds();
+    void                        CaptureBackgrounds(BackgroundCaptureMode mode);
     void                        ClearBackgroundSnapshots();
     bool                        CanReuseBackground(const PIPoint& movement) const;
     void                        ExcludeStableBackgrounds(PRegion& region, const PIPoint& movement) const;
@@ -213,7 +244,7 @@ private:
 
     void                        UpdateClientRootState();
     void                        NotifyScreenPositionChanged();
-    void                        UpdateScreenPos();
+    void                        UpdateScreenPos(const PPoint& parentOrigin);
     void                        DebugDrawRect(const PIRect& frame, PColor color);
     void                        FillPolygon(std::span<const PPoint> points, PColor fillColor);
 
@@ -283,10 +314,8 @@ private:
 
     static uint32_t s_BackgroundGeneration;
 
-    PColorTransform m_ColorTransform;
-    PColorTransform m_DrawingBrushColorTransform;
-    PColorTransform m_BackgroundColorTransform;
-    PColor          m_RenderFgColor;
+    std::unique_ptr<ColorTransforms>    m_ColorTransforms;
+    PColor                              m_RenderFgColor;
 
     mutable uint32_t                m_BackgroundCacheGeneration = 0;
     PServerBrushBinding             m_BackgroundBrush;
@@ -298,11 +327,13 @@ private:
     std::vector<PServerBrushLayer>  m_PreviousBackgroundLayers;
     PColor                          m_PreviousBackgroundColor;
 
+    PString             m_Name;
     PRenderTarget&      m_RenderTarget;
     PSrvBitmap* const   m_Bitmap;
-    ServerApplication*  m_OwnerApplication = nullptr;
-    handler_id          m_ClientHandle  = INVALID_HANDLE;
-    handler_id          m_ManagerHandle = INVALID_HANDLE;
+    ServerApplication*  m_OwnerApplication  = nullptr;
+    PViewID             m_ClientHandle      = INVALID_HANDLE;
+    PViewID             m_ManagerHandle     = INVALID_HANDLE;
+    PViewID             m_WindowID          = INVALID_HANDLE;
     
     Ptr<PServerFontInstance>    m_Font;
     std::vector<PIRect>         m_TextClipRects;
@@ -334,7 +365,9 @@ private:
     bool            m_HasBackgroundSnapshot = false;
     bool            m_IsScrolling = false;
     bool            m_HasInvalidRegs = true; // True if something made our clipping region invalid
+    bool            m_SubtreeRegsDirty = true; // This view and every descendant have invalid clipping regions.
     bool            m_IsUpdating = false;    // True while we paint areas from the damage list
     bool            m_IsClientRoot = false;
-    bool            m_IsWindowManagerControlled = false;
+
+    bool m_SubtreeMayHavePixels = false; // False guarantees that every full region in this subtree is missing or empty.
 };

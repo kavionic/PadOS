@@ -10,9 +10,11 @@
 
 #include <array>
 #include <memory>
+#include <span>
+#include <utility>
+
 #include <stddef.h>
 #include <stdint.h>
-#include <utility>
 
 #include <Kernel/Profiler/KGProf.h>
 #include <Kernel/Profiler/KGProfSampler.h>
@@ -51,7 +53,11 @@ struct KGProfArcDeleter
 
 struct KGProfImageData
 {
-    std::array<KGProfRegionData, PFIRMWARE_PROFILE_REGION_COUNT> Regions;
+    std::span<KGProfRegionData>         GetRegions() { return {Regions.data(), RegionCount}; }
+    std::span<const KGProfRegionData>   GetRegions() const { return {Regions.data(), RegionCount}; }
+
+    std::array<KGProfRegionData, PFIRMWARE_PROFILE_MAX_REGIONS> Regions;
+    size_t                                                      RegionCount = 0;
 #ifdef PADOS_MODULE_GPROF_CALL_GRAPH
     std::unique_ptr<PGProfArc[], KGProfArcDeleter> Arcs;
     PGProfCallGraph* CallGraph = nullptr;

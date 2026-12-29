@@ -15,6 +15,7 @@
 
 #include <Ptr/Ptr.h>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <Utils/Utils.h>
 #include <Utils/JSON.h>
 #include <Kernel/IRQDispatcher.h>
@@ -594,7 +595,7 @@ void USARTDriverInode::RefreshReceiveDMA()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USARTDriverInode::UpdateReceiveDMA()
+ITCMC void USARTDriverInode::UpdateReceiveDMA()
 {
     if (m_ReceiveError) {
         return;
@@ -781,7 +782,7 @@ size_t USARTDriverInode::ReadReceiveBuffer(void* buffer, size_t length)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult USARTDriverInode::IRQCallbackReceive(IRQn_Type irq, void* userData)
+ITCMC IRQResult USARTDriverInode::IRQCallbackReceive(IRQn_Type irq, void* userData)
 {
     return static_cast<USARTDriverInode*>(userData)->HandleIRQReceive();
 }
@@ -790,7 +791,7 @@ IRQResult USARTDriverInode::IRQCallbackReceive(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USARTDriverInode::DeferredIRQCallbackReceive(IRQn_Type irq, void* userData)
+ITCMC void USARTDriverInode::DeferredIRQCallbackReceive(IRQn_Type irq, void* userData)
 {
     static_cast<USARTDriverInode*>(userData)->HandleDeferredIRQReceive();
 }
@@ -799,7 +800,7 @@ void USARTDriverInode::DeferredIRQCallbackReceive(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult USARTDriverInode::HandleIRQReceive()
+ITCMC IRQResult USARTDriverInode::HandleIRQReceive()
 {
     const uint32_t flags = dma_get_interrupt_flags(m_ReceiveDMAChannel) & RECEIVE_DMA_INTERRUPT_FLAGS;
     const bool serviceRequested = m_ReceiveServicePending;
@@ -816,7 +817,7 @@ IRQResult USARTDriverInode::HandleIRQReceive()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USARTDriverInode::HandleDeferredIRQReceive()
+ITCMC void USARTDriverInode::HandleDeferredIRQReceive()
 {
     bool wakeReaders;
     {
@@ -835,7 +836,7 @@ void USARTDriverInode::HandleDeferredIRQReceive()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult USARTDriverInode::IRQCallbackUSART(IRQn_Type irq, void* userData)
+ITCMC IRQResult USARTDriverInode::IRQCallbackUSART(IRQn_Type irq, void* userData)
 {
     return static_cast<USARTDriverInode*>(userData)->HandleIRQUSART();
 }
@@ -844,7 +845,7 @@ IRQResult USARTDriverInode::IRQCallbackUSART(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult USARTDriverInode::HandleIRQUSART()
+ITCMC IRQResult USARTDriverInode::HandleIRQUSART()
 {
     if ((m_Port->ISR & USART_ISR_IDLE) != 0 && (m_Port->CR1 & USART_CR1_IDLEIE) != 0)
     {
@@ -861,7 +862,7 @@ IRQResult USARTDriverInode::HandleIRQUSART()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult USARTDriverInode::IRQCallbackSend(IRQn_Type irq, void* userData)
+ITCMC IRQResult USARTDriverInode::IRQCallbackSend(IRQn_Type irq, void* userData)
 {
     return static_cast<USARTDriverInode*>(userData)->HandleIRQSend();
 }
@@ -870,12 +871,12 @@ IRQResult USARTDriverInode::IRQCallbackSend(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult USARTDriverInode::HandleIRQSend()
+ITCMC IRQResult USARTDriverInode::HandleIRQSend()
 {
     if (dma_get_interrupt_flags(m_SendDMAChannel) & DMA_LISR_TCIF0)
     {
         dma_clear_interrupt_flags(m_SendDMAChannel, DMA_LIFCR_CTCIF0);
-        m_TransmitCondition.Wakeup(1);
+        m_TransmitCondition.WakeupOne();
     }
     return IRQResult::HANDLED;
 }

@@ -108,6 +108,31 @@ static KMemorySetupResult validate_memory_initialization(
     return KMemorySetupResult_Success;
 }
 
+// Volatile stores keep the bootstrap loops independent of libc.
+template<typename TWord>
+static void initialize_memory_region(const PMemoryInitialization& operation)
+{
+    using Word [[gnu::may_alias]] = TWord;
+
+    volatile Word*  destination = static_cast<volatile Word*>(operation.Destination);
+    const size_t    wordCount   = operation.Size / sizeof(Word);
+
+    if (operation.Operation == PMemoryInitializationOperation::Copy)
+    {
+        const Word* source = static_cast<const Word*>(operation.Source);
+
+        for (size_t i = 0; i < wordCount; ++i) {
+            destination[i] = source[i];
+        }
+    }
+    else
+    {
+        for (size_t i = 0; i < wordCount; ++i) {
+            destination[i] = 0;
+        }
+    }
+}
+
 static void initialize_memory_phase(
     std::span<const PMemoryInitializationTable* const> tables,
     PMemoryInitializationPhase phase)
@@ -121,20 +146,12 @@ static void initialize_memory_phase(
                 || (operation.Operation == PMemoryInitializationOperation::Copy && operation.Source == operation.Destination)) {
                 continue;
             }
-            // Volatile accesses keep bootstrap loops independent of libc and support arbitrary section lengths.
-            volatile uint8_t* destination = static_cast<volatile uint8_t*>(operation.Destination);
-            if (operation.Operation == PMemoryInitializationOperation::Copy)
-            {
-                const uint8_t* source = static_cast<const uint8_t*>(operation.Source);
-                for (size_t j = 0; j < operation.Size; ++j) {
-                    destination[j] = source[j];
-                }
-            }
-            else
-            {
-                for (size_t j = 0; j < operation.Size; ++j) {
-                    destination[j] = 0;
-                }
+            // ITCM ECC covers eight bytes per word. A partial store can read
+            // uninitialized data before the first full word has been written.
+            if (((uintptr_t(operation.Source) | uintptr_t(operation.Destination) | operation.Size) & (sizeof(uint64_t) - 1)) == 0) {
+                initialize_memory_region<uint64_t>(operation);
+            } else {
+                initialize_memory_region<uint8_t>(operation);
             }
         }
     }

@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <map>
+
 #include <App/Application.h>
 #include <Threads/EventTimer.h>
 #include <Utils/Utils.h>
@@ -26,12 +28,14 @@ public:
     virtual void ThreadStarted() override;
 
 private:
-    void SlotRegisterView(handler_id viewHandle, PViewDockType dockType, const PString& name, const PRect& frame);
-    void SlotUnregisterView(handler_id viewHandle);
+    void SlotRegisterView(PViewID windowID, PViewDockType dockType, const PString& name, const PRect& frame);
+    void SlotUnregisterView(PViewID windowID);
     void SlotEnableVKeyboard(const PRect& focusViewEditArea, bool numerical);
     void SlotDisableVKeyboard();
     void SlotKeyboardAnimTimer();
     void SlotStyleChanged();
+
+    std::map<PViewID, Ptr<PView>> m_Windows;
 
     Ptr<PView> m_TopView;
     Ptr<PView> m_DesktopView;

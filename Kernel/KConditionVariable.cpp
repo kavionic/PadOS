@@ -7,14 +7,14 @@
 // Created: 27.04.2018 22:30:54
 
 
-#include <PadOS/Time.h>
 #include <Kernel/KConditionVariable.h>
 #include <Kernel/KIRQGuard.h>
-#include <Kernel/Scheduler.h>
-#include <Kernel/KMutex.h>
-#include <Kernel/KTime.h>
 #include <Kernel/KLogging.h>
-
+#include <Kernel/KSchedulerLock.h>
+#include <Kernel/KTime.h>
+#include <Kernel/Scheduler.h>
+#include <PadOS/Time.h>
+#include <System/ExceptionHandling.h>
 
 namespace kernel
 {
@@ -39,127 +39,90 @@ KConditionVariable::~KConditionVariable()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PErrorCode KConditionVariable::WaitInternal(KMutex* lock, bool cancelable)
+PErrorCode KConditionVariable::WaitInternal(KWaitMutex lock, bool cancelable, TimeValNanos deadline)
 {
-    KThreadCB* thread = gk_CurrentThread;
-    
+    KThreadCB*          thread  = gk_CurrentThread;
+    const bool          timed   = !deadline.IsInfinit();
+    const ThreadState   state   = timed ? ThreadState_Sleeping : ThreadState_Waiting;
+
+    KThreadWaitNode waitNode;
+    KThreadWaitNode sleepNode;
+
+    {
+        KSchedulerLock schedulerLock;
+
+#ifdef PADOS_MODULE_POSIX_SIGNALS
+        if (cancelable && kis_thread_canceled()) {
+            return PErrorCode::INTR;
+        }
+#endif
+        if (timed)
+        {
+            if (kget_monotonic_time() >= deadline) {
+                return PErrorCode::TIMEDOUT;
+            }
+            sleepNode.m_Thread = thread;
+            sleepNode.m_ResumeTime = deadline;
+            add_to_sleep_list(&sleepNode);
+        }
+        waitNode.m_Thread = thread;
+        m_WaitQueue.Append(&waitNode);
+        thread->SetState(state);
+        thread->SetBlockingObject(this);
+        lock.Unlock();
+
+        KSWITCH_CONTEXT();
+    }
+    // Detach both nodes before the thread can block on the mutex again.
+    PScopeExit relock([&lock]() { lock.Lock(); });
+
     for (;;)
     {
-        KThreadWaitNode waitNode;
+        KSchedulerLock schedulerLock;
 
-        CRITICAL_BEGIN(CRITICAL_IRQ)
+        if (!waitNode.IsListMember())
         {
+            thread->SetBlockingObject(nullptr);
+            sleepNode.Detatch();
+            return waitNode.m_TargetDeleted ? PErrorCode::INVAL : PErrorCode::Success;
+        }
 #ifdef PADOS_MODULE_POSIX_SIGNALS
-            if (cancelable && kis_thread_canceled()) {
-                return PErrorCode::INTR;
-            }
-#endif
-
-            waitNode.m_Thread = thread;
-            thread->SetState(ThreadState_Waiting);
-            m_WaitQueue.Append(&waitNode);
-            if (lock != nullptr) lock->Unlock();
-            thread->SetBlockingObject(this);
-
-            KSWITCH_CONTEXT();
-        } CRITICAL_END;
-        // If we ran KSWITCH_CONTEXT() we should be suspended here.
-        thread->SetBlockingObject(nullptr);
-        if (lock != nullptr) lock->Lock();
-        CRITICAL_BEGIN(CRITICAL_IRQ)
+        if (cancelable && kis_thread_canceled())
         {
-            if (waitNode.m_TargetDeleted) {
-                return PErrorCode::INVAL;
-            }
-            if (!waitNode.Detatch())
-            {
-                return PErrorCode::Success;
-            }                
-        } CRITICAL_END;
-    }        
+            thread->SetBlockingObject(nullptr);
+            waitNode.Detatch();
+            sleepNode.Detatch();
+            return PErrorCode::INTR;
+        }
+#endif
+        if (timed && !sleepNode.IsListMember())
+        {
+            thread->SetBlockingObject(nullptr);
+            waitNode.Detatch();
+            return PErrorCode::TIMEDOUT;
+        }
+        // Stay registered across unrelated wakeups so a notification cannot
+        // fall between removing the waiter and registering it again.
+        thread->SetState(state);
+        KSWITCH_CONTEXT();
+    }
 }
 
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-PErrorCode KConditionVariable::WaitDeadlineInternal(KMutex* lock, bool cancelable, clockid_t clockID, TimeValNanos clockDeadline)
+PErrorCode KConditionVariable::WaitTimeoutInternal(KWaitMutex lock, bool cancelable, TimeValNanos timeout)
 {
-    KThreadCB* thread = gk_CurrentThread;
-    
-    TimeValNanos deadline;
-    const PErrorCode result = kconvert_clock_to_monotonic(clockID, clockDeadline, deadline);
+    return WaitInternal(lock, cancelable, timeout.IsInfinit() ? TimeValNanos::infinit : kget_monotonic_time() + timeout);
+}
+
+PErrorCode KConditionVariable::WaitDeadlineInternal(KWaitMutex lock, bool cancelable, clockid_t clockID, TimeValNanos clockDeadline)
+{
+    TimeValNanos        deadline;
+    const PErrorCode    result = kconvert_clock_to_monotonic(clockID, clockDeadline, deadline);
+
     if (result != PErrorCode::Success) {
         return result;
     }
-
-    for (;;)
-    {
-        KThreadWaitNode waitNode;
-        KThreadWaitNode sleepNode;
-
-        CRITICAL_BEGIN(CRITICAL_IRQ)
-        {
-#ifdef PADOS_MODULE_POSIX_SIGNALS
-            if (cancelable && kis_thread_canceled()) {
-                return PErrorCode::INTR;
-            }
-#endif
-            if (deadline.IsInfinit() || kget_monotonic_time() < deadline)
-            {
-                waitNode.m_Thread = thread;
-
-                m_WaitQueue.Append(&waitNode);
-                if (!deadline.IsInfinit())
-                {
-                    thread->SetState(ThreadState_Sleeping);
-                    sleepNode.m_Thread = thread;
-                    sleepNode.m_ResumeTime = deadline;
-                    add_to_sleep_list(&sleepNode);
-                }
-                else
-                {
-                    thread->SetState(ThreadState_Waiting);
-                }
-                thread->SetBlockingObject(this);
-            }
-            else
-            {
-                return PErrorCode::TIMEDOUT;
-            }
-            if (lock != nullptr) lock->Unlock();
-
-            KSWITCH_CONTEXT();
-        } CRITICAL_END;
-        // If we ran KSWITCH_CONTEXT() we should be suspended here.
-        if (lock != nullptr) lock->Lock();
-        CRITICAL_BEGIN(CRITICAL_IRQ)
-        {
-        	thread->SetBlockingObject(nullptr);
-            sleepNode.Detatch();
-            if (waitNode.m_TargetDeleted) {
-                return PErrorCode::INVAL;
-            }
-            if (!waitNode.Detatch())
-            {
-                return PErrorCode::Success;
-            }
-        } CRITICAL_END;
-    }
+    return WaitInternal(lock, cancelable, deadline);
 }
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-PErrorCode KConditionVariable::WaitTimeoutInternal(KMutex* lock, bool cancelable, TimeValNanos timeout)
-{
-    return WaitDeadlineInternal(lock, cancelable, CLOCK_MONOTONIC_COARSE, (!timeout.IsInfinit()) ? (kget_monotonic_time() + timeout) : TimeValNanos::infinit);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
 
 PErrorCode KConditionVariable::IRQWait()
 {

@@ -19,6 +19,7 @@
 #include <Kernel/UserInput/UserInputManager.h>
 #include <DeviceControl/I2C.h>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <GUI/GUIEvent.h>
 
 
@@ -249,7 +250,12 @@ void FT5x0xDriver::ReadStat(Ptr<KFSVolume> volume, Ptr<KInode> inode, struct sta
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult FT5x0xDriver::HandleIRQ()
+ITCMC IRQResult FT5x0xDriver::IRQHandler(IRQn_Type irq, void* userData)
+{
+    return static_cast<FT5x0xDriver*>(userData)->HandleIRQ();
+}
+
+ITCMC IRQResult FT5x0xDriver::HandleIRQ()
 {
 	if (m_PinINT.GetAndClearInterruptStatus())
 	{

@@ -9,6 +9,7 @@
 #include <string.h>
 #include <utility>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <Kernel/KLogging.h>
 #include <Kernel/USB/USBCommon.h>
 #include <Kernel/USB/USBDevice.h>
@@ -1454,7 +1455,7 @@ void USBDevice::DiscardTransferEvents_pl(uint32_t endpointMask, USBDeviceEvent* 
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice::PushEvent(const USBDeviceEvent& event, bool clearQueue)
+ITCMC void USBDevice::PushEvent(const USBDeviceEvent& event, bool clearQueue)
 {
     USBIRQDisabler irqDisabler(*m_Driver);
 
@@ -1478,7 +1479,7 @@ void USBDevice::PushEvent(const USBDeviceEvent& event, bool clearQueue)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice::IRQControlRequestReceived(const USB_ControlRequest& request)
+ITCMC void USBDevice::IRQControlRequestReceived(const USB_ControlRequest& request)
 {
     USBDeviceEvent event(USBDeviceEventID::ControlRequestReceived);
     event.ControlRequestReceived.Request = request;
@@ -1489,7 +1490,7 @@ void USBDevice::IRQControlRequestReceived(const USB_ControlRequest& request)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice::IRQTransferComplete(uint8_t endpointAddr, uint32_t length, USB_TransferResult result)
+ITCMC void USBDevice::IRQTransferComplete(uint8_t endpointAddr, uint32_t length, USB_TransferResult result)
 {
     USBDeviceEvent event(USBDeviceEventID::TransferComplete);
     event.TransferComplete.EndpointAddr = endpointAddr;
@@ -1502,7 +1503,7 @@ void USBDevice::IRQTransferComplete(uint8_t endpointAddr, uint32_t length, USB_T
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice::IRQBusResetStarted()
+ITCMC void USBDevice::IRQBusResetStarted()
 {
     m_EventQueue.Clear();
     m_DispatchEventValid.store(false, std::memory_order_relaxed);
@@ -1512,7 +1513,7 @@ void USBDevice::IRQBusResetStarted()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice::IRQBusReset(USB_Speed speed, uint32_t generation)
+ITCMC void USBDevice::IRQBusReset(USB_Speed speed, uint32_t generation)
 {
     USBDeviceEvent event(USBDeviceEventID::BusReset);
     event.BusReset.Speed = speed;
@@ -1524,7 +1525,7 @@ void USBDevice::IRQBusReset(USB_Speed speed, uint32_t generation)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice::IRQSuspend()
+ITCMC void USBDevice::IRQSuspend()
 {
     const USBDeviceEvent event(USBDeviceEventID::Suspend);
     PushEvent(event);
@@ -1534,7 +1535,7 @@ void USBDevice::IRQSuspend()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice::IRQResume()
+ITCMC void USBDevice::IRQResume()
 {
     const USBDeviceEvent event(USBDeviceEventID::Resume);
     PushEvent(event);
@@ -1544,7 +1545,7 @@ void USBDevice::IRQResume()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice::IRQSessionEnded()
+ITCMC void USBDevice::IRQSessionEnded()
 {
     const USBDeviceEvent event(USBDeviceEventID::SessionEnded);
     PushEvent(event, true);
@@ -1554,7 +1555,7 @@ void USBDevice::IRQSessionEnded()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice::IRQDeviceRecoveryNeeded()
+ITCMC void USBDevice::IRQDeviceRecoveryNeeded()
 {
     const USBDeviceEvent event(USBDeviceEventID::RecoveryNeeded);
     PushEvent(event, true);
@@ -1564,7 +1565,7 @@ void USBDevice::IRQDeviceRecoveryNeeded()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBDevice::IRQStartOfFrame()
+ITCMC void USBDevice::IRQStartOfFrame()
 {
     const USBDeviceEvent event(USBDeviceEventID::StartOfFrame);
     PushEvent(event);

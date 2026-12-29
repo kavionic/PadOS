@@ -6,6 +6,7 @@
 ###############################################################################
 
 target_sources(PadOS_Syscalls PRIVATE
+	SysAddressWait.cpp
 	SysConditionVar.cpp
 	SysDigitalPin.cpp
 	SysFilesystem.cpp

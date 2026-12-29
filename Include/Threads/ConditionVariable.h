@@ -8,50 +8,48 @@
 
 #pragma once
 
-#include <sys/pados_syscalls.h>
+#include <pthread.h>
 
 #include <System/HandleObject.h>
-#include <Threads/Threads.h>
 #include <Threads/Mutex.h>
-
 
 class PConditionVariable : public PHandleObject
 {
 public:
-  enum class NoInit {};
+    enum class NoInit {};
 
-  explicit PConditionVariable(NoInit) : PHandleObject(INVALID_HANDLE) {}
-  PConditionVariable(const char* name = "", int clockID = CLOCK_MONOTONIC)
-  {
-      handle_id handle;
-      if (condition_var_create(&handle, name, clockID) == PErrorCode::Success) {
-          SetHandle(handle);
-      }
-  }
-  ~PConditionVariable() { condition_var_delete(m_Handle); }
+    explicit PConditionVariable(NoInit) : PHandleObject(INVALID_HANDLE) {}
 
-  bool Wait(PMutex& lock) { return ParseResult(condition_var_wait(m_Handle, lock.GetHandle())); }
-  bool WaitTimeout(PMutex& lock, const TimeValNanos& timeout) { return ParseResult(condition_var_wait_timeout_ns(m_Handle, lock.GetHandle(), timeout.AsNanoseconds())); }
-  bool WaitDeadline(PMutex& lock, const TimeValNanos& deadline) { return ParseResult(condition_var_wait_deadline_ns(m_Handle, lock.GetHandle(), deadline.AsNanoseconds())); }
-
-  bool Wakeup(int threadCount) { return ParseResult(condition_var_wakeup(m_Handle, threadCount)); }
-  bool WakeupAll() { return ParseResult(condition_var_wakeup_all(m_Handle)); }
-
-  PConditionVariable(PConditionVariable&& other) = default;
-  PConditionVariable(const PConditionVariable& other) = default;
-  PConditionVariable& operator=(const PConditionVariable&) = default;
-
-private:
-    bool ParseResult(PErrorCode result) const
+    PConditionVariable(const char* name = "", clockid_t clockID = CLOCK_MONOTONIC)
     {
-        if (result == PErrorCode::Success)
+        ParseResult(PErrorCode(pthread_cond_init_named_np(&m_Handle, name, clockID)));
+    }
+
+    virtual ~PConditionVariable() override
+    {
+        if (m_Handle != INVALID_HANDLE)
         {
-            return true;
-        }
-        else
-        {
-            set_last_error(result);
-            return false;
+            pthread_cond_destroy(&m_Handle);
+            SetHandle(INVALID_HANDLE);
         }
     }
+
+    PConditionVariable(PConditionVariable&& other) = default;
+    PConditionVariable(const PConditionVariable& other) = default;
+    PConditionVariable& operator=(const PConditionVariable&) = default;
+
+    bool    Wait(PMutex& lock) { return ParseResult(PErrorCode(pthread_cond_wait(&m_Handle, lock.GetNativeHandle()))); }
+    bool    WaitTimeout(PMutex& lock, const TimeValNanos& timeout)
+    {
+        return ParseResult(PErrorCode(pthread_cond_wait_timeout_ns_np(&m_Handle, lock.GetNativeHandle(), timeout.AsNanoseconds())));
+    }
+    bool    WaitDeadline(PMutex& lock, const TimeValNanos& deadline)
+    {
+        const timespec time = deadline.AsTimespec();
+
+        return ParseResult(PErrorCode(pthread_cond_timedwait(&m_Handle, lock.GetNativeHandle(), &time)));
+    }
+
+    bool    WakeupOne() { return ParseResult(PErrorCode(pthread_cond_signal(&m_Handle))); }
+    bool    WakeupAll() { return ParseResult(PErrorCode(pthread_cond_broadcast(&m_Handle))); }
 };

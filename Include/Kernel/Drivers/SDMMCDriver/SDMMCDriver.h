@@ -121,8 +121,8 @@ protected:
         Unusable
     };
 
-	static IRQResult IRQHandler(IRQn_Type irq, void* userData) { return static_cast<SDMMCDriver*>(userData)->HandleIRQ(); }
-	IRQResult HandleIRQ();
+    static IRQResult    IRQHandler(IRQn_Type irq, void* userData);
+    IRQResult           HandleIRQ();
 
     bool RestartCard();
 

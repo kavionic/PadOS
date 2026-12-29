@@ -519,7 +519,7 @@ void KVFSManager::DeleteInode(KInode* inode)
         kassert(inodeIterator != volume->m_InodeMap.end());
         kassert(inodeIterator->second == PENDING_INODE);
         volume->m_InodeMap.erase(inodeIterator);
-        s_InodeMapConditionVar.Wakeup(0);
+        s_InodeMapConditionVar.WakeupAll();
     }
 }
 

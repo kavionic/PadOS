@@ -166,7 +166,7 @@ static bool KGProfArcMatchesImage(const PGProfArc& arc, const KGProfImageData& i
 {
     bool callerMapped = false;
     bool calleeMapped = false;
-    for (const KGProfRegionData& region : image.Regions)
+    for (const KGProfRegionData& region : image.GetRegions())
     {
         callerMapped |= arc.CallerPC >= region.ActualLowPC && arc.CallerPC < region.ActualHighPC;
         calleeMapped |= arc.CalleePC >= region.ActualLowPC && arc.CalleePC < region.ActualHighPC;
@@ -288,7 +288,7 @@ static PErrorCode KGProfInitializeImage(
 {
     if (definition.Magic != PFIRMWARE_PROFILE_INFO_MAGIC ||
         definition.Version != PFIRMWARE_PROFILE_INFO_VERSION ||
-        definition.RegionCount != PFIRMWARE_PROFILE_REGION_COUNT) {
+        definition.RegionCount == 0 || definition.RegionCount > image.Regions.size()) {
         return PErrorCode::INVAL;
     }
 
@@ -321,7 +321,9 @@ static PErrorCode KGProfInitializeImage(
     KGProfClearCallGraph(image);
 #endif // PADOS_MODULE_GPROF_CALL_GRAPH
 
-    for (size_t i = 0; i < image.Regions.size(); ++i)
+    image.RegionCount = definition.RegionCount;
+
+    for (size_t i = 0; i < image.RegionCount; ++i)
     {
         const PErrorCode result = KGProfInitializeRegion(definition.Regions[i], image.Regions[i]);
         if (result != PErrorCode::Success) {
@@ -334,10 +336,10 @@ static PErrorCode KGProfInitializeImage(
         counterBytes += regionBytes;
     }
 
-    for (size_t lhsIndex = 0; lhsIndex < image.Regions.size(); ++lhsIndex)
+    for (size_t lhsIndex = 0; lhsIndex < image.RegionCount; ++lhsIndex)
     {
         const KGProfRegionData& lhs = image.Regions[lhsIndex];
-        for (size_t rhsIndex = lhsIndex + 1; rhsIndex < image.Regions.size(); ++rhsIndex)
+        for (size_t rhsIndex = lhsIndex + 1; rhsIndex < image.RegionCount; ++rhsIndex)
         {
             const KGProfRegionData& rhs = image.Regions[rhsIndex];
             if (lhs.HistogramLowPC < rhs.HistogramHighPC && rhs.HistogramLowPC < lhs.HistogramHighPC) {
@@ -356,7 +358,7 @@ static void KGProfClearImages(KGProfData& profilerData)
 {
     for (KGProfImageData& image : profilerData.Images)
     {
-        for (KGProfRegionData& region : image.Regions) {
+        for (KGProfRegionData& region : image.GetRegions()) {
             std::fill_n(region.Counters.get(), region.BinCount, uint32_t(0));
         }
 #ifdef PADOS_MODULE_GPROF_CALL_GRAPH
@@ -488,7 +490,7 @@ static PErrorCode KGProfWriteImage(
         return result;
     }
 
-    for (const KGProfRegionData& region : image.Regions)
+    for (const KGProfRegionData& region : image.GetRegions())
     {
         uint32_t maxCount = 0;
         for (size_t i = 0; i < region.BinCount; ++i) {

@@ -81,11 +81,12 @@ void PBitmap::Initialize(int width, int height, PEColorSpace colorSpace, uint8_t
 
 PBitmap::~PBitmap()
 {
-    if (m_RootView != nullptr) {
-        m_Application->RemoveView(m_RootView);
-    }
+    // Queue destruction of the entire target before recycling its view IDs.
     if (m_Application != nullptr) {
         m_Application->DeleteBitmap(m_Handle);
+    }
+    if (m_RootView != nullptr) {
+        m_Application->RemoveView(m_RootView);
     }
 }
 

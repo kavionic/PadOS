@@ -220,7 +220,7 @@ void* TLV493DDriver::Run()
             m_CurrentValues.x = fluxX;
             m_CurrentValues.y = fluxY;
             m_CurrentValues.z = fluxZ;
-            m_NewFrameCondition.Wakeup(0);
+            m_NewFrameCondition.WakeupAll();
         }
         else
         {
@@ -229,7 +229,7 @@ void* TLV493DDriver::Run()
             m_CurrentValues.z += (fluxZ - m_CurrentValues.z) * m_AveragingScale;
             sampleCount++;
             if (sampleCount >= m_Config.oversampling) {
-                m_NewFrameCondition.Wakeup(0);
+                m_NewFrameCondition.WakeupAll();
                 sampleCount = 0;
             }
         }
@@ -255,7 +255,7 @@ void TLV493DDriver::ConfigChanged()
         I2CIOCTL_SetTimeout(m_I2CDevice, TimeValNanos::FromSeconds(1LL));
     }
     m_AveragingScale = 1.0f / float(m_Config.oversampling);
-    m_NewFrameCondition.Wakeup(0);
+    m_NewFrameCondition.WakeupAll();
 
 }
 

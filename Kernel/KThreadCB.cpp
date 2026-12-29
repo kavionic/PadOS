@@ -27,6 +27,7 @@
 #include <System/AppDefinition.h>
 #include <System/GProf.h>
 #include <System/ModuleTLSDefinition.h>
+#include <System/Sections.h>
 #include <Threads/ThreadUserspaceState.h>
 #include <Utils/Utils.h>
 
@@ -41,6 +42,10 @@ extern uint8_t __tbss_size;
 extern uint8_t __tls_align;
 
 #ifdef PADOS_MODULE_GPROF_SAMPLING
+#ifdef PADOS_OPT_USE_ITCM
+extern uint8_t  _itcm_text_start;
+extern uint8_t  _itcm_text_end;
+#endif // PADOS_OPT_USE_ITCM
 extern uint8_t _iflash_text_start;
 extern uint8_t _iflash_text_end;
 extern uint8_t _sram_text_start;
@@ -77,12 +82,19 @@ SECTION_KERNEL_IMAGE_DEFINITION PFirmwareImageDefinition _kerneldef =
     {
         .Magic = PFIRMWARE_PROFILE_INFO_MAGIC,
         .Version = PFIRMWARE_PROFILE_INFO_VERSION,
-        .RegionCount = PFIRMWARE_PROFILE_REGION_COUNT,
+#ifdef PADOS_OPT_USE_ITCM
+        .RegionCount = 4,
+#else
+        .RegionCount = 3,
+#endif // PADOS_OPT_USE_ITCM
         .Regions =
         {
             {.Start = &_iflash_text_start, .End = &_iflash_text_end},
             {.Start = &_sram_text_start, .End = &_sram_text_end},
-            {.Start = &_sdram_text_start, .End = &_sdram_text_end}
+            {.Start = &_sdram_text_start, .End = &_sdram_text_end},
+#ifdef PADOS_OPT_USE_ITCM
+            {.Start = &_itcm_text_start, .End = &_itcm_text_end},
+#endif // PADOS_OPT_USE_ITCM
         },
 #ifdef PADOS_MODULE_GPROF_CALL_GRAPH
         .CallGraph = &g_PGProfCallGraph
@@ -286,7 +298,7 @@ void KThreadCB::InitializeStack(ThreadEntryTrampoline_t entryTrampoline, ThreadE
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void KThreadCB::SetState(ThreadState state) noexcept
+ITCMC void KThreadCB::SetState(ThreadState state) noexcept
 {
     KSchedulerLock lock;
 

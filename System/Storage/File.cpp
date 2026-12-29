@@ -502,7 +502,6 @@ ssize_t PFile::ReadPos(off64_t position, void* buffer, ssize_t size) const
     }
     const int fileDescriptor = GetFileDescriptor();
 
-    if (fileDescriptor == -1) 
     if (m_BufferSize == 0) {
         return pread(fileDescriptor, buffer, size, position);
     }

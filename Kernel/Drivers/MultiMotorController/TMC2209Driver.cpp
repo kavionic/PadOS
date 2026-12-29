@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <DeviceControl/MultiMotor.h>
 
 #include <Kernel/KLogging.h>
@@ -329,7 +330,12 @@ void TMC2209Driver::WriteRegister_trw(uint8_t registerAddress, uint32_t data) co
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult TMC2209Driver::HandleMotorStallIRQ()
+ITCMC IRQResult TMC2209Driver::MotorStallIRQCallback(IRQn_Type irq, void* userData)
+{
+    return static_cast<TMC2209Driver*>(userData)->HandleMotorStallIRQ();
+}
+
+ITCMC IRQResult TMC2209Driver::HandleMotorStallIRQ()
 {
     if (m_DiagPin.GetAndClearInterruptStatus())
     {

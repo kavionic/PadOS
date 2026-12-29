@@ -10,6 +10,7 @@
 #include <Kernel/KTime.h>
 #include <Kernel/HAL/STM32/ADC_STM32.h>
 #include <Kernel/IRQDispatcher.h>
+#include <System/Sections.h>
 #include <Utils/Utils.h>
 
 
@@ -590,7 +591,7 @@ bool ADC_STM32::IsWatchdogEnabled(ADC_WatchdogID watchdogID) const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult ADC_STM32::IRQCallback(IRQn_Type irq, void* userData)
+ITCMC IRQResult ADC_STM32::IRQCallback(IRQn_Type irq, void* userData)
 {
     return static_cast<ADC_STM32*>(userData)->HandleIRQ();
 }
@@ -599,7 +600,7 @@ IRQResult ADC_STM32::IRQCallback(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult ADC_STM32::HandleIRQ()
+ITCMC IRQResult ADC_STM32::HandleIRQ()
 {
     IRQResult result = IRQResult::UNHANDLED;
     const uint32_t interrupts = m_ADC->ISR;

@@ -24,13 +24,10 @@
 #include <Kernel/HAL/STM32/ResetAndClockControl.h>
 #include <Kernel/VFS/FileIO.h>
 #include <Kernel/SpinTimer.h>
+#include <System/Sections.h>
 #include <System/TimeValue.h>
-#include <Threads/Mutex.h>
-
 
 extern uint32_t _vectors;
-
-extern "C" void newlib_retarget_locks_initialize();
 
 namespace kernel
 {
@@ -221,8 +218,6 @@ void Kernel::SetupGlobals()
 
     kernel::KNamedObject::InitializeStatics();
     kernel::initialize_scheduler_statics();
-
-    newlib_retarget_locks_initialize();
 }
 
 
@@ -232,7 +227,7 @@ void Kernel::ResetWatchdog()
     WDT->WDT_CR = WDT_CR_KEY_PASSWD | WDT_CR_WDRSTT_Msk;
 }
 #elif defined(STM32H7) || defined(STM32G0)
-void Kernel::ResetWatchdog()
+ITCMC void Kernel::ResetWatchdog()
 {
     IWDG1->KR = 0xAAAA;
 }

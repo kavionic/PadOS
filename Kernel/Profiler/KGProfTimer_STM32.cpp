@@ -10,6 +10,7 @@
 #include <limits>
 
 #include <Kernel/Profiler/KGProfSampler.h>
+#include <System/Sections.h>
 
 namespace kernel
 {
@@ -150,7 +151,7 @@ KGProfSamplerIRQGuard::~KGProfSamplerIRQGuard()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-extern "C" __attribute__((used, no_instrument_function)) void KGProfTimer_HandlerImpl(const KExceptionStackFrame* exceptionFrame)
+extern "C" ITCMC __attribute__((used, no_instrument_function)) void KGProfTimer_HandlerImpl(const KExceptionStackFrame* exceptionFrame)
 {
     if ((g_KGProfTimer->SR & TIM_SR_UIF) != 0)
     {
@@ -166,7 +167,7 @@ extern "C" __attribute__((used, no_instrument_function)) void KGProfTimer_Handle
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-extern "C" __attribute__((naked, no_instrument_function)) void KGProfTimer_Handler()
+extern "C" ITCMC __attribute__((naked, no_instrument_function)) void KGProfTimer_Handler()
 {
     // Capture MSP/PSP before a C++ prologue changes the handler stack.
     __asm volatile

@@ -17,6 +17,7 @@
 #include <Kernel/KLogging.h>
 #include <Math/Misc.h>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <algorithm>
 #include <array>
 #include <utility>
@@ -1343,7 +1344,7 @@ void RA8875GfxDriver::WriteFontRow(
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult RA8875GfxDriver::IRQCallback(IRQn_Type irq, void* userData)
+ITCMC IRQResult RA8875GfxDriver::IRQCallback(IRQn_Type irq, void* userData)
 {
     return static_cast<RA8875GfxDriver*>(userData)->HandleIRQ();
 }
@@ -1352,12 +1353,12 @@ IRQResult RA8875GfxDriver::IRQCallback(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult RA8875GfxDriver::HandleIRQ()
+ITCMC IRQResult RA8875GfxDriver::HandleIRQ()
 {
     if (m_PinInterrupt.GetAndClearInterruptStatus())
     {
         m_PinInterrupt.DisableInterrupts();
-        m_CondVar.Wakeup(1);
+        m_CondVar.WakeupOne();
         return IRQResult::HANDLED;
     }
     return IRQResult::UNHANDLED;

@@ -12,6 +12,14 @@
 #define IFLASHC __attribute__((section(".itext")))
 #endif
 
+#ifndef ITCMC
+#ifdef PADOS_OPT_USE_ITCM
+#define ITCMC __attribute__((section(".itcm.text")))
+#else
+#define ITCMC
+#endif
+#endif
+
 #ifndef IFLASHD
 #define IFLASHD __attribute__((section(".irodata")))
 #endif

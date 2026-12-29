@@ -11,6 +11,7 @@
 #include <Kernel/Scheduler.h>
 #include <Kernel/KStackFrames.h>
 #include <Kernel/Syscalls.h>
+#include <System/Sections.h>
 #include <Utils/Utils.h>
 
 
@@ -136,7 +137,7 @@ static const void* const gk_SyscallTable[] =
     SYS_PTR(condition_var_wait_timeout_ns),
     SYS_PTR(condition_var_wait_deadline_ns),
     SYS_PTR(condition_var_wait_clock_ns),
-    SYS_PTR(condition_var_wakeup),
+    SYS_PTR(condition_var_wakeup_one),
     SYS_PTR(condition_var_wakeup_all),
     SYS_PTR(reboot),
     SYS_PTR(object_wait_group_create),
@@ -276,6 +277,10 @@ static const void* const gk_SyscallTable[] =
     SYS_PTR_UNIMPLEMENTED(gprof_start),
     SYS_PTR_UNIMPLEMENTED(gprof_stop),
 #endif // PADOS_MODULE_GPROF_SAMPLING
+    SYS_PTR(address_wait),
+    SYS_PTR(address_wait_clock_ns),
+    SYS_PTR(address_wakeup_one),
+    SYS_PTR(address_wakeup_all),
 };
 
 #undef SYS_PTR_UNIMPLEMENTED
@@ -287,7 +292,7 @@ static_assert(ARRAY_COUNT(gk_SyscallTable) == SYS_COUNT);
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-extern "C" uint32_t syscall_return()
+extern "C" ITCMC uint32_t syscall_return()
 {
     const KThreadCB& thread = *gk_CurrentThread;
     const uint32_t syscallReturn = thread.m_SyscallReturn;
@@ -303,6 +308,7 @@ extern "C" uint32_t syscall_return()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+// The instructions after restoring nPRIV must remain executable in user mode.
 extern "C" __attribute__((naked, no_instrument_function)) void syscall_trampoline_entry(void)
 {
     __asm volatile (
@@ -324,7 +330,7 @@ extern "C" __attribute__((naked, no_instrument_function)) void syscall_trampolin
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-extern "C" void SetupSystemCall(KExceptionStackFrame* frame, uint32_t syscallNum, uint32_t prevControlReg)
+extern "C" ITCMC void SetupSystemCall(KExceptionStackFrame* frame, uint32_t syscallNum, uint32_t prevControlReg)
 {
     // Store the return address with the thumb flag replaced by the privilege level.
     gk_CurrentThread->m_SyscallReturn = (frame->LR & ~0x01) | (prevControlReg & 0x01);
@@ -337,7 +343,7 @@ extern "C" void SetupSystemCall(KExceptionStackFrame* frame, uint32_t syscallNum
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-extern "C" __attribute__((naked, no_instrument_function)) void SVCall_Handler(void)
+extern "C" ITCMC __attribute__((naked, no_instrument_function)) void SVCall_Handler(void)
 {
     __asm volatile (
     "   tst     lr, #4\n"       // EXC_RETURN bit2: 0=MSP, 1=PSP

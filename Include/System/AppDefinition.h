@@ -23,9 +23,9 @@ struct PUserspaceService;
 struct PGProfCallGraph;
 
 #ifdef PADOS_MODULE_GPROF_SAMPLING
-inline constexpr uint32_t PFIRMWARE_PROFILE_INFO_MAGIC = 0x464f5250;
-inline constexpr uint16_t PFIRMWARE_PROFILE_INFO_VERSION = 2;
-inline constexpr uint16_t PFIRMWARE_PROFILE_REGION_COUNT = 3;
+inline constexpr uint32_t   PFIRMWARE_PROFILE_INFO_MAGIC    = 0x464f5250;
+inline constexpr uint16_t   PFIRMWARE_PROFILE_INFO_VERSION  = 3;
+inline constexpr uint16_t   PFIRMWARE_PROFILE_MAX_REGIONS   = 4;
 
 struct PFirmwareExecutableRegion
 {
@@ -35,11 +35,11 @@ struct PFirmwareExecutableRegion
 
 struct PFirmwareProfileInfo
 {
-    uint32_t Magic;
-    uint16_t Version;
-    uint16_t RegionCount;
-    PFirmwareExecutableRegion Regions[PFIRMWARE_PROFILE_REGION_COUNT];
-    PGProfCallGraph* CallGraph = nullptr;
+    uint32_t                    Magic;
+    uint16_t                    Version;
+    uint16_t                    RegionCount;
+    PFirmwareExecutableRegion   Regions[PFIRMWARE_PROFILE_MAX_REGIONS];
+    PGProfCallGraph*            CallGraph = nullptr;
 };
 #endif // PADOS_MODULE_GPROF_SAMPLING
 

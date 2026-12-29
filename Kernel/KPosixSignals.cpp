@@ -18,6 +18,7 @@
 #include <Kernel/KPosixSignals.h>
 #include <Kernel/KCapabilities.h>
 #include <Kernel/KInterrupts.h>
+#include <System/Sections.h>
 #include <Threads/ThreadUserspaceState.h>
 
 namespace kernel
@@ -731,7 +732,7 @@ void kfree_signal_queue_node(KSignalQueueNode* node)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void kforce_process_signals()
+ITCMC void kforce_process_signals()
 {
     if (!kget_current_thread().HasUnblockedPendingSignals()) {
         return;
@@ -928,7 +929,7 @@ uintptr_t kprocess_signal(int sigNum, const uintptr_t prevStackPtr, bool userMod
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-extern "C" uintptr_t kprocess_pending_signals(uintptr_t curStackPtr, bool userMode)
+extern "C" ITCMC uintptr_t kprocess_pending_signals(uintptr_t curStackPtr, bool userMode)
 {
     KThreadCB& thread = kget_current_thread();
 
@@ -973,7 +974,7 @@ extern "C" uintptr_t kprocess_pending_signals(uintptr_t curStackPtr, bool userMo
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-extern "C" uintptr_t ksigreturn(uintptr_t curStackPtr)
+extern "C" ITCMC uintptr_t ksigreturn(uintptr_t curStackPtr)
 {
     KThreadCB& thread = kget_current_thread();
 

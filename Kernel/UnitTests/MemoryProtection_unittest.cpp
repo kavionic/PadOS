@@ -221,15 +221,18 @@ TEST(MemoryProtection, FirmwareMapFitsAndPreservesLogicalRegionBoundaries)
                 {
                     ++matches;
                     EXPECT_EQ((output[j].Attributes & MPU_RASR_XN_Msk) == 0, region.Attributes.Executable);
-                    const uint32_t access = (output[j].Attributes & MPU_RASR_AP_Msk) >> MPU_RASR_AP_Pos;
+
+                    const uint32_t  access          = (output[j].Attributes & MPU_RASR_AP_Msk) >> MPU_RASR_AP_Pos;
+                    const bool      kernelReadOnly  = region.Attributes.KernelAccess == PMemoryAccess::ReadOnly;
+
                     if (region.Attributes.UserAccess == PMemoryAccess::ReadOnly) {
-                        EXPECT_EQ(access, ARM_MPU_AP_RO);
+                        EXPECT_EQ(access, kernelReadOnly ? ARM_MPU_AP_RO : ARM_MPU_AP_URO);
                     } else if (region.Attributes.UserAccess == PMemoryAccess::ReadWrite) {
                         EXPECT_EQ(access, ARM_MPU_AP_FULL);
                     } else if (region.Attributes.KernelAccess == PMemoryAccess::None) {
                         EXPECT_EQ(access, ARM_MPU_AP_NONE);
                     } else {
-                        EXPECT_EQ(access, ARM_MPU_AP_PRIV);
+                        EXPECT_EQ(access, kernelReadOnly ? ARM_MPU_AP_PRO : ARM_MPU_AP_PRIV);
                     }
                 }
             }

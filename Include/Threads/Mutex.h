@@ -8,60 +8,58 @@
 
 #pragma once
 
-#include <sys/pados_syscalls.h>
+#include <pthread.h>
 
+#include <System/System.h>
 #include <Threads/Threads.h>
-#include <System/HandleObject.h>
 
-class PMutex : public PHandleObject
+class PMutex
 {
 public:
-    enum class NoInit {};
+    PMutex(const char*, PEMutexRecursionMode recursionMode, clockid_t clockID = CLOCK_MONOTONIC)
+    {
+        const int type = (recursionMode == PEMutexRecursionMode_Recurse) ? PTHREAD_MUTEX_RECURSIVE
+            : (recursionMode == PEMutexRecursionMode_Block) ? PTHREAD_MUTEX_NORMAL : PTHREAD_MUTEX_ERRORCHECK;
 
-    explicit PMutex(NoInit) : PHandleObject(INVALID_HANDLE) {}
+        pthread_mutexattr_t attributes;
 
-    PMutex(const char* name, PEMutexRecursionMode recursionMode, clockid_t clockID = CLOCK_MONOTONIC)
-    {
-        handle_id handle;
-        if (mutex_create(&handle, name, recursionMode, clockID) == PErrorCode::Success) {
-            SetHandle(handle);
-        }
-    }
-    ~PMutex() { mutex_delete(m_Handle); SetHandle(INVALID_HANDLE); }
-    bool Lock()
-    {
-        return ParseResult(mutex_lock(m_Handle));
-    }
-    bool LockTimeout(TimeValNanos timeout)
-    {
-        return ParseResult(mutex_lock_timeout_ns(m_Handle, timeout.AsNanoseconds()));
-    }
-    bool LockDeadline(TimeValNanos deadline) { return ParseResult(mutex_lock_deadline_ns(m_Handle, deadline.AsNanoseconds())); }
-    bool TryLock() { return ParseResult(mutex_try_lock(m_Handle)); }
-    bool Unlock() { return ParseResult(mutex_unlock(m_Handle)); }
-    bool IsLocked() const
-    {
-        const PErrorCode result = mutex_islocked(m_Handle);
-        if (result == PErrorCode::BUSY)
-        {
-            return true;
-        }
-        else if (result == PErrorCode::Success)
-        {
-            return false;
-        }
-        else
-        {
-            set_last_error(result);
-            return false;
-        }
+        pthread_mutexattr_init(&attributes);
+        pthread_mutexattr_settype(&attributes, type);
+        pthread_mutexattr_setclock(&attributes, clockID);
+        pthread_mutex_init(&m_Mutex, &attributes);
+        pthread_mutexattr_destroy(&attributes);
     }
 
-    PMutex(PMutex&& other) = default;
-    PMutex(const PMutex& other) = default;
-    PMutex& operator=(const PMutex& other) = default;
+    ~PMutex() { pthread_mutex_destroy(&m_Mutex); }
+
+    PMutex(const PMutex&) = delete;
+    PMutex& operator=(const PMutex&) = delete;
+
+    bool    Lock() { return ParseResult(pthread_mutex_lock(&m_Mutex)); }
+    bool    LockTimeout(TimeValNanos timeout) { return ParseResult(pthread_mutex_lock_timeout_ns_np(&m_Mutex, timeout.AsNanoseconds())); }
+    bool    LockDeadline(TimeValNanos deadline)
+    {
+        const timespec time = deadline.AsTimespec();
+
+        return ParseResult(pthread_mutex_timedlock(&m_Mutex, &time));
+    }
+    bool    TryLock() { return ParseResult(pthread_mutex_trylock(&m_Mutex)); }
+    bool    Unlock() { return ParseResult(pthread_mutex_unlock(&m_Mutex)); }
+    bool    IsLocked() const { return pthread_mutex_islocked_np(&m_Mutex) != 0; }
+
+    pthread_mutex_t*    GetNativeHandle() { return &m_Mutex; }
+    uint32_t*           GetWaitWord() { return pthread_mutex_wait_word_np(&m_Mutex); }
 
 private:
+    static bool ParseResult(int result)
+    {
+        if (result != 0) {
+            set_last_error(result);
+        }
+        return result == 0;
+    }
+
+    pthread_mutex_t m_Mutex;
 };
 
 class MutexObjGuard

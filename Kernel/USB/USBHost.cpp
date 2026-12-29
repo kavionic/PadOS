@@ -17,6 +17,7 @@
 
 #include <DeviceControl/USB.h>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <Utils/String.h>
 #include <Utils/Utils.h>
 #include <Kernel/KTime.h>
@@ -1019,7 +1020,7 @@ bool USBHost::IsTerminalURBState(USB_URBState urbState)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBHost::PushEvent(USBHostEventID eventID, bool clearQueue)
+ITCMC bool USBHost::PushEvent(USBHostEventID eventID, bool clearQueue)
 {
     return PushEvent(USBHostEvent(eventID), clearQueue);
 }
@@ -1028,7 +1029,7 @@ bool USBHost::PushEvent(USBHostEventID eventID, bool clearQueue)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBHost::PushEvent(const USBHostEvent& event, bool clearQueue)
+ITCMC bool USBHost::PushEvent(const USBHostEvent& event, bool clearQueue)
 {
     USBIRQDisabler irqDisabler(*m_Driver);
 
@@ -1680,7 +1681,7 @@ void USBHost::HandleURBStateChanged(USB_PipeIndex pipeIndex, USB_URBState urbSta
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBHost::IRQDeviceConnected()
+ITCMC bool USBHost::IRQDeviceConnected()
 {
     const bool clearPendingEvents = !m_PortEnabled;
     PushEvent(USBHostEventID::DeviceConnected, clearPendingEvents);
@@ -1691,7 +1692,7 @@ bool USBHost::IRQDeviceConnected()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost::IRQDeviceDisconnected()
+ITCMC void USBHost::IRQDeviceDisconnected()
 {
     PushEvent(USBHostEventID::DeviceDisconnected, true);
 }
@@ -1700,7 +1701,7 @@ void USBHost::IRQDeviceDisconnected()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost::IRQPortEnableChange(bool isEnabled)
+ITCMC void USBHost::IRQPortEnableChange(bool isEnabled)
 {
     if (isEnabled) {
         PushEvent(USBHostEventID::DeviceAttached);
@@ -1713,7 +1714,7 @@ void USBHost::IRQPortEnableChange(bool isEnabled)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost::IRQStartOfFrame()
+ITCMC void USBHost::IRQStartOfFrame()
 {
     for (USBClassDriverHost* driver : m_StartOfFrameDrivers)
     {
@@ -1727,7 +1728,7 @@ void USBHost::IRQStartOfFrame()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost::IRQPipeURBStateChanged(USB_PipeIndex pipeIndex, USB_URBState urbState, size_t length)
+ITCMC void USBHost::IRQPipeURBStateChanged(USB_PipeIndex pipeIndex, USB_URBState urbState, size_t length)
 {
     uint32_t submissionGeneration = 0;
     {

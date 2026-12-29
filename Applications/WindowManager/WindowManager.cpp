@@ -16,6 +16,7 @@
 #include <GUI/ViewFactory.h>
 #include <ApplicationServer/ApplicationServer.h>
 #include <Storage/StandardPaths.h>
+#include <System/ExceptionHandling.h>
 
 
 WindowManager::WindowManager() : PApplication("window_manager"), m_KeyboardAnimator(PEasingCurveFunction::EaseOut), m_TargetAnimator(PEasingCurveFunction::EaseOut)
@@ -72,7 +73,7 @@ void WindowManager::ThreadStarted()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void WindowManager::SlotRegisterView(handler_id viewHandle, PViewDockType dockType, const PString& name, const PRect& frame)
+void WindowManager::SlotRegisterView(PViewID windowID, PViewDockType dockType, const PString& name, const PRect& frame)
 {
     Ptr<PView> parent;
     if (dockType == PViewDockType::DockedWindow) {
@@ -84,9 +85,14 @@ void WindowManager::SlotRegisterView(handler_id viewHandle, PViewDockType dockTy
     }
     if (parent != nullptr)
     {
-        const Ptr<PView> view = ptr_new<PView>(viewHandle, name, frame);
-        parent->AddChild(view);
-        Post<ASViewAddChild>(INVALID_INDEX, parent->GetServerHandle(), viewHandle, view->GetHandle());
+        const Ptr<PView> view = ptr_new<PView>(name, PViewFlag::Eavesdropper | PViewFlag::WillDraw);
+
+        view->SetFrame(frame);
+        m_Windows.emplace(windowID, view);
+        PScopeFail rollback([this, windowID]() { m_Windows.erase(windowID); });
+
+        AttachWindowProxy(parent, view, windowID);
+        rollback.release();
         if (dockType != PViewDockType::PopupWindow) {
             view->SetFrame(parent->GetBounds());
         }
@@ -97,17 +103,18 @@ void WindowManager::SlotRegisterView(handler_id viewHandle, PViewDockType dockTy
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void WindowManager::SlotUnregisterView(handler_id viewHandle)
+void WindowManager::SlotUnregisterView(PViewID windowID)
 {
-    if (m_TopView != nullptr)
+    auto entry = m_Windows.extract(windowID);
+
+    if (!entry.empty())
     {
-        const Ptr<PView> view = m_TopView->FindChildIf(
-            [viewHandle](Ptr<PView> child) { return child->GetServerHandle() == viewHandle; });
-        if (view != nullptr)
-        {
-            view->RemoveThis();
-            RemoveView(view);
-        }
+        entry.mapped()->RemoveThis();
+        RemoveView(entry.mapped());
+    }
+    // The acknowledgement follows every request issued for the old window.
+    if (view_id_needs_barrier(windowID)) {
+        Post<ASWindowManagerViewReleased>(windowID);
     }
 }
 

@@ -209,8 +209,6 @@ void PRegion::Exclude(const PIRect& rect)
             }        
         }
         RemoveUnusedClips(nextFree, prevClipCount);
-    
-        Validate();
     }
     catch (const std::bad_alloc& error) {}
 }

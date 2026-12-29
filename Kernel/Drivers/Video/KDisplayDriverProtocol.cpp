@@ -418,9 +418,6 @@ void KDisplayDriver::HandleCopyRectTransformed(
     const PColorTransform& colorTransform)
 {
     kassert(m_Mutex.IsLocked());
-    if (!colorTransform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
     PDisplayBitmap* source = m_BitmapResources.Get(sourceID)->GetBitmap(false);
     PDisplayBitmap* destination = m_BitmapResources.Get(destinationID)->GetBitmap(true);
     CopyRectTransformed(destination, source, background, foreground, sourceRect, position, mode, colorTransform);
@@ -473,9 +470,6 @@ void KDisplayDriver::HandleScaleRectTransformed(
     const PColorTransform& colorTransform)
 {
     kassert(m_Mutex.IsLocked());
-    if (!colorTransform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
     PDisplayBitmap* source = m_BitmapResources.Get(sourceID)->GetBitmap(false);
     PDisplayBitmap* destination = m_BitmapResources.Get(destinationID)->GetBitmap(true);
     ScaleRectTransformed(
@@ -600,7 +594,8 @@ void KDisplayDriver::HandleSetBrush(std::span<const std::byte> payload, size_t l
         layer.Style = binding.Data.Style;
         layer.ColorTransform = binding.ColorTransform;
         m_SelectedImageResources[index] = nullptr;
-        if (binding.ReferenceSize.x < 0 || binding.ReferenceSize.y < 0 || !binding.ColorTransform.IsFinite()) {
+
+        if (binding.ReferenceSize.x < 0 || binding.ReferenceSize.y < 0) {
             PERROR_THROW_CODE(PErrorCode::INVAL);
         }
         switch (layer.Style)

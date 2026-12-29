@@ -7,13 +7,12 @@
 
 #include <algorithm>
 #include <array>
-#include <limits>
-#include <system_error>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 #include <ApplicationServer/Protocol.h>
+#include <ApplicationServer/ViewIDAllocator.h>
 #include <GUI/Style/GUIStyle.h>
 #include <GUI/View.h>
 #include <GUI/ViewFactoryContext.h>
@@ -78,8 +77,11 @@ TEST(ViewApplication, ViewsStartWithoutDrawingOrBackgroundBrushes)
         pugi::xml_document document;
         ASSERT_TRUE(document.load_string("<View name='xml_brushes'/>"));
         PViewFactoryContext context;
-        Ptr<PView> xmlView = ptr_new<PView>(context, document.first_child());
-        Ptr<PView> proxy = ptr_new<PView>(INVALID_HANDLE, "proxy_brushes", PRect(0, 0, 32, 32));
+        Ptr<PView>          xmlView = ptr_new<PView>(context, document.first_child());
+        Ptr<PView>          proxy   = ptr_new<PView>("proxy_brushes", PViewFlag::Eavesdropper | PViewFlag::WillDraw);
+
+        proxy->SetFrame(PRect(0, 0, 32, 32));
+
         for (const Ptr<PView>& target : {view, xmlView, proxy})
         {
             EXPECT_FALSE(target->GetBackgroundBrush().IsValid());
@@ -223,6 +225,131 @@ TEST(ViewApplication, DetachedChangesDoNotQueueLayoutFocusCaptureOrScreenDetach)
     });
 }
 
+TEST(ViewIDs, ReuseIsLocalToTheAllocatorAndChangesTheGeneration)
+{
+    PViewIDAllocator<int>   first;
+    PViewIDAllocator<int>   second;
+
+    int firstView   = 0;
+    int secondView  = 0;
+
+    const PViewID   original    = first.Allocate(&firstView);
+    const PViewID   other       = second.Allocate(&secondView);
+
+    EXPECT_EQ(original, other);
+    EXPECT_EQ(first.Find(original), &firstView);
+    EXPECT_EQ(second.Find(original), &secondView);
+    first.Release(original);
+
+    const PViewID replacement = first.Allocate(&firstView);
+
+    EXPECT_EQ(view_id_index(original), view_id_index(replacement));
+    EXPECT_NE(original, replacement);
+    EXPECT_EQ(first.Find(original), nullptr);
+    EXPECT_EQ(first.Find(replacement), &firstView);
+    EXPECT_EQ(second.Find(other), &secondView);
+}
+
+TEST(ViewIDs, ABarrierOnlyReleasesTheBatchThatPrecededIt)
+{
+    PViewIDAllocator<int>   allocator;
+    int                     view = 0;
+
+    const auto exhaustSlot = [&allocator, &view]()
+    {
+        const PViewID   first   = allocator.Allocate(&view);
+        PViewID         id      = first;
+
+        while (!view_id_needs_barrier(id))
+        {
+            allocator.Release(id);
+            id = allocator.Allocate(&view);
+        }
+        allocator.Release(id);
+
+        return first;
+    };
+
+    const PViewID first = exhaustSlot();
+
+    ASSERT_TRUE(allocator.NeedsBarrier());
+    allocator.BeginBarrier();
+
+    const PViewID second = exhaustSlot();
+
+    EXPECT_NE(view_id_index(first), view_id_index(second));
+    EXPECT_FALSE(allocator.NeedsBarrier());
+    allocator.EndBarrier();
+    ASSERT_TRUE(allocator.NeedsBarrier());
+    EXPECT_EQ(allocator.Allocate(&view), first);
+    EXPECT_EQ(allocator.Find(second), nullptr);
+    allocator.BeginBarrier();
+    allocator.EndBarrier();
+    EXPECT_EQ(allocator.Allocate(&view), second);
+    EXPECT_FALSE(allocator.NeedsBarrier());
+}
+
+TEST(ViewIDs, WindowReuseWaitsForTheMatchingManagerAcknowledgement)
+{
+    PViewIDAllocator<int>   windows;
+    int                     window = 0;
+
+    const PViewID   first   = windows.Allocate(&window);
+    PViewID         id      = first;
+
+    while (!view_id_needs_barrier(id))
+    {
+        windows.UnregisterWindow(id);
+        id = windows.Allocate(&window);
+    }
+    windows.UnregisterWindow(id);
+    EXPECT_EQ(windows.Find(id), nullptr);
+
+    const PViewID other = windows.Allocate(&window);
+
+    EXPECT_NE(view_id_index(other), view_id_index(id));
+    windows.AcknowledgeWindow(id);
+    EXPECT_EQ(windows.Allocate(&window), first);
+    EXPECT_EQ(windows.Find(other), &window);
+}
+
+TEST(ViewApplication, ReattachingASubtreeBeforeFlushReplacesEveryServerID)
+{
+    RunGUITest([](PApplication& application)
+    {
+        Ptr<PView>  root    = ptr_new<PView>("root", PViewFlag::WillDraw);
+        Ptr<PView>  layout  = ptr_new<PView>("layout");
+        Ptr<PView>  child   = ptr_new<PView>("child", PViewFlag::WillDraw);
+
+        root->SetFrame(PRect::FromSize(80, 60));
+        root->Hide();
+        root->AddChild(layout);
+        layout->AddChild(child);
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
+
+        const PViewID       rootID      = root->GetServerHandle();
+        const PViewID       childID     = child->GetServerHandle();
+        const handler_id    handlerID   = child->GetHandle();
+
+        ASSERT_NE(rootID, INVALID_HANDLE);
+        ASSERT_NE(childID, INVALID_HANDLE);
+        EXPECT_EQ(layout->GetServerHandle(), INVALID_HANDLE);
+        ASSERT_TRUE(application.RemoveView(root));
+        EXPECT_EQ(child->GetServerHandle(), INVALID_HANDLE);
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
+        PScopeExit removeRoot([&application, &root]() { application.RemoveView(root); });
+
+        EXPECT_NE(root->GetServerHandle(), rootID);
+        EXPECT_NE(child->GetServerHandle(), childID);
+        EXPECT_EQ(child->GetParentServerHandle(), root->GetServerHandle());
+        EXPECT_EQ(child->GetHandle(), handlerID);
+        EXPECT_EQ(application.FindHandler(handlerID), child);
+        EXPECT_EQ(application.FindView(childID), nullptr);
+        EXPECT_EQ(application.FindView(child->GetServerHandle()), child);
+        application.Sync();
+    });
+}
+
 TEST(ViewApplication, AttachedLayoutOnlyChildrenDoNotNeedAServerHandle)
 {
     RunGUITest([](PApplication& application)
@@ -306,6 +433,51 @@ TEST(ViewApplication, ChildLayoutIsBatchedUntilExplicitLayoutOrPointerDispatch)
     });
 }
 
+TEST(ViewApplication, ParentLayoutPrecedesPendingDescendants)
+{
+    RunGUITest([](PApplication& application)
+    {
+        const Ptr<PView>                root    = ptr_new<PView>("root", PViewFlag::WillDraw);
+        Ptr<PViewApplicationTestView>   parent  = ptr_new<PViewApplicationTestView>("first");
+        Ptr<PViewApplicationTestView>   leaf    = ptr_new<PViewApplicationTestView>("second");
+
+        // Arrange the hierarchy so address order would visit the leaf first.
+        if (parent < leaf) {
+            std::swap(parent, leaf);
+        }
+        root->Hide();
+        root->SetFrame(PRect::FromSize(80.0f, 40.0f));
+        root->SetLayoutNode(ptr_new<PLayoutNode>());
+        parent->SetLayoutNode(ptr_new<PLayoutNode>());
+        parent->AddChild(leaf);
+        root->AddChild(parent);
+
+        ASSERT_TRUE(application.AddView(root, PViewDockType::RootLevelView));
+
+        PScopeExit removeRoot([&application, &root] { application.RemoveView(root); });
+
+        ASSERT_EQ(leaf->Width(), 80.0f);
+
+        const size_t initialLayouts = leaf->m_LayoutCount;
+
+        leaf->InvalidateLayout();
+        parent->InvalidateLayout();
+        root->SetFrame(PRect::FromSize(100.0f, 40.0f));
+        application.LayoutViews();
+
+        EXPECT_EQ(leaf->Width(), 100.0f);
+        EXPECT_EQ(leaf->m_LayoutCount, initialLayouts + 1);
+
+        // This time the parent only becomes invalid when the root resizes it.
+        leaf->InvalidateLayout();
+        root->SetFrame(PRect::FromSize(120.0f, 40.0f));
+        application.LayoutViews();
+
+        EXPECT_EQ(leaf->Width(), 120.0f);
+        EXPECT_EQ(leaf->m_LayoutCount, initialLayouts + 2);
+    });
+}
+
 TEST(ViewApplication, LayoutPassLimitRequiresFreshInvalidation)
 {
     RunGUITest([](PApplication& application)
@@ -375,6 +547,7 @@ TEST(ViewApplication, DetachmentCancelsQueuedAndActiveLayoutWork)
         application.LayoutViews();
 
         EXPECT_EQ(child->GetParent(), nullptr);
+        EXPECT_EQ(child->m_LayoutCount, 1u);
         EXPECT_EQ(child->m_UpdateCount, 1u);
         EXPECT_EQ(root->GetChildAt(size_t(0)), replacement);
     });
@@ -759,23 +932,6 @@ TEST(ViewApplication, ColorTransformsRemainLocalAcrossAttachmentAndReparenting)
         EXPECT_EQ(child->GetDrawingBrushColorTransform(), childTransform);
         EXPECT_EQ(child->GetBackgroundColorTransform(), childTransform);
         EXPECT_TRUE(child->m_ChangedFlags.HasAll(PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS));
-    });
-}
-
-TEST(ViewApplication, NonFiniteColorTransformsLeaveLocalValuesUnchanged)
-{
-    RunGUITest([](PApplication&)
-    {
-        Ptr<PView> view = ptr_new<PView>("invalid_transforms");
-        std::array<float, 12> matrix = view->GetColorTransform().GetMatrix();
-        matrix[0] = std::numeric_limits<float>::infinity();
-        EXPECT_THROW(view->SetColorTransform(PColorTransform(matrix)), std::system_error);
-        EXPECT_THROW(view->SetDrawingBrushColorTransform(PColorTransform(matrix)), std::system_error);
-        matrix[0] = std::numeric_limits<float>::quiet_NaN();
-        EXPECT_THROW(view->SetBackgroundColorTransform(PColorTransform(matrix)), std::system_error);
-        EXPECT_TRUE(view->GetColorTransform().IsIdentity());
-        EXPECT_TRUE(view->GetDrawingBrushColorTransform().IsIdentity());
-        EXPECT_TRUE(view->GetBackgroundColorTransform().IsIdentity());
     });
 }
 

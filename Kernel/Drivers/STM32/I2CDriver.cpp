@@ -13,6 +13,7 @@
 #include <Utils/Logging.h>
 #include <System/System.h>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <Kernel/Drivers/STM32/I2CDriver.h>
 #include <Kernel/HAL/DigitalPort.h>
 #include <Kernel/HAL/PeripheralMapping.h>
@@ -522,7 +523,7 @@ void I2CDriverInode::UpdateTransactionLength(uint32_t& CR2)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult I2CDriverInode::IRQCallbackEvent(IRQn_Type irq, void* userData)
+ITCMC IRQResult I2CDriverInode::IRQCallbackEvent(IRQn_Type irq, void* userData)
 {
     return static_cast<I2CDriverInode*>(userData)->HandleEventIRQ();
 }
@@ -531,7 +532,7 @@ IRQResult I2CDriverInode::IRQCallbackEvent(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult I2CDriverInode::HandleEventIRQ()
+ITCMC IRQResult I2CDriverInode::HandleEventIRQ()
 {
     if (m_Port->ISR & I2C_ISR_NACKF)
     {
@@ -540,7 +541,7 @@ IRQResult I2CDriverInode::HandleEventIRQ()
         m_Port->CR1 &= ~I2C_CR1_TXIE;
 
         m_State = State_e::Idle;
-        m_RequestCondition.Wakeup(1);
+        m_RequestCondition.WakeupOne();
         return IRQResult::HANDLED;
     }
 
@@ -611,13 +612,13 @@ IRQResult I2CDriverInode::HandleEventIRQ()
         m_Port->ICR = I2C_ICR_STOPCF;
         m_Port->CR1 &= ~I2C_CR1_TXIE;
         m_State = State_e::Idle;
-        m_RequestCondition.Wakeup(1);
+        m_RequestCondition.WakeupOne();
     }
     if (m_Port->ISR & I2C_ISR_TC) // Transfer complete.
     {
         m_Port->CR1 &= ~I2C_CR1_TXIE;
         m_State = State_e::Idle;
-        m_RequestCondition.Wakeup(1);
+        m_RequestCondition.WakeupOne();
     }
     return IRQResult::HANDLED;
 }
@@ -626,7 +627,7 @@ IRQResult I2CDriverInode::HandleEventIRQ()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult I2CDriverInode::IRQCallbackError(IRQn_Type irq, void* userData)
+ITCMC IRQResult I2CDriverInode::IRQCallbackError(IRQn_Type irq, void* userData)
 {
     return static_cast<I2CDriverInode*>(userData)->HandleErrorIRQ();
 }
@@ -635,11 +636,11 @@ IRQResult I2CDriverInode::IRQCallbackError(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult I2CDriverInode::HandleErrorIRQ()
+ITCMC IRQResult I2CDriverInode::HandleErrorIRQ()
 {
     m_Port->CR1 &= ~I2C_CR1_ERRIE;
     m_TransactionError = PErrorCode::IO;
-    m_RequestCondition.Wakeup(1);
+    m_RequestCondition.WakeupOne();
 
     return IRQResult::HANDLED;
 }

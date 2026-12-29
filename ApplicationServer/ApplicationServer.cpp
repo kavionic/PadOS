@@ -662,19 +662,14 @@ Ptr<PServerView> ApplicationServer::GetTopView()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool ApplicationServer::RegisterView(Ptr<PServerView> view)
+void ApplicationServer::InvalidateAllBrushCaches()
 {
-    view->InvalidateBrushCaches();
-    return AddHandler(view);
-}
+    // A managed window can be awaiting placement outside the screen tree.
+    m_ScreenTarget->GetRootView()->InvalidateBrushCaches();
 
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-Ptr<PServerView> ApplicationServer::FindView(handler_id handle) const
-{
-    return ptr_static_cast<PServerView>(FindHandler(handle));
+    for (const Ptr<ServerApplication>& application : m_Applications) {
+        application->InvalidateBrushCaches();
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -914,39 +909,67 @@ void ApplicationServer::RemoveMouseCursorStackEntries(ServerApplication* owner)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool ApplicationServer::RegisterViewWithWindowManager(handler_id viewHandle, PViewDockType dockType, const PString& name, const PRect& frame)
+void ApplicationServer::RegisterViewWithWindowManager(PServerView& view, PViewDockType dockType)
 {
-    if (m_WindowManager != nullptr)
-    {
-        if (m_WindowManager->SendEvent<ASWindowManagerRegisterView>(viewHandle, dockType, name, frame)) {
-            return true;
-        }
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Unable to send window-manager view registration: {}", strerror(errno));
+    if (m_WindowManager == nullptr) {
+        PERROR_THROW_CODE(PErrorCode::NOENT);
     }
-    return false;
+    const PViewID windowID = m_WindowIDs.Allocate(&view);
+
+    if (!m_WindowManager->SendEvent<ASWindowManagerRegisterView>(windowID, dockType, view.GetName(), view.GetFrame()))
+    {
+        m_WindowIDs.UnregisterWindow(windowID);
+        m_WindowIDs.AcknowledgeWindow(windowID);
+        PERROR_THROW_CODE(PErrorCode(errno));
+    }
+    view.SetWindowID(windowID);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool ApplicationServer::UnregisterViewFromWindowManager(handler_id viewHandle)
+void ApplicationServer::UnregisterViewFromWindowManager(PServerView& view)
 {
-    if (m_WindowManager != nullptr)
-    {
-        if (m_WindowManager->SendEvent<ASWindowManagerUnregisterView>(viewHandle)) {
-            return true;
-        }
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Unable to send window-manager view unregistration: {}", strerror(errno));
+    const PViewID windowID = view.GetWindowID();
+
+    if (m_WindowIDs.Find(windowID) != &view) {
+        return;
     }
-    return false;
+    m_WindowIDs.UnregisterWindow(windowID);
+    view.SetWindowID(INVALID_HANDLE);
+    m_WindowManager->RemoveProxy(view);
+
+    if (!m_WindowManager->SendEvent<ASWindowManagerUnregisterView>(windowID)) {
+        m_WindowManager->Disconnect();
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool ApplicationServer::NotifyWindowFrameChanged(handler_id managerHandle, const PRect& frame)
+PServerView* ApplicationServer::FindWindow(ServerApplication* manager, PViewID windowID) const
+{
+    return (manager == m_WindowManager) ? m_WindowIDs.Find(windowID) : nullptr;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ApplicationServer::AcknowledgeWindow(ServerApplication* manager, PViewID windowID)
+{
+    if (manager == m_WindowManager) {
+        m_WindowIDs.AcknowledgeWindow(windowID);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+bool ApplicationServer::NotifyWindowFrameChanged(PViewID managerHandle, const PRect& frame)
 {
     if (m_WindowManager != nullptr)
     {
@@ -989,6 +1012,12 @@ void ApplicationServer::RemoveEventStreamWriteWait(ServerApplication* applicatio
 
 void ApplicationServer::RegisterWindowManager(ServerApplication* application)
 {
+    if (m_WindowManager != nullptr && m_WindowManager != application)
+    {
+        m_WindowManager->Disconnect();
+        m_WindowManager->RemoveViews();
+        m_WindowIDs.Clear();
+    }
     application->SetWindowManager();
     m_WindowManager = application;
     if (!application->SendReply<ASRegisterWindowManagerReply>()) {
@@ -1443,8 +1472,12 @@ void ApplicationServer::RemoveApplication(ServerApplication* application, bool r
     if (removeHandler) {
         RemoveHandler(ptr_tmp_cast(application));
     }
-    if (m_WindowManager == application) {
+    application->RemoveViews();
+
+    if (m_WindowManager == application)
+    {
         m_WindowManager = nullptr;
+        m_WindowIDs.Clear();
     }
 }
 

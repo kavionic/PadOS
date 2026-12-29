@@ -8,12 +8,10 @@
 
 #include <sys/pados_syscalls.h>
 
-#include <System/ExceptionHandling.h>
-#include <Kernel/KTime.h>
 #include <Kernel/KConditionVariable.h>
-#include <Kernel/KMutex.h>
+#include <Kernel/KWaitMutex.h>
 #include <Kernel/Syscalls.h>
-
+#include <System/ExceptionHandling.h>
 
 namespace kernel
 {
@@ -52,57 +50,61 @@ PErrorCode sys_condition_var_delete(handle_id handle)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PErrorCode sys_condition_var_wait(handle_id handle, handle_id mutexHandle)
+PErrorCode sys_condition_var_wait(handle_id handle, uint32_t* mutexWord)
 {
-    Ptr<KMutex> mutex = ptr_static_cast<KMutex>(KNamedObject::GetObject(mutexHandle, KNamedObjectType::Mutex));
-    if (mutex == nullptr) {
-        return PErrorCode::INVAL;
-    }
-    return KNamedObject::ForwardToHandle<KConditionVariable>(handle, PErrorCode::INVAL, static_cast<PErrorCode(KConditionVariable::*)(KMutex&)>(&KConditionVariable::WaitCancelable), *mutex);
+    return KNamedObject::ForwardToHandle<KConditionVariable>(handle, PErrorCode::INVAL, &KConditionVariable::WaitCancelable, KWaitMutex(mutexWord));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PErrorCode sys_condition_var_wait_timeout_ns(handle_id handle, handle_id mutexHandle, bigtime_t timeout)
+PErrorCode sys_condition_var_wait_timeout_ns(handle_id handle, uint32_t* mutexWord, bigtime_t timeout)
 {
-    return sys_condition_var_wait_deadline_ns(handle, mutexHandle, (timeout != TimeValNanos::infinit.AsNanoseconds()) ? (kget_monotonic_time_ns() + timeout) : TimeValNanos::infinit.AsNanoseconds());
+    return KNamedObject::ForwardToHandle<KConditionVariable>(
+        handle,
+        PErrorCode::INVAL,
+        &KConditionVariable::WaitTimeoutCancelable,
+        KWaitMutex(mutexWord),
+        TimeValNanos::FromNanoseconds(timeout));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PErrorCode sys_condition_var_wait_deadline_ns(handle_id handle, handle_id mutexHandle, bigtime_t deadline)
+PErrorCode sys_condition_var_wait_deadline_ns(handle_id handle, uint32_t* mutexWord, bigtime_t deadline)
 {
-    Ptr<KMutex> mutex = ptr_static_cast<KMutex>(KNamedObject::GetObject(mutexHandle, KNamedObjectType::Mutex));
-    if (mutex == nullptr) {
-        return PErrorCode::INVAL;
-    }
-    return KNamedObject::ForwardToHandle<KConditionVariable>(handle, PErrorCode::INVAL, static_cast<PErrorCode(KConditionVariable::*)(KMutex&, TimeValNanos)>(&KConditionVariable::WaitDeadlineCancelable), *mutex, TimeValNanos::FromNanoseconds(deadline));
+    return KNamedObject::ForwardToHandle<KConditionVariable>(
+        handle,
+        PErrorCode::INVAL,
+        &KConditionVariable::WaitDeadlineCancelable,
+        KWaitMutex(mutexWord),
+        TimeValNanos::FromNanoseconds(deadline));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PErrorCode sys_condition_var_wait_clock_ns(handle_id handle, handle_id mutexHandle, clockid_t clockID, bigtime_t deadline)
+PErrorCode sys_condition_var_wait_clock_ns(handle_id handle, uint32_t* mutexWord, clockid_t clockID, bigtime_t deadline)
 {
-    Ptr<KMutex> mutex = ptr_static_cast<KMutex>(KNamedObject::GetObject(mutexHandle, KNamedObjectType::Mutex));
-    if (mutex == nullptr) {
-        return PErrorCode::INVAL;
-    }
-    return KNamedObject::ForwardToHandle<KConditionVariable>(handle, PErrorCode::INVAL, static_cast<PErrorCode(KConditionVariable::*)(KMutex&, clockid_t, TimeValNanos)>(&KConditionVariable::WaitClockCancelable), *mutex, clockID, TimeValNanos::FromNanoseconds(deadline));
+    return KNamedObject::ForwardToHandle<KConditionVariable>(
+        handle,
+        PErrorCode::INVAL,
+        &KConditionVariable::WaitClockCancelable,
+        KWaitMutex(mutexWord),
+        clockID,
+        TimeValNanos::FromNanoseconds(deadline));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PErrorCode sys_condition_var_wakeup(handle_id handle, int threadCount)
+PErrorCode sys_condition_var_wakeup_one(handle_id handle)
 {
-    return KNamedObject::ForwardToHandle<KConditionVariable>(handle, PErrorCode::INVAL, &KConditionVariable::Wakeup, threadCount);
+    return KNamedObject::ForwardToHandle<KConditionVariable>(handle, PErrorCode::INVAL, &KConditionVariable::WakeupOne);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

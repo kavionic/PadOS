@@ -180,7 +180,7 @@ TEST(FontSelection, EnumeratesInstalledFamiliesAndStyles)
 
 TEST(FontSelection, FontIDsSelectTrueTypePresets)
 {
-    RunGUITest([](PApplication&)
+    RunGUITest([](PApplication& application)
     {
         const PString text = "Hello \xc3\x85";
         struct Preset
@@ -206,7 +206,17 @@ TEST(FontSelection, FontIDsSelectTrueTypePresets)
             EXPECT_GT(height.ascender, 0.0f);
             EXPECT_FLOAT_EQ(height.ascender + height.descender, preset.Height);
             EXPECT_GT(font.GetStringWidth(text.data(), text.size()), 0.0f);
+
+            const Ptr<const PFont> standardFont = application.GetStandardFont(preset.FontID);
+
+            ASSERT_NE(standardFont, nullptr);
+            EXPECT_EQ(standardFont->GetApplication(), &application);
+            EXPECT_EQ(standardFont->GetDescription(), font.GetDescription());
+            EXPECT_NE(standardFont->GetHandle(), font.GetHandle());
+            EXPECT_EQ(application.GetStandardFont(preset.FontID), standardFont);
         }
+        EXPECT_NE(application.GetStandardFont(PFontID::e_FontSmall), application.GetStandardFont(PFontID::e_FontNormal));
+        EXPECT_THROW(application.GetStandardFont(PFontID::e_FontCount), std::system_error);
     });
 }
 
@@ -277,7 +287,16 @@ TEST(FontSelection, FontsDoNotKeepTheirApplicationAliveAfterShutdown)
     Ptr<PApplication>   application = ptr_new<PApplication>("font_lifetime_test");
     PFont               font(PFontID::e_FontSmall, ptr_raw_pointer_cast(application));
     const handle_id     handle      = font.GetHandle();
+
+    const handle_id         standardHandle  = application->GetStandardFont(PFontID::e_FontSmall)->GetHandle();
+    const Ptr<const PFont>  standardFont    = application->GetStandardFont(PFontID::e_FontSmall);
+
+    EXPECT_EQ(standardFont->GetHandle(), standardHandle);
+    EXPECT_EQ(standardFont->GetApplication(), application);
+
     application.Reset();
+
+    EXPECT_EQ(standardFont->GetApplication(), nullptr);
     EXPECT_EQ(font.GetApplication(), nullptr);
     EXPECT_THROW(font.GetStringWidth("A", 1), std::system_error);
     EXPECT_THROW(font.Set(PFontID::e_FontLarge), std::system_error);
@@ -347,11 +366,20 @@ TEST(FontSelection, ReselectingUpdatesCachedWidgetSizesAndInternalEditors)
 
 TEST(FontSelection, DescriptionsAndFontIDsUseTheExistingViewAPI)
 {
-    RunGUITest([](PApplication&)
+    RunGUITest([](PApplication& application)
     {
+        const Ptr<PView>        view        = ptr_new<PView>("view");
+        const Ptr<PTextView>    label       = ptr_new<PTextView>("label", "AV \xc3\x85");
+        const Ptr<const PFont>  initialFont = application.GetStandardFont(PFontID::e_FontLarge);
+
+        EXPECT_EQ(view->GetFont(), initialFont);
+        EXPECT_EQ(label->GetFont(), initialFont);
+
         Ptr<PFont> font = ptr_new<PFont>(PFontDescription());
-        Ptr<PTextView> label = ptr_new<PTextView>("label", "AV \xc3\x85");
+
         label->SetFont(font);
+        EXPECT_EQ(label->GetFont(), font);
+        EXPECT_EQ(view->GetFont(), initialFont);
         EXPECT_GT(label->GetFontHeight().ascender, 0.0f);
         EXPECT_FLOAT_EQ(label->GetStringWidth(label->GetText()), font->GetStringWidth("AV \xc3\x85", 5));
         const PFontHeight height = font->GetHeight();

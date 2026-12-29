@@ -70,7 +70,7 @@ public:
     Signal<void(bool isDirty)> SignalDirtyInodeStateChanged; // true for 0 -> 1, false for 1 -> 0.
     
     fs_id            m_VolumeID;
-    uint32_t         m_Flags;
+    uint32_t         m_Flags = 0;
     Ptr<KFilesystem> m_Filesystem;
     Ptr<KInode>      m_MountPoint;
     PString          m_DevicePath;

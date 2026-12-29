@@ -50,6 +50,7 @@ target_sources(PadOS_UnitTests PRIVATE
 	RegionProtocol_unittest.cpp
 	PSemaphore_unittest.cpp
 	PString_unittest.cpp
+	PThreadMutex_unittest.cpp
 	PThreadRWLock_unittest.cpp
 	Ptr_unittest.cpp
 	RPC_unittest.cpp

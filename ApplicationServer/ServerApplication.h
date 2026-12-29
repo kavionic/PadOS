@@ -44,6 +44,9 @@ public:
     void    Disconnect() noexcept;
     void    SetWindowManager() { m_IsWindowManager = true; }
     void    ResetRenderTargets();
+    void    InvalidateBrushCaches();
+    void    RemoveProxy(PServerView& view);
+    void    RemoveViews();
 
     template<typename TDefinition, typename... TArgs>
     bool SendEvent(TArgs&&... args) noexcept
@@ -66,12 +69,27 @@ public:
     void HandlePointerCaptureLost(PPointerID pointerID, PPointerCaptureID captureID, PPointerCaptureLostReason reason);
 
 private:
-    bool    SendEventMessage(std::span<const uint8_t> message);
+    struct ViewSlot
+    {
+        Ptr<PServerView>    View;
+        PViewID             ID = INVALID_HANDLE;
+    };
+
+    void            ReportCreationFailure(PViewID id, const PString& name, PErrorCode error);
+    PServerView*    FindView(PViewID id, bool allowProxy = false) const;
+    void            RegisterView(PViewID id, const Ptr<PServerView>& view);
+    void            ReleaseTree(const Ptr<PServerView>& view);
+    void            DeleteView(const Ptr<PServerView>& view);
+
+    bool    SendEventMessage(std::span<const uint8_t> message, bool barrier);
     void    SendReplyMessage(std::span<const uint8_t> message);
     void    FlushEvents();
     void    HandleTransportError(PErrorCode error);
     void    ProcessRequests();
     void    SlotFlush();
+    void    SlotFlushWithViewIDBarrier();
+    void    SlotSyncWithViewIDBarrier();
+    void    SendViewIDBarrier();
 
     handle_id AllocateBitmapHandle();
     handle_id AllocateFontHandle();
@@ -89,12 +107,18 @@ private:
     void    SlotGetGUIStyleConfiguration(uint32_t requestID);
     void    SlotSetGUIStyleConfiguration(uint32_t requestID, const PString& style, const PString& variant);
 
-    void SlotCreateView(handler_id replyTarget, handler_id parentHandle, PViewDockType dockType, size_t index, const PViewFullState& state);
-    void SlotDeleteView(handler_id clientHandle);
-    void SlotSetPointerCapture(handler_id rootViewHandle, PPointerID pointerID, PPointerCaptureID captureID, PPointerCaptureRequestID requestID, PPointerCaptureMode mode);
+    void SlotCreateView(PViewID id, PViewID parentHandle, PViewDockType dockType, size_t index, const PViewFullState& state);
+    void CreateView(PViewID id, PServerView* parent, PViewDockType dockType, size_t index, const PViewFullState& state);
+    void SlotDeleteView(PViewID clientHandle);
+    void SlotSetPointerCapture(
+        PViewID rootViewHandle,
+        PPointerID pointerID,
+        PPointerCaptureID captureID,
+        PPointerCaptureRequestID requestID,
+        PPointerCaptureMode mode);
     void SlotReleasePointerCapture(PPointerID pointerID, PPointerCaptureID captureID);
-    void SlotSetKeyboardFocus(handler_id clientHandle, bool focus);
-    void SlotCreateBitmap(int32_t width, int32_t height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags);
+    void SlotSetKeyboardFocus(PViewID clientHandle, bool focus);
+    void SlotCreateBitmap(int32_t width, int32_t height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags, PViewID rootID);
     void SlotLoadBitmap(const PString& path);
     void SlotDeleteBitmap(handle_id bitmapHandle);
     void SlotDefineImage(PImageID imageID, handle_id bitmapHandle, const PImageDescription& description);
@@ -107,118 +131,158 @@ private:
     void SlotMeasureFont(handle_id fontHandle, const PString& text, float width, bool includeLast, uint32_t previousGlyph);
     void SlotPushMouseCursor(PMouseCursorToken token, PMouseCursorID cursorID);
     void SlotPopMouseCursor(PMouseCursorToken token);
-    void SlotViewSetFrame(handler_id clientHandle, const PRect& frame, handler_id requestingClient);
-    void SlotViewSetFlags(handler_id viewHandle, PViewFlags flags);
-    void SlotViewInvalidate(handler_id clientHandle, const PIRect& frame);
-    void SlotViewInvalidateFull(handler_id viewHandle, bool recursive);
-    void SlotViewAddChild(size_t index, handler_id viewHandle, handler_id childHandle, handler_id managerHandle);
-    void SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const PRegion& region);
-    void SlotViewSetShapeRegion(handler_id viewHandle, bool enabled, const PRegion& region);
+    void SlotViewSetFrame(PViewID clientHandle, const PRect& frame);
+    void SlotViewSetFlags(PViewID viewHandle, PViewFlags flags);
+    void SlotViewInvalidate(PViewID clientHandle, const PIRect& frame);
+    void SlotViewInvalidateFull(PViewID viewHandle, bool recursive);
+    void SlotViewAddChild(size_t index, PViewID parentID, PViewID windowID, PViewID proxyID);
+    void AttachWindow(PServerView& parent, const Ptr<PServerView>& child, PViewID proxyID, size_t index);
+    void SlotWindowManagerViewReleased(PViewID windowID);
+    void SlotViewSetDrawRegion(PViewID viewHandle, bool enabled, const PRegion& region);
+    void SlotViewSetShapeRegion(PViewID viewHandle, bool enabled, const PRegion& region);
     void SlotSync();
-    void SlotViewToggleDepth(handler_id viewHandle)                                         { ForwardToView(viewHandle, &PServerView::ToggleDepth); }
-    void SlotViewBeginUpdate(handler_id viewHandle)                                         { ForwardToView(viewHandle, &PServerView::BeginUpdate); }
-    void SlotViewEndUpdate(handler_id viewHandle)                                           { ForwardToView(viewHandle, &PServerView::EndUpdate); }
-    void SlotViewShow(handler_id viewHandle, bool show);
-    void SlotViewSetHitMode(handler_id viewHandle, PViewHitMode mode)                       { ForwardToView(viewHandle, &PServerView::SetHitMode, mode); }
-    void SlotViewSetFgColor(handler_id viewHandle, PColor color)                             { ForwardToView(viewHandle, &PServerView::SetFgColor, color); }
-    void SlotViewSetFocusKeyboardMode(handler_id viewHandle, PFocusKeyboardMode mode)        { ForwardToView(viewHandle, &PServerView::SetFocusKeyboardMode, mode); }
-    void SlotViewSetDrawingMode(handler_id viewHandle, PDrawingMode mode)                    { ForwardToView(viewHandle, &PServerView::SetDrawingMode, mode); }
-    void SlotViewSetFont(handler_id viewHandle, handle_id fontHandle);
-    void SlotViewSetPenWidth(handler_id viewHandle, float width)                            { ForwardToView(viewHandle, &PServerView::SetPenWidth, width); }
-    void SlotViewSetCapStyle(handler_id viewHandle, PCapStyle style)                        { ForwardToView(viewHandle, &PServerView::SetCapStyle, style); }
-    void SlotViewSetJointStyle(handler_id viewHandle, PJointStyle style)                    { ForwardToView(viewHandle, &PServerView::SetJointStyle, style); }
-    void SlotViewSetMiterLimit(handler_id viewHandle, float limit)                          { ForwardToView(viewHandle, &PServerView::SetMiterLimit, limit); }
-    void SlotViewSetDashPattern(handler_id viewHandle, const std::vector<float>& pattern)   { ForwardToView(viewHandle, &PServerView::SetDashPattern, pattern); }
-    void SlotViewSetDashOffset(handler_id viewHandle, float offset)                         { ForwardToView(viewHandle, &PServerView::SetDashOffset, offset); }
-    void SlotViewBeginPolyline(handler_id viewHandle)                                       { ForwardToView(viewHandle, &PServerView::BeginPolyline); }
-    void SlotViewAddPolylinePoint(handler_id viewHandle, const PPoint& point)               { ForwardToView(viewHandle, &PServerView::AddPolylinePoint, point); }
-    void SlotViewEndPolyline(handler_id viewHandle)                                         { ForwardToView(viewHandle, &PServerView::EndPolyline); }
-    void SlotViewMovePenTo(handler_id viewHandle, const PPoint& pos)                         { ForwardToView(viewHandle, &PServerView::MovePenTo, pos); }
-    void SlotViewDrawLine1(handler_id viewHandle, const PPoint& toPoint)                     { ForwardToView(viewHandle, &PServerView::DrawLineTo, toPoint); }
-    void SlotViewDrawLine2(handler_id viewHandle, const PPoint& fromPnt, const PPoint& toPnt) { ForwardToView(viewHandle, &PServerView::DrawLine, fromPnt, toPnt); }
-    void SlotViewDrawRect(handler_id viewHandle, const PRect& rect) { ForwardToView(viewHandle, &PServerView::DrawRect, rect); }
-    void SlotViewFillRect(handler_id viewHandle, const PRect& rect, PColor color)
+    void SlotViewToggleDepth(PViewID viewHandle) { ForwardToView(viewHandle, &PServerView::ToggleDepth); }
+    void SlotViewBeginUpdate(PViewID viewHandle) { ForwardToView(viewHandle, &PServerView::BeginUpdate); }
+    void SlotViewEndUpdate(PViewID viewHandle) { ForwardToView(viewHandle, &PServerView::EndUpdate); }
+    void SlotViewShow(PViewID viewHandle, bool show);
+    void SlotViewSetHitMode(PViewID viewHandle, PViewHitMode mode) { ForwardToView(viewHandle, &PServerView::SetHitMode, mode); }
+    void SlotViewSetFgColor(PViewID viewHandle, PColor color) { ForwardToView(viewHandle, &PServerView::SetFgColor, color); }
+    void SlotViewSetFocusKeyboardMode(PViewID viewHandle, PFocusKeyboardMode mode) { ForwardToView(viewHandle, &PServerView::SetFocusKeyboardMode, mode); }
+    void SlotViewSetDrawingMode(PViewID viewHandle, PDrawingMode mode) { ForwardToView(viewHandle, &PServerView::SetDrawingMode, mode); }
+    void SlotViewSetFont(PViewID viewHandle, handle_id fontHandle);
+    void SlotViewSetPenWidth(PViewID viewHandle, float width) { ForwardToView(viewHandle, &PServerView::SetPenWidth, width); }
+    void SlotViewSetCapStyle(PViewID viewHandle, PCapStyle style) { ForwardToView(viewHandle, &PServerView::SetCapStyle, style); }
+    void SlotViewSetJointStyle(PViewID viewHandle, PJointStyle style) { ForwardToView(viewHandle, &PServerView::SetJointStyle, style); }
+    void SlotViewSetMiterLimit(PViewID viewHandle, float limit) { ForwardToView(viewHandle, &PServerView::SetMiterLimit, limit); }
+    void SlotViewSetDashPattern(PViewID viewHandle, const std::vector<float>& pattern) { ForwardToView(viewHandle, &PServerView::SetDashPattern, pattern); }
+    void SlotViewSetDashOffset(PViewID viewHandle, float offset) { ForwardToView(viewHandle, &PServerView::SetDashOffset, offset); }
+    void SlotViewBeginPolyline(PViewID viewHandle) { ForwardToView(viewHandle, &PServerView::BeginPolyline); }
+    void SlotViewAddPolylinePoint(PViewID viewHandle, const PPoint& point) { ForwardToView(viewHandle, &PServerView::AddPolylinePoint, point); }
+    void SlotViewEndPolyline(PViewID viewHandle) { ForwardToView(viewHandle, &PServerView::EndPolyline); }
+    void SlotViewMovePenTo(PViewID viewHandle, const PPoint& pos) { ForwardToView(viewHandle, &PServerView::MovePenTo, pos); }
+    void SlotViewDrawLine1(PViewID viewHandle, const PPoint& toPoint) { ForwardToView(viewHandle, &PServerView::DrawLineTo, toPoint); }
+    void SlotViewDrawLine2(PViewID viewHandle, const PPoint& fromPnt, const PPoint& toPnt)
+    {
+        ForwardToView(viewHandle, &PServerView::DrawLine, fromPnt, toPnt);
+    }
+    void SlotViewDrawRect(PViewID viewHandle, const PRect& rect) { ForwardToView(viewHandle, &PServerView::DrawRect, rect); }
+    void SlotViewFillRect(PViewID viewHandle, const PRect& rect, PColor color)
     {
         const auto callback = static_cast<void (PServerView::*)(const PRect&, PColor)>(&PServerView::FillRect);
         ForwardToView(viewHandle, callback, rect, color);
     }
-    void SlotViewFillRectBrush(handler_id viewHandle, const PRect& rect, const PBrushData& brush)
+    void SlotViewFillRectBrush(PViewID viewHandle, const PRect& rect, const PBrushData& brush)
     {
-        const auto callback = static_cast<void (PServerView::*)(const PRect&, const PServerBrush&)>(&PServerView::FillRect);
-        ForwardToView(viewHandle, callback, rect, ResolveBrush(brush));
+        PServerView* view = FindView(viewHandle);
+
+        if (view != nullptr) {
+            view->FillRect(rect, ResolveBrush(brush));
+        }
     }
-    void SlotViewFillRectBrushFrame(handler_id viewHandle, const PRect& rect, const PBrushData& brush, const PRect& brushFrame)
+    void SlotViewFillRectBrushFrame(PViewID viewHandle, const PRect& rect, const PBrushData& brush, const PRect& brushFrame)
     {
-        const auto callback = static_cast<void (PServerView::*)(const PRect&, const PServerBrush&, const PRect&)>(&PServerView::FillRect);
-        ForwardToView(viewHandle, callback, rect, ResolveBrush(brush), brushFrame);
+        PServerView* view = FindView(viewHandle);
+
+        if (view != nullptr) {
+            view->FillRect(rect, ResolveBrush(brush), brushFrame);
+        }
     }
-    void SlotViewFillCircle(handler_id viewHandle, const PPoint& position, float radius)     { ForwardToView(viewHandle, &PServerView::FillCircle, position, radius); }
-    void SlotViewDrawEllipse(handler_id viewHandle, const PRect& rect)                       { ForwardToView(viewHandle, &PServerView::DrawEllipse, rect); }
-    void SlotViewDrawPie(handler_id viewHandle, const PRect& rect, float startAngle, float spanAngle) { ForwardToView(viewHandle, &PServerView::DrawPie, rect, startAngle, spanAngle); }
-    void SlotViewFillTriangle(handler_id viewHandle, const PPoint& pos1, const PPoint& pos2, const PPoint& pos3) { ForwardToView(viewHandle, &PServerView::FillTriangle, pos1, pos2, pos3); }
-    void SlotViewBeginTriangles(handler_id viewHandle, PTriangleMode mode, size_t countHint)  { ForwardToView(viewHandle, &PServerView::BeginTriangles, mode, countHint); }
-    void SlotViewAddTriangle(handler_id viewHandle, const PPoint& position)                   { ForwardToView(viewHandle, &PServerView::AddTriangle, position); }
-    void SlotViewEndTriangles(handler_id viewHandle)                                          { ForwardToView(viewHandle, &PServerView::EndTriangles); }
-    void SlotViewDrawString(handler_id viewHandle, const PBrushData& backgroundBrush, const PString& string)
+    void SlotViewFillCircle(PViewID viewHandle, const PPoint& position, float radius) { ForwardToView(viewHandle, &PServerView::FillCircle, position, radius); }
+    void SlotViewDrawEllipse(PViewID viewHandle, const PRect& rect) { ForwardToView(viewHandle, &PServerView::DrawEllipse, rect); }
+    void SlotViewDrawPie(PViewID viewHandle, const PRect& rect, float startAngle, float spanAngle)
+    {
+        ForwardToView(viewHandle, &PServerView::DrawPie, rect, startAngle, spanAngle);
+    }
+    void SlotViewFillTriangle(PViewID viewHandle, const PPoint& pos1, const PPoint& pos2, const PPoint& pos3)
+    {
+        ForwardToView(viewHandle, &PServerView::FillTriangle, pos1, pos2, pos3);
+    }
+    void SlotViewBeginTriangles(PViewID viewHandle, PTriangleMode mode, size_t countHint)
+    {
+        ForwardToView(viewHandle, &PServerView::BeginTriangles, mode, countHint);
+    }
+    void SlotViewAddTriangle(PViewID viewHandle, const PPoint& position) { ForwardToView(viewHandle, &PServerView::AddTriangle, position); }
+    void SlotViewEndTriangles(PViewID viewHandle) { ForwardToView(viewHandle, &PServerView::EndTriangles); }
+    void SlotViewDrawString(PViewID viewHandle, const PBrushData& backgroundBrush, const PString& string)
     {
         SlotViewDrawStringWidth(viewHandle, backgroundBrush, string, std::numeric_limits<float>::infinity(), true);
     }
     void SlotViewDrawStringWidth(
-        handler_id viewHandle,
+        PViewID viewHandle,
         const PBrushData& backgroundBrush,
         const PString& string,
         float width,
         bool allowPartialCharacter)
     {
-        ForwardToView(viewHandle, &PServerView::DrawString, ResolveBrush(backgroundBrush), string, width, allowPartialCharacter);
-    }
-    void SlotViewScrollBy(handler_id viewHandle, const PPoint& delta)                        { ForwardToView(viewHandle, &PServerView::ScrollBy, delta); }
-    void SlotViewCopyRect(handler_id viewHandle, const PRect& srcRect, const PPoint& dstPos)  { ForwardToView(viewHandle, &PServerView::CopyRect, srcRect, dstPos); }
-    void SlotViewDrawBitmap(handler_id viewHandle, handle_id bitmapHandle, const PRect& srcRect, const PPoint& dstPos)        { ForwardToView(viewHandle, &PServerView::DrawBitmap, GetBitmap(bitmapHandle), srcRect, dstPos); }
-    void SlotViewDrawScaledBitmap(handler_id viewHandle, handle_id bitmapHandle, const PRect& srcRect, const PRect& dstRect)  { ForwardToView(viewHandle, &PServerView::DrawScaledBitmap, GetBitmap(bitmapHandle), srcRect, dstRect); }
-    void SlotViewDebugDraw(handler_id viewHandle, PColor color, uint32_t drawFlags)          { ForwardToView(viewHandle, &PServerView::DebugDraw, color, drawFlags); }
+        PServerView* view = FindView(viewHandle);
 
-    void SlotViewSetBrush(handler_id viewHandle, const PBrushData& brush)
-    {
-        ForwardToView(viewHandle, &PServerView::SetBrush, ResolveBrush(brush));
+        if (view != nullptr) {
+            view->DrawString(ResolveBrush(backgroundBrush), string, width, allowPartialCharacter);
+        }
     }
-    void SlotViewSetBrushOrigin(handler_id viewHandle, const PPoint& origin)
+    void SlotViewScrollBy(PViewID viewHandle, const PPoint& delta) { ForwardToView(viewHandle, &PServerView::ScrollBy, delta); }
+    void SlotViewCopyRect(PViewID viewHandle, const PRect& srcRect, const PPoint& dstPos)
+    {
+        ForwardToView(viewHandle, &PServerView::CopyRect, srcRect, dstPos);
+    }
+    void SlotViewDrawBitmap(PViewID viewHandle, handle_id bitmapHandle, const PRect& srcRect, const PPoint& dstPos)
+    {
+        ForwardToView(viewHandle, &PServerView::DrawBitmap, GetBitmap(bitmapHandle), srcRect, dstPos);
+    }
+    void SlotViewDrawScaledBitmap(PViewID viewHandle, handle_id bitmapHandle, const PRect& srcRect, const PRect& dstRect)
+    {
+        ForwardToView(viewHandle, &PServerView::DrawScaledBitmap, GetBitmap(bitmapHandle), srcRect, dstRect);
+    }
+    void SlotViewDebugDraw(PViewID viewHandle, PColor color, uint32_t drawFlags) { ForwardToView(viewHandle, &PServerView::DebugDraw, color, drawFlags); }
+
+    void SlotViewSetBrush(PViewID viewHandle, const PBrushData& brush)
+    {
+        PServerView* view = FindView(viewHandle);
+
+        if (view != nullptr) {
+            view->SetBrush(ResolveBrush(brush));
+        }
+    }
+    void SlotViewSetBrushOrigin(PViewID viewHandle, const PPoint& origin)
     {
         ForwardToView(viewHandle, &PServerView::SetBrushOrigin, origin);
     }
-    void SlotViewSetBackgroundBrush(handler_id viewHandle, const PBrushData& brush)
+    void SlotViewSetBackgroundBrush(PViewID viewHandle, const PBrushData& brush)
     {
-        ForwardToView(viewHandle, &PServerView::SetBackgroundBrush, ResolveBrush(brush));
+        PServerView* view = FindView(viewHandle);
+
+        if (view != nullptr) {
+            view->SetBackgroundBrush(ResolveBrush(brush));
+        }
     }
-    void SlotViewSetBackgroundBrushOrigin(handler_id viewHandle, const PPoint& origin)
+    void SlotViewSetBackgroundBrushOrigin(PViewID viewHandle, const PPoint& origin)
     {
         ForwardToView(viewHandle, &PServerView::SetBackgroundBrushOrigin, origin);
     }
-    void SlotViewSetColorTransform(handler_id viewHandle, const PColorTransform& transform)
+    void SlotViewSetColorTransform(PViewID viewHandle, const PColorTransform& transform)
     {
         ForwardToView(viewHandle, &PServerView::SetColorTransform, transform);
     }
-    void SlotViewSetDrawingBrushColorTransform(handler_id viewHandle, const PColorTransform& transform)
+    void SlotViewSetDrawingBrushColorTransform(PViewID viewHandle, const PColorTransform& transform)
     {
         ForwardToView(viewHandle, &PServerView::SetDrawingBrushColorTransform, transform);
     }
-    void SlotViewSetBackgroundColorTransform(handler_id viewHandle, const PColorTransform& transform)
+    void SlotViewSetBackgroundColorTransform(PViewID viewHandle, const PColorTransform& transform)
     {
         ForwardToView(viewHandle, &PServerView::SetBackgroundColorTransform, transform);
     }
-    void SlotViewEraseRect(handler_id viewHandle, const PRect& rect)
+    void SlotViewEraseRect(PViewID viewHandle, const PRect& rect)
     {
         ForwardToView(viewHandle, &PServerView::EraseRect, rect);
     }
 
     template<typename CB, typename... ARGS>
-    void ForwardToView(handler_id viewHandle, CB callback, ARGS&&... args)
+    void ForwardToView(PViewID viewHandle, CB callback, ARGS&&... args)
     {
-        Ptr<PServerView> view = m_Server->FindView(viewHandle);
+        PServerView* view = FindView(viewHandle);
+
         if (view != nullptr) {
             (*view.*callback)(args...);
-        } else {
-            p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "ServerView::ForwardToView() failed to find view {}.", viewHandle);
         }
     }
 
@@ -259,7 +323,7 @@ private:
                 SendReplyMessage({messageBuffer, messageSize});
                 return true;
             }
-            return SendEventMessage({messageBuffer, messageSize});
+            return SendEventMessage({messageBuffer, messageSize}, TDefinition::HandlerID == ASViewIDBarrierReached::HandlerID);
         }
         PERROR_CATCH(([this, reply](PErrorCode error)
         {
@@ -281,6 +345,7 @@ private:
     PRPCDispatcher                      m_Dispatcher;
     std::deque<std::vector<uint8_t>>    m_PendingEvents;
 
+    std::vector<ViewSlot>                           m_Views;
     std::map<handle_id, Ptr<PSrvBitmap>>            m_BitmapMap;
     std::map<handle_id, Ptr<PRenderTarget>>         m_BitmapTargets;
     std::map<PImageID, Ptr<PServerImage>>           m_ImageMap;

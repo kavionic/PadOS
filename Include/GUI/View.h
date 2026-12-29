@@ -52,7 +52,7 @@ PColor pget_standard_color(PStandardColorID colorID);
 void   pset_standard_color(PStandardColorID colorID, PColor color);
 
 
-class PView : public PViewBase<PView>
+class PView : public PEventHandler, public SignalTarget, public PViewBase<PView>
 {
 public:
     static uint32_t GetInstanceCount();
@@ -60,15 +60,16 @@ public:
     // Views are constructed detached. Call AddChild() after construction to attach them.
     PView(const PString& name, PViewFlags flags = PViewFlags::zero);
     PView(PViewFactoryContext& context, const pugi::xml_node& xmlData);
-    PView(handler_id serverHandle, const PString& name, const PRect& frame);
     virtual ~PView();
 
     // Falls back to the current thread's application when this view and its ancestors have no looper.
     // Screen attachment is tracked separately by PViewFlag::IsAttachedToScreen.
     PApplication* GetApplication() const;
     const PGUIStyle* GetStyle() const;
-    handler_id   GetServerHandle() const { return m_ServerHandle; }
-    handler_id   GetParentServerHandle() const;
+    // Identifies the queued server attachment until detachment or rejection.
+    // The looper's GetHandle() identifies this object across attachments.
+    PViewID GetServerHandle() const { return m_ServerHandle; }
+    PViewID GetParentServerHandle() const;
     // Hold the application mutex while capturing state. Referenced images may
     // be published to the server before their IDs are included in the snapshot.
     PViewFullState GetFullState() const;
@@ -166,7 +167,7 @@ public:
     void            Show(bool visible = true);
     void            Hide() { Show(false); }
     bool            IsVisible() const;
-    bool            IsVisibleToPointer() const { return IsVisible() && m_HitMode == PViewHitMode::HitTest; }
+    bool            IsVisibleToPointer() const { return IsVisible() && !m_ServerCreationFailed && m_HitMode == PViewHitMode::HitTest; }
     void            SetHitMode(PViewHitMode mode);
     PViewHitMode    GetHitMode() const { return m_HitMode; }
     virtual bool    HitTest(const PPoint& position) const;
@@ -238,9 +239,9 @@ public:
     // ColorTransform applies to foreground colors, text, and bitmap sources; DrawingBrushColorTransform applies to drawing brushes.
     // BackgroundColorTransform applies only to this view's background brush.
     // Inherited backgrounds retain their owner's transform. Alpha is preserved, and RGB is transformed before blending.
-    const PColorTransform&  GetColorTransform() const noexcept { return m_ColorTransform; }
-    const PColorTransform&  GetDrawingBrushColorTransform() const noexcept { return m_DrawingBrushColorTransform; }
-    const PColorTransform&  GetBackgroundColorTransform() const noexcept { return m_BackgroundColorTransform; }
+    const PColorTransform&  GetColorTransform() const noexcept { return ReadTransform(m_LocalColorTransforms, &ColorTransforms::Foreground); }
+    const PColorTransform&  GetDrawingBrushColorTransform() const noexcept { return ReadTransform(m_LocalColorTransforms, &ColorTransforms::DrawingBrush); }
+    const PColorTransform&  GetBackgroundColorTransform() const noexcept { return ReadTransform(m_LocalColorTransforms, &ColorTransforms::Background); }
     void                    SetColorTransform(const PColorTransform& transform);
     void                    SetDrawingBrushColorTransform(const PColorTransform& transform);
     void                    SetBackgroundColorTransform(const PColorTransform& transform);
@@ -421,6 +422,24 @@ private:
     friend class PViewBase<PView>;
     friend class PScrollBar;
 
+    enum class ColorTransformSource : uint8_t
+    {
+        Local,
+        Inherited,
+        Composed
+    };
+
+    struct ColorTransforms : PtrTarget
+    {
+        PColorTransform Foreground;
+        PColorTransform DrawingBrush;
+        PColorTransform Background;
+    };
+
+    using ColorTransformMember = PColorTransform ColorTransforms::*;
+
+    static Ptr<const PFont> GetInitialFont();
+
     template<typename TDefinition, typename... TArgTypes>
     void Post(TArgTypes&&... args)
     {
@@ -436,9 +455,26 @@ private:
     }        
 
     void HandleFlagsChanged(PViewFlags changedFlags);
-    void UpdateEffectiveColorTransform();
-    void UpdateEffectiveDrawingBrushColorTransform();
-    void UpdateEffectiveBackgroundColorTransform();
+
+    static const PColorTransform&   ReadTransform(const Ptr<ColorTransforms>& transforms, ColorTransformMember member) noexcept
+    {
+        return (transforms != nullptr) ? (*transforms).*member : PColorTransform::identity;
+    }
+    const Ptr<ColorTransforms>&     GetEffectiveColorTransforms() const noexcept
+    {
+        if (m_ColorTransformSource == ColorTransformSource::Local && !HasFlags(PViewFlag::Eavesdropper)) {
+            return m_LocalColorTransforms;
+        } else {
+            return m_EffectiveColorTransforms;
+        }
+    }
+
+    void    SetLocalColorTransform(PViewFlag channel, ColorTransformMember member, const PColorTransform& transform);
+    void    BindColorTransforms(const Ptr<ColorTransforms>& parent, PViewFlags affected);
+    void    SetColorTransformSource(ColorTransformSource source, Ptr<ColorTransforms> transforms);
+    void    BeginComposingColorTransforms();
+    void    UpdateComposedColorTransforms(const Ptr<ColorTransforms>& parent, PViewFlags affected, bool sourceChanged);
+    void    PropagateColorTransforms(PViewFlags changed, bool sourceChanged);
 
     void HandleAddedToParent(Ptr<PView> parent, size_t index);
     void HandleRemovedFromParent(Ptr<PView> parent);
@@ -452,7 +488,7 @@ private:
     PBrushData GetServerBrushData(const PBrush& brush) const;
     void FillTextBackground(const PRect& rect, const PBrush& backgroundBrush);
     
-    void SetServerHandle(handler_id handle) { m_ServerHandle = handle; }
+    void SetServerHandle(PViewID handle) { m_ServerHandle = handle; }
         
     void UpdateRingSize();
 
@@ -499,7 +535,7 @@ private:
 
     static uint32_t s_InstanceCount;
 
-    handler_id          m_ServerHandle = INVALID_HANDLE;
+    PViewID             m_ServerHandle = INVALID_HANDLE;
     
     Ptr<PLayoutNode>    m_LayoutNode;
     
@@ -508,6 +544,9 @@ private:
     PDrawingMode        m_DrawingMode = PDrawingMode::Copy;
     PAlignment          m_HAlign = PAlignment::Center;
     PAlignment          m_VAlign = PAlignment::Center;
+
+    ColorTransformSource m_ColorTransformSource = ColorTransformSource::Local;
+
     PPoint              m_LocalPrefSize[int(PPrefSizeType::Count)];
     PPoint              m_PreferredSizes[int(PPrefSizeType::Count)];
 
@@ -522,7 +561,8 @@ private:
     bool                m_IsPrefSizeValid = false;
     bool                m_IsLayoutValid   = true;
     bool                m_IsLayoutPending = false;
-    bool                m_IsBitmapRoot    = false;
+    bool                m_IsBitmapRoot          = false;
+    bool                m_ServerCreationFailed  = false;
     bool                m_SyncOnNextPaint   = false;
     
     PView*              m_WidthRing  = nullptr;
@@ -534,12 +574,9 @@ private:
     PScrollBar*         m_HScrollBar = nullptr;
     PScrollBar*         m_VScrollBar = nullptr;
 
-    PColorTransform     m_ColorTransform;
-    PColorTransform     m_DrawingBrushColorTransform;
-    PColorTransform     m_BackgroundColorTransform;
-    PColorTransform     m_EffectiveColorTransform;
-    PColorTransform     m_EffectiveDrawingBrushColorTransform;
-    PColorTransform     m_EffectiveBackgroundColorTransform;
+    Ptr<ColorTransforms>    m_LocalColorTransforms;
+    Ptr<ColorTransforms>    m_EffectiveColorTransforms;
+
     PBrush              m_BackgroundBrush;
     PBrush              m_DrawingBrush;
     Ptr<const PRegion>  m_DrawingRegion;
@@ -547,5 +584,5 @@ private:
     PPoint              m_BackgroundBrushOrigin;
     PPoint              m_DrawingBrushOrigin;
 
-    Ptr<const PFont>    m_Font = ptr_new<PFont>(PFontID::e_FontLarge);
+    Ptr<const PFont> m_Font = GetInitialFont();
 };

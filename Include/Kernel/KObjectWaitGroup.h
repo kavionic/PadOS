@@ -14,6 +14,7 @@
 #include "Ptr/Ptr.h"
 #include <Kernel/KTime.h>
 #include <Kernel/KConditionVariable.h>
+#include <Kernel/KWaitMutex.h>
 #include <System/ExceptionHandling.h>
 
 namespace kernel
@@ -41,31 +42,71 @@ public:
 
     void Clear_trw();
 
-    void        Wait_trw(void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { PERROR_ERRORCODE_THROW_ON_FAIL(Wait(nullptr, TimeValNanos::infinit, readyFlagsBuffer, readyFlagsSize)); }
-    PErrorCode  Wait(void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { return Wait(nullptr, TimeValNanos::infinit, readyFlagsBuffer, readyFlagsSize); }
+    void        Wait_trw(void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        PERROR_ERRORCODE_THROW_ON_FAIL(Wait(readyFlagsBuffer, readyFlagsSize));
+    }
+    PErrorCode  Wait(void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return Wait({}, TimeValNanos::infinit, readyFlagsBuffer, readyFlagsSize);
+    }
 
-    void        WaitTimeout_trw(TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { PERROR_ERRORCODE_THROW_ON_FAIL(Wait(nullptr, (!timeout.IsInfinit()) ? (kget_monotonic_time() + timeout) : TimeValNanos::infinit, readyFlagsBuffer, readyFlagsSize)); }
-    PErrorCode  WaitTimeout(TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { return Wait(nullptr, (!timeout.IsInfinit()) ? (kget_monotonic_time() + timeout) : TimeValNanos::infinit, readyFlagsBuffer, readyFlagsSize); }
+    void        WaitTimeout_trw(TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        PERROR_ERRORCODE_THROW_ON_FAIL(WaitTimeout(timeout, readyFlagsBuffer, readyFlagsSize));
+    }
+    PErrorCode  WaitTimeout(TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return Wait({}, timeout.IsInfinit() ? TimeValNanos::infinit : kget_monotonic_time() + timeout, readyFlagsBuffer, readyFlagsSize);
+    }
 
-    void        WaitDeadline_trw(TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { PERROR_ERRORCODE_THROW_ON_FAIL(Wait(nullptr, deadline, readyFlagsBuffer, readyFlagsSize)); }
-    PErrorCode  WaitDeadline(TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { return Wait(nullptr, deadline, readyFlagsBuffer, readyFlagsSize); }
+    void        WaitDeadline_trw(TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        PERROR_ERRORCODE_THROW_ON_FAIL(WaitDeadline(deadline, readyFlagsBuffer, readyFlagsSize));
+    }
+    PErrorCode  WaitDeadline(TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return Wait({}, deadline, readyFlagsBuffer, readyFlagsSize);
+    }
 
+    void        Wait_trw(KMutex& lock, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        PERROR_ERRORCODE_THROW_ON_FAIL(Wait(lock, readyFlagsBuffer, readyFlagsSize));
+    }
+    PErrorCode  Wait(KMutex& lock, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return Wait(lock, TimeValNanos::infinit, readyFlagsBuffer, readyFlagsSize);
+    }
 
-    void        Wait_trw(KMutex& lock, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { PERROR_ERRORCODE_THROW_ON_FAIL(Wait(&lock, TimeValNanos::infinit, readyFlagsBuffer, readyFlagsSize)); }
-    PErrorCode  Wait(KMutex& lock, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { return Wait(&lock, TimeValNanos::infinit, readyFlagsBuffer, readyFlagsSize); }
-    
-    void        WaitTimeout_trw(KMutex& lock, TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { PERROR_ERRORCODE_THROW_ON_FAIL(Wait(&lock, (!timeout.IsInfinit()) ? (kget_monotonic_time() + timeout) : TimeValNanos::infinit, readyFlagsBuffer, readyFlagsSize)); }
-    PErrorCode  WaitTimeout(KMutex& lock, TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { return Wait(&lock, (!timeout.IsInfinit()) ? (kget_monotonic_time() + timeout) : TimeValNanos::infinit, readyFlagsBuffer, readyFlagsSize); }
+    void        WaitTimeout_trw(KMutex& lock, TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        PERROR_ERRORCODE_THROW_ON_FAIL(WaitTimeout(lock, timeout, readyFlagsBuffer, readyFlagsSize));
+    }
+    PErrorCode  WaitTimeout(KMutex& lock, TimeValNanos timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return Wait(lock, timeout.IsInfinit() ? TimeValNanos::infinit : kget_monotonic_time() + timeout, readyFlagsBuffer, readyFlagsSize);
+    }
 
-    void        WaitDeadline_trw(KMutex& lock, TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { PERROR_ERRORCODE_THROW_ON_FAIL(Wait(&lock, deadline, readyFlagsBuffer, readyFlagsSize)); }
-    PErrorCode  WaitDeadline(KMutex& lock, TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0) { return Wait(&lock, deadline, readyFlagsBuffer, readyFlagsSize); }
+    void        WaitDeadline_trw(KMutex& lock, TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        PERROR_ERRORCODE_THROW_ON_FAIL(WaitDeadline(lock, deadline, readyFlagsBuffer, readyFlagsSize));
+    }
+    PErrorCode  WaitDeadline(KMutex& lock, TimeValNanos deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0)
+    {
+        return Wait(lock, deadline, readyFlagsBuffer, readyFlagsSize);
+    }
+
+    void WaitUser_trw(uint32_t* mutexWord, TimeValNanos deadline, void* readyFlagsBuffer, size_t readyFlagsSize)
+    {
+        PERROR_ERRORCODE_THROW_ON_FAIL(Wait(KWaitMutex(mutexWord), deadline, readyFlagsBuffer, readyFlagsSize));
+    }
 
 private:
-    void AddObjectInternal_trw(KWaitableObject* object, ObjectWaitMode waitMode);
-    void RemoveObjectInternal_trw(KWaitableObject* object, ObjectWaitMode waitMode);
-    void ClearInternal_trw();
-    void WaitForBlockedThread_trw(TimeValNanos deadline = TimeValNanos::infinit);
-    PErrorCode Wait(KMutex* lock, TimeValNanos deadline, void* readyFlagsBuffer, size_t readyFlagsSize) noexcept;
+    void        AddObjectInternal_trw(KWaitableObject* object, ObjectWaitMode waitMode);
+    void        RemoveObjectInternal_trw(KWaitableObject* object, ObjectWaitMode waitMode);
+    void        ClearInternal_trw();
+    void        WaitForBlockedThread_trw(TimeValNanos deadline = TimeValNanos::infinit);
+    PErrorCode  Wait(KWaitMutex lock, TimeValNanos deadline, void* readyFlagsBuffer, size_t readyFlagsSize) noexcept;
 
     KMutex m_Mutex;
 
@@ -84,8 +125,18 @@ void        kobject_wait_group_remove_object_trw(handle_id handle, handle_id obj
 void        kobject_wait_group_add_file_trw(handle_id handle, int fileHandle, ObjectWaitMode waitMode = ObjectWaitMode::Read);
 void        kobject_wait_group_remove_file_trw(handle_id handle, int fileHandle, ObjectWaitMode waitMode = ObjectWaitMode::Read);
 void        kobject_wait_group_clear_trw(handle_id handle);
-void        kobject_wait_group_wait_trw(handle_id handle, handle_id mutexHandle, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0);
-void        kobject_wait_group_wait_timeout_ns_trw(handle_id handle, handle_id mutexHandle, bigtime_t timeout, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0);
-void        kobject_wait_group_wait_deadline_ns_trw(handle_id handle, handle_id mutexHandle, bigtime_t deadline, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0);
+void        kobject_wait_group_wait_trw(handle_id handle, uint32_t* mutexWord, void* readyFlagsBuffer = nullptr, size_t readyFlagsSize = 0);
+void        kobject_wait_group_wait_timeout_ns_trw(
+    handle_id handle,
+    uint32_t* mutexWord,
+    bigtime_t timeout,
+    void* readyFlagsBuffer = nullptr,
+    size_t readyFlagsSize = 0);
+void        kobject_wait_group_wait_deadline_ns_trw(
+    handle_id handle,
+    uint32_t* mutexWord,
+    bigtime_t deadline,
+    void* readyFlagsBuffer = nullptr,
+    size_t readyFlagsSize = 0);
 
 } // namespace

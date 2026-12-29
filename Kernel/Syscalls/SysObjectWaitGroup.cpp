@@ -86,31 +86,31 @@ PErrorCode sys_object_wait_group_clear(handle_id handle)
     PERROR_CATCH_RET_CODE;
 }
 
-PErrorCode sys_object_wait_group_wait(handle_id handle, handle_id mutexHandle, void* readyFlagsBuffer, size_t readyFlagsSize)
+PErrorCode sys_object_wait_group_wait(handle_id handle, uint32_t* mutexWord, void* readyFlagsBuffer, size_t readyFlagsSize)
 {
     try
     {
-        kobject_wait_group_wait_trw(handle, mutexHandle, readyFlagsBuffer, readyFlagsSize);
+        kobject_wait_group_wait_trw(handle, mutexWord, readyFlagsBuffer, readyFlagsSize);
         return PErrorCode::Success;
     }
     PERROR_CATCH_RET_CODE;
 }
 
-PErrorCode sys_object_wait_group_wait_timeout_ns(handle_id handle, handle_id mutexHandle, bigtime_t timeout, void* readyFlagsBuffer, size_t readyFlagsSize)
+PErrorCode sys_object_wait_group_wait_timeout_ns(handle_id handle, uint32_t* mutexWord, bigtime_t timeout, void* readyFlagsBuffer, size_t readyFlagsSize)
 {
     try
     {
-        kobject_wait_group_wait_timeout_ns_trw(handle, mutexHandle, timeout, readyFlagsBuffer, readyFlagsSize);
+        kobject_wait_group_wait_timeout_ns_trw(handle, mutexWord, timeout, readyFlagsBuffer, readyFlagsSize);
         return PErrorCode::Success;
     }
     PERROR_CATCH_RET_CODE;
 }
 
-PErrorCode sys_object_wait_group_wait_deadline_ns(handle_id handle, handle_id mutexHandle, bigtime_t deadline, void* readyFlagsBuffer, size_t readyFlagsSize)
+PErrorCode sys_object_wait_group_wait_deadline_ns(handle_id handle, uint32_t* mutexWord, bigtime_t deadline, void* readyFlagsBuffer, size_t readyFlagsSize)
 {
     try
     {
-        kobject_wait_group_wait_deadline_ns_trw(handle, mutexHandle, deadline, readyFlagsBuffer, readyFlagsSize);
+        kobject_wait_group_wait_deadline_ns_trw(handle, mutexWord, deadline, readyFlagsBuffer, readyFlagsSize);
         return PErrorCode::Success;
     }
     PERROR_CATCH_RET_CODE;

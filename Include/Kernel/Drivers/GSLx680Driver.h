@@ -143,8 +143,8 @@ private:
     bool VerifyFirmware();
     bool CheckStatus();
 
-    static IRQResult IRQHandler(IRQn_Type irq, void* userData) { return static_cast<GSLx680Driver*>(userData)->HandleIRQ(); }
-    IRQResult HandleIRQ();
+    static IRQResult    IRQHandler(IRQn_Type irq, void* userData);
+    IRQResult           HandleIRQ();
 
     DigitalPin   m_PinShutdown;
     DigitalPin   m_PinIRQ;

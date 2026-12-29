@@ -232,7 +232,7 @@ void KProcess::ThreadStopped()
             m_State = KProcessState::Stopped;
             if (m_Parent != nullptr)
             {
-                m_Parent->m_ChildrenCondition.Wakeup(1);
+                m_Parent->m_ChildrenCondition.WakeupOne();
 
                 const sigaction_t& parentSigaction = m_Parent->GetSignalHandler(SIGCHLD - 1);
                 if ((parentSigaction.sa_flags & SA_NOCLDSTOP) == 0) {
@@ -258,7 +258,7 @@ void KProcess::ThreadContinued()
             m_State = KProcessState::Continued;
             if (m_Parent != nullptr)
             {
-                m_Parent->m_ChildrenCondition.Wakeup(1);
+                m_Parent->m_ChildrenCondition.WakeupOne();
                 const sigaction_t& parentSigaction = m_Parent->GetSignalHandler(SIGCHLD - 1);
                 if ((parentSigaction.sa_flags & SA_NOCLDSTOP) == 0) {
                     m_Parent->Kill(SIGCHLD);
@@ -811,7 +811,7 @@ void KProcess::HandleExit()
 
     if (m_Parent != nullptr)
     {
-        m_Parent->m_ChildrenCondition.Wakeup(1);
+        m_Parent->m_ChildrenCondition.WakeupOne();
 #ifdef PADOS_MODULE_POSIX_SIGNALS
         kkill_pl(m_Parent->m_PID, SIGCHLD);
 #endif

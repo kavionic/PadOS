@@ -15,6 +15,7 @@
 
 #include <Ptr/Ptr.h>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <Utils/Utils.h>
 #include <Kernel/IRQDispatcher.h>
 #include <Kernel/VFS/KFSVolume.h>
@@ -493,7 +494,7 @@ void SPIDriverInode::StartTransaction(const SPITransaction& transaction)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult SPIDriverInode::SPIIRQCallback(IRQn_Type irq, void* userData)
+ITCMC IRQResult SPIDriverInode::SPIIRQCallback(IRQn_Type irq, void* userData)
 {
     return static_cast<SPIDriverInode*>(userData)->HandleSPIIRQ();
 }
@@ -502,7 +503,7 @@ IRQResult SPIDriverInode::SPIIRQCallback(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult SPIDriverInode::HandleSPIIRQ()
+ITCMC IRQResult SPIDriverInode::HandleSPIIRQ()
 {
     if ((m_Port->SR & m_Port->IER) == 0) {
         return IRQResult::UNHANDLED;

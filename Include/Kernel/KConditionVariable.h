@@ -8,7 +8,8 @@
 
 #pragma once
 
-#include "KNamedObject.h"
+#include <Kernel/KNamedObject.h>
+#include <Kernel/KWaitMutex.h>
 
 namespace kernel
 {
@@ -24,20 +25,20 @@ public:
     KConditionVariable(const char* name, clockid_t clockID = CLOCK_MONOTONIC);
     ~KConditionVariable();
     
-    PErrorCode Wait() { return WaitInternal(nullptr, false); }
-    PErrorCode WaitTimeout(TimeValNanos timeout) { return WaitTimeoutInternal(nullptr, false, timeout); }
-    PErrorCode WaitDeadline(TimeValNanos deadline) { return WaitDeadlineInternal(nullptr, false, m_ClockID, deadline); }
-    PErrorCode WaitClock(clockid_t clockID, TimeValNanos deadline) { return WaitDeadlineInternal(nullptr, false, clockID, deadline); }
+    PErrorCode  Wait() { return WaitInternal({}, false); }
+    PErrorCode  WaitTimeout(TimeValNanos timeout) { return WaitTimeoutInternal({}, false, timeout); }
+    PErrorCode  WaitDeadline(TimeValNanos deadline) { return WaitDeadlineInternal({}, false, m_ClockID, deadline); }
+    PErrorCode  WaitClock(clockid_t clockID, TimeValNanos deadline) { return WaitDeadlineInternal({}, false, clockID, deadline); }
 
-    PErrorCode Wait(KMutex& lock) { return WaitInternal(&lock, false); }
-    PErrorCode WaitTimeout(KMutex& lock, TimeValNanos timeout) { return WaitTimeoutInternal(&lock, false, timeout); }
-    PErrorCode WaitDeadline(KMutex& lock, TimeValNanos deadline) { return WaitDeadlineInternal(&lock, false, m_ClockID, deadline); }
-    PErrorCode WaitClock(KMutex& lock, clockid_t clockID, TimeValNanos deadline) { return WaitDeadlineInternal(&lock, false, clockID, deadline); }
+    PErrorCode  Wait(KMutex& lock) { return WaitInternal(lock, false); }
+    PErrorCode  WaitTimeout(KMutex& lock, TimeValNanos timeout) { return WaitTimeoutInternal(lock, false, timeout); }
+    PErrorCode  WaitDeadline(KMutex& lock, TimeValNanos deadline) { return WaitDeadlineInternal(lock, false, m_ClockID, deadline); }
+    PErrorCode  WaitClock(KMutex& lock, clockid_t clockID, TimeValNanos deadline) { return WaitDeadlineInternal(lock, false, clockID, deadline); }
 
-    PErrorCode WaitCancelable(KMutex& lock) { return WaitInternal(&lock, true); }
-    PErrorCode WaitTimeoutCancelable(KMutex& lock, TimeValNanos timeout) { return WaitTimeoutInternal(&lock, true, timeout); }
-    PErrorCode WaitDeadlineCancelable(KMutex& lock, TimeValNanos deadline) { return WaitDeadlineInternal(&lock, true, m_ClockID, deadline); }
-    PErrorCode WaitClockCancelable(KMutex& lock, clockid_t clockID, TimeValNanos deadline) { return WaitDeadlineInternal(&lock, true, clockID, deadline); }
+    PErrorCode  WaitCancelable(KWaitMutex lock) { return WaitInternal(lock, true); }
+    PErrorCode  WaitTimeoutCancelable(KWaitMutex lock, TimeValNanos timeout) { return WaitTimeoutInternal(lock, true, timeout); }
+    PErrorCode  WaitDeadlineCancelable(KWaitMutex lock, TimeValNanos deadline) { return WaitDeadlineInternal(lock, true, m_ClockID, deadline); }
+    PErrorCode  WaitClockCancelable(KWaitMutex lock, clockid_t clockID, TimeValNanos deadline) { return WaitDeadlineInternal(lock, true, clockID, deadline); }
 
     PErrorCode IRQWait();
     PErrorCode IRQWaitTimeout(TimeValNanos timeout);
@@ -53,14 +54,15 @@ public:
     PErrorCode IRQWaitDeadline(KIRQGuard& irqGuard, TimeValNanos deadline);
     PErrorCode IRQWaitClock(KIRQGuard& irqGuard, clockid_t clockID, TimeValNanos deadline);
 
-    PErrorCode Wakeup(int threadCount);
-    inline PErrorCode WakeupAll() { return Wakeup(0); }
+    PErrorCode  WakeupOne() { return Wakeup(1); }
+    PErrorCode  WakeupAll() { return Wakeup(0); }
 
 private:
-    PErrorCode WaitInternal(KMutex* lock, bool cancelable);
-    PErrorCode WaitTimeoutInternal(KMutex* lock, bool cancelable, TimeValNanos timeout);
-    PErrorCode WaitDeadlineInternal(KMutex* lock, bool cancelable, clockid_t clockID, TimeValNanos deadline);
-    PErrorCode IRQWaitDeadlineInternal(KIRQGuard* irqGuard, clockid_t clockID, TimeValNanos deadline);
+    PErrorCode  WaitInternal(KWaitMutex lock, bool cancelable, TimeValNanos deadline = TimeValNanos::infinit);
+    PErrorCode  WaitTimeoutInternal(KWaitMutex lock, bool cancelable, TimeValNanos timeout);
+    PErrorCode  WaitDeadlineInternal(KWaitMutex lock, bool cancelable, clockid_t clockID, TimeValNanos deadline);
+    PErrorCode  Wakeup(int threadCount);
+    PErrorCode  IRQWaitDeadlineInternal(KIRQGuard* irqGuard, clockid_t clockID, TimeValNanos deadline);
 
     clockid_t m_ClockID = CLOCK_MONOTONIC;
 

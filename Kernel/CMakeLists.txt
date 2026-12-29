@@ -40,6 +40,7 @@ target_sources(PadOS_Kernel PRIVATE
 	KThreadCB.cpp
 	KTime.cpp
 	KWaitableObject.cpp
+	KWaitMutex.cpp
 	Misc.cpp
 	Scheduler.cpp
 	SpinTimer.cpp
@@ -51,6 +52,7 @@ target_sources(PadOS_Kernel_Unconditional PRIVATE KDebugger.cpp)
 target_link_options(PadOS_Kernel_Unconditional INTERFACE "LINKER:--undefined=_kernel_debugger_info")
 
 target_sources(PadOS_KernelExt PRIVATE
+	KAddressWait.cpp
 	KPIDNode.cpp
 	KProcess.cpp
 	KProcessGroup.cpp

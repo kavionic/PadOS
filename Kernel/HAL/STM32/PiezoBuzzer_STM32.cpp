@@ -12,6 +12,7 @@
 #include <Kernel/HAL/PeripheralMapping.h>
 #include <Kernel/HAL/STM32/PiezoBuzzer_STM32.h>
 #include <Kernel/IRQDispatcher.h>
+#include <System/Sections.h>
 #include <Utils/Utils.h>
 
 namespace kernel
@@ -97,7 +98,7 @@ void PiezoBuzzer_STM32::Beep(float time)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult PiezoBuzzer_STM32::IRQCallback(IRQn_Type irq, void* userData)
+ITCMC IRQResult PiezoBuzzer_STM32::IRQCallback(IRQn_Type irq, void* userData)
 {
     return static_cast<PiezoBuzzer_STM32*>(userData)->HandleIRQ();
 }
@@ -106,7 +107,7 @@ IRQResult PiezoBuzzer_STM32::IRQCallback(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult PiezoBuzzer_STM32::HandleIRQ()
+ITCMC IRQResult PiezoBuzzer_STM32::HandleIRQ()
 {
     if (m_Timer->SR & TIM_SR_UIF)
     {

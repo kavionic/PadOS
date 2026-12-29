@@ -21,6 +21,7 @@
 #include <Kernel/HAL/PeripheralMapping.h>
 #include <DeviceControl/WS2812B.h>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <Utils/Utils.h>
 #include <GUI/Color.h>
 
@@ -229,7 +230,7 @@ void WS2812BDriverInode::ReadStat(Ptr<KFSVolume> volume, Ptr<KInode> inode, stru
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult WS2812BDriverInode::IRQCallbackSend(IRQn_Type irq, void* userData)
+ITCMC IRQResult WS2812BDriverInode::IRQCallbackSend(IRQn_Type irq, void* userData)
 {
     return static_cast<WS2812BDriverInode*>(userData)->HandleIRQ();
 }
@@ -238,7 +239,7 @@ IRQResult WS2812BDriverInode::IRQCallbackSend(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult WS2812BDriverInode::HandleIRQ()
+ITCMC IRQResult WS2812BDriverInode::HandleIRQ()
 {
 	if (dma_get_interrupt_flags(m_SendDMAChannel) & DMA_LISR_TCIF0)
 	{

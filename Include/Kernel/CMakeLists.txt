@@ -8,6 +8,7 @@
 target_sources(PadOS_Kernel PRIVATE 
 	IRQDispatcher.h
 	KAddressValidation.h
+	KAddressWait.h
 	KCapabilities.h
 	KConditionVariable.h
 	Kernel.h
@@ -36,6 +37,7 @@ target_sources(PadOS_Kernel PRIVATE
 	KTime.h
 	KUserspaceService.h
 	KWaitableObject.h
+	KWaitMutex.h
 	Misc.h
 	Scheduler.h
 	SpinTimer.h

@@ -11,6 +11,7 @@
 #include <cmath>
 
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <Math/Acceleration.h>
 #include <Kernel/SpinTimer.h>
 #include <Kernel/Drivers/MultiMotorController/StepperDriver.h>
@@ -438,7 +439,7 @@ void StepperDriver::StartStopTimer(bool doRun)
         if (IsInterruptFlagged() && m_IsRunning) {
             CompleteStep(false);
         }
-        m_QueueCondition.Wakeup(0);
+        m_QueueCondition.WakeupAll();
     }
     if (doRun != m_IsRunning)
     {
@@ -456,7 +457,7 @@ void StepperDriver::StartStopTimer(bool doRun)
             m_IsRunning = false;
         }
         ++m_MotionRevision;
-        m_RunningCondition.Wakeup(0);
+        m_RunningCondition.WakeupAll();
     }
 }
 
@@ -473,7 +474,7 @@ void StepperDriver::ClearMotion()
     m_MotionQueueInPos = 0;
     m_HasTimerPhase = false;
     ++m_MotionRevision;
-    m_QueueCondition.Wakeup(0);
+    m_QueueCondition.WakeupAll();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -638,9 +639,9 @@ bool StepperDriver::ReplaceMotion(const MotionSnapshot& snapshot, const StepperM
         m_HasTimerPhase = false;
     }
     ++m_MotionRevision;
-    m_QueueCondition.Wakeup(0);
+    m_QueueCondition.WakeupAll();
     if (wasRunning != m_IsRunning) {
-        m_RunningCondition.Wakeup(0);
+        m_RunningCondition.WakeupAll();
     }
     return true;
 }
@@ -804,7 +805,7 @@ void StepperDriver::UpdateLookahead(const StepperMotionNode& node, MotionPhase p
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void StepperDriver::CompleteStep(bool prepareNext)
+ITCMC void StepperDriver::CompleteStep(bool prepareNext)
 {
     m_Position += m_StepDirection ? 1 : -1;
     ++m_MotionRevision;
@@ -822,7 +823,7 @@ void StepperDriver::CompleteStep(bool prepareNext)
         UpdateMotionAfterStep(node, prepareNext);
     }
     if (m_IsRunning && m_WakeupOnFullStep && (m_Position & 0x0f) == 0) {
-        m_RunningCondition.Wakeup(0);
+        m_RunningCondition.WakeupAll();
     }
 }
 
@@ -830,7 +831,7 @@ void StepperDriver::CompleteStep(bool prepareNext)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void StepperDriver::UpdateMotionAfterStep(StepperMotionNode& node, bool prepareNext)
+ITCMC void StepperDriver::UpdateMotionAfterStep(StepperMotionNode& node, bool prepareNext)
 {
     m_CruiseIntervalReady = false;
     m_ActiveInterval = m_PreloadedInterval;
@@ -874,13 +875,13 @@ void StepperDriver::UpdateMotionAfterStep(StepperMotionNode& node, bool prepareN
         const uint32_t remainingNodes = m_MotionQueueCurrentCount - 1;
         m_MotionQueueCurrentNode = nextIndex;
         m_MotionQueueCurrentCount = remainingNodes;
-        m_QueueCondition.Wakeup(0);
+        m_QueueCondition.WakeupAll();
         if (remainingNodes == 0)
         {
             m_TimerChannel->CR1 &= ~TIM_CR1_CEN_Msk;
             m_IsRunning = false;
             m_HasTimerPhase = false;
-            m_RunningCondition.Wakeup(0);
+            m_RunningCondition.WakeupAll();
             return;
         }
         currentNode = &m_MotionQueue[nextIndex];
@@ -946,7 +947,7 @@ bool StepperDriver::IsMotionEmpty(const StepperMotionNode& node)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool StepperDriver::IsInterruptFlagged() const
+ITCMC bool StepperDriver::IsInterruptFlagged() const
 {
     const bool flagged = (m_TimerChannel->SR & TIM_SR_UIF_Msk) != 0;
     if (flagged) {
@@ -959,7 +960,7 @@ bool StepperDriver::IsInterruptFlagged() const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult StepperDriver::IRQCallback(IRQn_Type irq, void* userData)
+ITCMC IRQResult StepperDriver::IRQCallback(IRQn_Type irq, void* userData)
 {
     return static_cast<StepperDriver*>(userData)->HandleIRQ();
 }
@@ -968,7 +969,7 @@ IRQResult StepperDriver::IRQCallback(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult StepperDriver::HandleIRQ()
+ITCMC IRQResult StepperDriver::HandleIRQ()
 {
     if (!IsInterruptFlagged()) {
         return IRQResult::UNHANDLED;

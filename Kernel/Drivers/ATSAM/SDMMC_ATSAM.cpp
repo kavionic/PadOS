@@ -126,7 +126,7 @@ IRQResult SDMMCDriver::HandleIRQ()
 			HSMCI->HSMCI_IDR = ~0;
 			m_IOError = EIO;
 			kprintf("ERROR: SDMMCDriver::HandleIRQ() error: %s\n", GetStatusFlagNames(status).c_str());
-			m_IOCondition.Wakeup(0);
+            m_IOCondition.WakeupAll();
 			return IRQResult::HANDLED;
 		}
 		if (status & HSMCI_SR_RXRDY_Msk)
@@ -136,7 +136,7 @@ IRQResult SDMMCDriver::HandleIRQ()
 				HSMCI->HSMCI_IDR = ~0;
 				m_IOError = EIO;
 				kprintf("ERROR: SDMMCDriver::HandleIRQ() to many bytes received: %s\n", GetStatusFlagNames(status).c_str());
-				m_IOCondition.Wakeup(0);
+                m_IOCondition.WakeupAll();
 				return IRQResult::HANDLED;
 			}
 			if (HSMCI->HSMCI_MR & HSMCI_MR_FBYTE_Msk)
@@ -164,7 +164,7 @@ IRQResult SDMMCDriver::HandleIRQ()
 		if (status & eventFlags) {
 			HSMCI->HSMCI_IDR = ~0;
 			m_IOError = 0;
-			m_IOCondition.Wakeup(0);
+            m_IOCondition.WakeupAll();
 		}
 		break;
 	}

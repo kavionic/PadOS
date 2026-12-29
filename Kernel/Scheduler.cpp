@@ -36,6 +36,7 @@
 #include <Kernel/Syscalls.h>
 #include <Kernel/KLogging.h>
 #include <System/AppDefinition.h>
+#include <System/Sections.h>
 #include <Ptr/NoPtr.h>
 
 
@@ -95,7 +96,7 @@ void check_stack_overflow()
 ///////////////////////////////////////////////////////////////////////////////
 
 #if defined(PADOS_MODULE_GPROF_SAMPLING) && !defined(PADOS_GPROF_HW_TIMER)
-extern "C" __attribute__((used, no_instrument_function)) void SysTick_HandlerImpl(const KExceptionStackFrame* exceptionFrame)
+extern "C" ITCMC __attribute__((used, no_instrument_function)) void SysTick_HandlerImpl(const KExceptionStackFrame* exceptionFrame)
 {
     Kernel::ResetWatchdog();
     CRITICAL_SCOPE(CRITICAL_IRQ);
@@ -110,7 +111,7 @@ extern "C" __attribute__((used, no_instrument_function)) void SysTick_HandlerImp
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-extern "C" __attribute__((naked, no_instrument_function)) void SysTick_Handler()
+extern "C" ITCMC __attribute__((naked, no_instrument_function)) void SysTick_Handler()
 {
     __asm volatile
     (
@@ -124,7 +125,7 @@ extern "C" __attribute__((naked, no_instrument_function)) void SysTick_Handler()
     );
 }
 #else
-extern "C" void SysTick_Handler()
+extern "C" ITCMC void SysTick_Handler()
 {
     Kernel::ResetWatchdog();
     CRITICAL_SCOPE(CRITICAL_IRQ);
@@ -139,7 +140,7 @@ extern "C" void SysTick_Handler()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void add_thread_to_ready_list(KThreadCB* thread)
+ITCMC void add_thread_to_ready_list(KThreadCB* thread)
 {
     kassert(KSchedulerLock::IsLocked());
 
@@ -210,7 +211,7 @@ namespace
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-extern "C" uint32_t select_thread(uint32_t * currentStack, uint32_t controlReg)
+extern "C" ITCMC uint32_t select_thread(uint32_t * currentStack, uint32_t controlReg)
 {
     {
         KSchedulerLock slock;
@@ -298,7 +299,7 @@ extern "C" void switch_context()
 ///////////////////////////////////////////////////////////////////////////////
 
 #if defined(STM32H7)
-extern "C" __attribute__((naked, no_instrument_function)) void PendSV_Handler(void)
+extern "C" ITCMC __attribute__((naked, no_instrument_function)) void PendSV_Handler(void)
 {
     __asm volatile
     (
@@ -374,7 +375,7 @@ bool wakeup_wait_queue(KThreadWaitList* queue, void* returnValue, int maxCount) 
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-static void wakeup_sleeping_threads()
+static ITCMC void wakeup_sleeping_threads()
 {
     TimeValNanos curTime = TimeValNanos::FromNanoseconds(Kernel::s_SystemTimeNS);
 

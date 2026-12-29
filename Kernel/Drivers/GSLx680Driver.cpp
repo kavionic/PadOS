@@ -21,6 +21,7 @@
 #include <Kernel/UserInput/UserInputManager.h>
 #include <DeviceControl/I2C.h>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <Utils/Utils.h>
 #include <GUI/GUIEvent.h>
 
@@ -456,11 +457,16 @@ bool GSLx680Driver::CheckStatus()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult GSLx680Driver::HandleIRQ()
+ITCMC IRQResult GSLx680Driver::IRQHandler(IRQn_Type irq, void* userData)
+{
+    return static_cast<GSLx680Driver*>(userData)->HandleIRQ();
+}
+
+ITCMC IRQResult GSLx680Driver::HandleIRQ()
 {
 	if (m_PinIRQ.GetAndClearInterruptStatus())
 	{
-		m_EventCondition.Wakeup(1);
+        m_EventCondition.WakeupOne();
 		return IRQResult::HANDLED;
 	}
 	return IRQResult::UNHANDLED;

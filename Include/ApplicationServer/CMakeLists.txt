@@ -17,6 +17,8 @@ target_sources(PadOS_ApplicationServer PRIVATE
 	KeyboardManager.h
 	KeyboardProtocol.h
 	ServerBitmap.h
+	ViewID.h
+	ViewIDAllocator.h
 )
 
 target_sources(PadOS_System PRIVATE

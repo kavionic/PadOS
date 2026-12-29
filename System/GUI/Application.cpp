@@ -63,6 +63,8 @@ PApplication::PApplication(const PString& name, GUIStyleMode styleMode) : PLoope
         m_ActiveGUIStyle = {DEFAULT_GUI_STYLE_NAME, DEFAULT_GUI_STYLE_VARIANT};
     }
 
+    RegisterServerHandler<ASViewCreationFailed>(this, &PApplication::HandleViewCreationFailed);
+    RegisterServerHandler<ASViewIDBarrierReached>(this, &PApplication::HandleViewIDBarrierReached);
     RegisterServerHandler<ASPaintView>(this, &PApplication::HandlePaint);
     RegisterServerHandler<ASViewFrameChanged>(this, &PApplication::HandleViewFrameChanged);
     RegisterServerHandler<ASViewScreenPositionChanged>(this, &PApplication::HandleViewScreenPositionChanged);
@@ -81,7 +83,6 @@ PApplication::PApplication(const PString& name, GUIStyleMode styleMode) : PLoope
     m_ReplyDispatcher.AddHandler<ASRegisterApplicationReply>(this, &PApplication::HandleRegistrationReply);
     m_ReplyDispatcher.AddHandler<ASRegisterWindowManagerReply>(this, &PApplication::HandleEmptyReply);
     m_ReplyDispatcher.AddHandler<ASSyncReply>(this, &PApplication::HandleEmptyReply);
-    m_ReplyDispatcher.AddHandler<ASCreateViewReply>(this, &PApplication::HandleReply<MsgCreateViewReply>);
     m_ReplyDispatcher.AddHandler<ASCreateBitmapReply>(this, &PApplication::HandleReply<MsgCreateBitmapReply>);
     m_ReplyDispatcher.AddHandler<ASLoadBitmapReply>(this, &PApplication::HandleReply<MsgLoadBitmapReply>);
     m_ReplyDispatcher.AddHandler<ASGetFontFamiliesReply>(this, &PApplication::HandleFontFamiliesReply);
@@ -115,6 +116,8 @@ PApplication::~PApplication()
         m_GUIStyle = nullptr;
         m_StandardBrushes.fill(PBrush::zero);
         m_NamedBrushes.clear();
+        m_StandardFonts.fill(nullptr);
+
         if (m_ServerHandle != INVALID_HANDLE)
         {
             Flush();
@@ -219,10 +222,7 @@ bool PApplication::AddView(Ptr<PView> view, PViewDockType dockType, size_t index
     PScopeFail removeRootOnFailure([this, &view]() { std::erase(m_RootViews, view); });
     view->HandlePreAttachToScreen(this);
 
-    Ptr<PView>   parent       = view->GetParent();
-    handler_id  parentHandle = view->GetParentServerHandle();
-
-    CreateServerView(view, parentHandle, dockType, index);
+    CreateServerView(view, INVALID_HANDLE, dockType, index);
 
     for (Ptr<PView> child : view->m_ChildrenList) {
         AddChildView(view, ptr_static_cast<PView>(child));
@@ -240,10 +240,10 @@ bool PApplication::AddChildView(Ptr<PView> parent, Ptr<PView> view, size_t index
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
-    handler_id parentHandle = view->GetParentServerHandle();
+    view->m_ServerCreationFailed = parent->m_ServerCreationFailed;
 
-    if (view->HasFlags(PViewFlag::WillDraw)) {
-        CreateServerView(view, parentHandle, PViewDockType::ChildView, index);
+    if (!view->m_ServerCreationFailed && view->HasFlags(PViewFlag::WillDraw)) {
+        CreateServerView(view, view->GetParentServerHandle(), PViewDockType::ChildView, index);
     }
     for (Ptr<PView> child : view->m_ChildrenList) {
         AddChildView(view, ptr_static_cast<PView>(child));
@@ -264,12 +264,14 @@ bool PApplication::RemoveView(Ptr<PView> view)
     const PGUIStyle* previousStyle = view->GetStyle();
     InvalidatePointerPaths();
 
-    const handle_id serverHandle = view->m_ServerHandle;
-    DetachView(view, serverHandle != INVALID_HANDLE);
-    // The server releases a bitmap's structural root with the bitmap.
-    if (serverHandle != INVALID_HANDLE && !view->m_IsBitmapRoot && !view->HasFlags(PViewFlag::Eavesdropper)) {
-        Post<ASDeleteView>(serverHandle);
+    const PViewID id = view->m_ServerHandle;
+
+    // A single delete covers the server subtree. Queue it before making any
+    // descendant slot available for another attachment.
+    if (id != INVALID_HANDLE && !view->m_IsBitmapRoot && !view->HasFlags(PViewFlag::Eavesdropper)) {
+        Post<ASDeleteView>(id);
     }
+    DetachView(view, id != INVALID_HANDLE);
     view->HandleDetachedFromScreen();
     if (view->GetLooper() != nullptr) {
         RemoveHandler(view);
@@ -301,11 +303,11 @@ bool PApplication::RemoveView(Ptr<PView> view)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-Ptr<PView> PApplication::FindView(handler_id handle)
+Ptr<PView> PApplication::FindView(PViewID id) const
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
-    return ptr_static_cast<PView>(FindHandler(handle));
+    return ptr_tmp_cast(m_ViewIDs.Find(id));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -316,7 +318,7 @@ void PApplication::SetKeyboardFocus(Ptr<PView> view, bool focus, bool notifyServ
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
-    if ((!focus && view != m_KeyboardFocusView) || (focus && view != nullptr && view->GetRoot()->m_IsBitmapRoot)) {
+    if ((!focus && view != m_KeyboardFocusView) || (focus && view != nullptr && (view->m_ServerCreationFailed || view->GetRoot()->m_IsBitmapRoot))) {
         return;
     }
 
@@ -514,27 +516,40 @@ bool PApplication::CreateBitmap(
     assert(!IsRunning() || GetMutex().IsLocked());
     try
     {
+        Ptr<PView>  root;
+        PViewID     rootID = INVALID_HANDLE;
+
+        if ((flags & PBitmap::ACCEPT_VIEWS) != 0)
+        {
+            root = ptr_new<PView>("::bitmap::", PViewFlag::WillDraw);
+            root->SetFrame(PRect(0.0f, 0.0f, float(width), float(height)));
+            root->m_IsBitmapRoot = true;
+            root->SetHitMode(PViewHitMode::IgnoreRecursive);
+            rootID = m_ViewIDs.Allocate(ptr_raw_pointer_cast(root));
+        }
+        PScopeExit releaseID([this, rootID]()
+        {
+            if (rootID != INVALID_HANDLE) {
+                m_ViewIDs.Release(rootID);
+            }
+        });
+
         SendImmediate<ASCreateBitmap>(
             width,
             height,
             colorSpace,
             (flags & PBitmap::CUSTOM_FRAMEBUFFER) ? inOutFramebuffer : nullptr,
             (flags & PBitmap::CUSTOM_FRAMEBUFFER) ? inOutBytesPerRow : 0,
-            flags);
+            flags,
+            rootID);
         MsgCreateBitmapReply reply;
         ReceiveReply(ASCreateBitmapReply::HandlerID, &reply);
         if (reply.m_BitmapHandle == INVALID_HANDLE) {
             return false;
         }
-        if (reply.m_RootViewHandle != INVALID_HANDLE)
+        if (root != nullptr)
         {
             PScopeFail releaseBitmap([this, &reply]() { DeleteBitmap(reply.m_BitmapHandle); });
-            Ptr<PView> root = ptr_new<PView>("::bitmap::", PViewFlag::WillDraw);
-            root->SetFrame(PRect(0.0f, 0.0f, float(width), float(height)));
-            root->m_IsBitmapRoot = true;
-            root->SetHitMode(PViewHitMode::IgnoreRecursive);
-
-            // The server already created this structural root with the bitmap.
             m_RootViews.push_back(root);
             PScopeFail detachRoot([this, &root]()
             {
@@ -547,8 +562,9 @@ bool PApplication::CreateBitmap(
             if (root->GetLooper() == nullptr) {
                 PERROR_THROW_CODE(PErrorCode::NOMEM);
             }
-            root->SetServerHandle(reply.m_RootViewHandle);
+            root->SetServerHandle(rootID);
             root->HandleAttachedToScreen(this);
+            releaseID.release();
             detachRoot.release();
             outRootView = std::move(root);
         }
@@ -660,6 +676,31 @@ void PApplication::DeleteImage(PImageID imageID)
     }
     m_AllocatedImageIDs.erase(imageID);
 }
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+Ptr<const PFont> PApplication::GetStandardFont(PFontID font)
+{
+    assert(!IsRunning() || GetMutex().IsLocked());
+
+    const size_t index = std::to_underlying(font);
+
+    if (index >= m_StandardFonts.size()) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    Ptr<const PFont>& standardFont = m_StandardFonts[index];
+
+    if (standardFont == nullptr) {
+        standardFont = ptr_new<PFont>(font, this);
+    }
+    return standardFont;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
 std::vector<PFontFamilyInfo> PApplication::GetFontFamilies()
 {
@@ -811,7 +852,6 @@ void PApplication::LayoutViews()
     if (m_ViewsNeedingLayout.empty() || m_ActiveLayout != nullptr) {
         return;
     }
-
     LayoutBatch batch;
 
     m_ActiveLayout = &batch;
@@ -820,6 +860,7 @@ void PApplication::LayoutViews()
 
     for (size_t pass = 0; pass < MAX_LAYOUT_PASSES && !m_ViewsNeedingLayout.empty(); ++pass)
     {
+        batch.Pass = pass + 1;
         batch.Pending.swap(m_ViewsNeedingLayout);
 
         while (!batch.Pending.empty())
@@ -830,12 +871,13 @@ void PApplication::LayoutViews()
             // Layout can detach views, cancelling both pending work and completion notifications.
             batch.Updated.insert(batch.Updated.end(), std::move(entry));
             view->m_IsLayoutPending = false;
+            batch.CurrentLevel = view->m_Level;
             view->RefreshLayout();
         }
     }
     if (!m_ViewsNeedingLayout.empty())
     {
-        const std::set<Ptr<PView>> unresolvedViews = std::exchange(m_ViewsNeedingLayout, {});
+        const LayoutQueue unresolvedViews = std::exchange(m_ViewsNeedingLayout, {});
 
         // Accept the current frames so the next InvalidateLayout() can queue these views again.
         for (const Ptr<PView>& view : unresolvedViews)
@@ -859,6 +901,9 @@ void PApplication::LayoutViews()
             unresolvedViews.size(),
             viewNames);
     }
+    // Pass zero distinguishes completion callbacks from layout passes.
+    batch.Pass = 0;
+
     while (!batch.Updated.empty())
     {
         auto entry = batch.Updated.extract(batch.Updated.begin());
@@ -874,9 +919,17 @@ void PApplication::LayoutViews()
 void PApplication::Flush()
 {
     assert(!IsRunning() || GetMutex().IsLocked());
-    if (m_FlushPending)
+    if (m_FlushPending || m_ViewIDs.NeedsBarrier())
     {
-        SendImmediate<ASFlush>();
+        if (m_ViewIDs.NeedsBarrier())
+        {
+            SendImmediate<ASFlushWithViewIDBarrier>();
+            m_ViewIDs.BeginBarrier();
+        }
+        else
+        {
+            SendImmediate<ASFlush>();
+        }
         m_FlushPending = false;
     }
 }
@@ -888,7 +941,15 @@ void PApplication::Flush()
 void PApplication::Sync()
 {
     assert(!IsRunning() || GetMutex().IsLocked());
-    SendImmediate<ASSync>();
+    if (m_ViewIDs.NeedsBarrier())
+    {
+        SendImmediate<ASSyncWithViewIDBarrier>();
+        m_ViewIDs.BeginBarrier();
+    }
+    else
+    {
+        SendImmediate<ASSync>();
+    }
     ReceiveReply(ASSyncReply::HandlerID);
     m_FlushPending = false;
 }
@@ -918,11 +979,31 @@ void PApplication::RegisterWindowManager()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PApplication::AttachWindowProxy(Ptr<PView> parent, Ptr<PView> proxy, PViewID windowID)
+{
+    parent->AddChild(proxy);
+    PScopeFail detach([this, &proxy]() { proxy->RemoveThis(); RemoveView(proxy); });
+
+    const PViewID id = m_ViewIDs.Allocate(ptr_raw_pointer_cast(proxy));
+    PScopeFail release([this, id]() { m_ViewIDs.Release(id); });
+
+    Post<ASViewAddChild>(INVALID_INDEX, parent->GetServerHandle(), windowID, id);
+    proxy->SetServerHandle(id);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
 PApplication::PointerPath::PointerPath(PView& target) : Views(target.BuildPointerEventPath())
 {
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
 bool PApplication::PointerPath::MatchesHierarchy() const
@@ -934,6 +1015,15 @@ bool PApplication::PointerPath::MatchesHierarchy() const
         }
     }
     return Views.back()->m_Parent == nullptr;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+bool PApplication::LayoutOrder::operator()(const Ptr<PView>& lhs, const Ptr<PView>& rhs) const noexcept
+{
+    return (lhs->m_Level != rhs->m_Level) ? lhs->m_Level < rhs->m_Level : lhs < rhs;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -994,21 +1084,27 @@ void PApplication::AdvanceGUIStyleNotificationCursors(const Ptr<PView>& view)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PApplication::DetachView(Ptr<PView> view, bool detachChildren)
+void PApplication::DetachView(Ptr<PView> view, bool detachChildren, bool failed)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
+    view->m_ServerCreationFailed = failed;
+
+    if (view->m_ServerHandle != INVALID_HANDLE)
+    {
+        m_ViewIDs.Release(view->m_ServerHandle);
+        view->SetServerHandle(INVALID_HANDLE);
+    }
     RemoveViewFromPointerState(view);
     if (view == m_KeyboardFocusView) {
         m_KeyboardFocusView = nullptr;
         view->OnKeyboardFocusChanged(false);
     }
-    view->SetServerHandle(INVALID_HANDLE);
     if (detachChildren)
     {
         for (Ptr<PView> child : *view)
         {
-            DetachView(child, true);
+            DetachView(child, true, failed);
         }
     }
 }
@@ -1236,9 +1332,11 @@ void PApplication::WriteServerMessage(std::span<const uint8_t> message)
     while (!remaining.empty())
     {
         const ssize_t written = writev(m_RequestDescriptor, remaining.data(), int(remaining.size()));
+
         if (written > 0)
         {
             size_t consumed = size_t(written);
+
             while (!remaining.empty() && consumed >= remaining.front().iov_len)
             {
                 consumed -= remaining.front().iov_len;
@@ -1378,32 +1476,34 @@ PFontTextMetrics PApplication::MeasureFontChunk(handle_id fontHandle, std::strin
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool PApplication::CreateServerView(Ptr<PView> view, handler_id parentHandle, PViewDockType dockType, size_t index)
+void PApplication::CreateServerView(Ptr<PView> view, PViewID parentHandle, PViewDockType dockType, size_t index)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
     if (view->GetApplication() != this) {
         PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "View belongs to another application");
     }
-    PViewFullState  state                       = view->GetFullState();
+    PViewFullState state = view->GetFullState();
+
     PRegion         separateDrawingRegion;
     PRegion         separateShapeRegion;
     bool            sendDrawingRegionSeparately = false;
     bool            sendShapeRegionSeparately   = false;
-    size_t          createMessageSize           = PAppserverInvoker<ASCreateView>::GetSize(view->GetHandle(), parentHandle, dockType, index, state);
+    size_t          createMessageSize           = PAppserverInvoker<ASCreateView>::GetSize(INVALID_HANDLE, parentHandle, dockType, index, state);
+
     if (createMessageSize > PAPPSERVER_MSG_PAYLOAD_SIZE && state.HasDrawingRegion)
     {
         separateDrawingRegion.Swap(state.DrawingRegion);
         state.HasDrawingRegion = false;
         sendDrawingRegionSeparately = true;
-        createMessageSize = PAppserverInvoker<ASCreateView>::GetSize(view->GetHandle(), parentHandle, dockType, index, state);
+        createMessageSize = PAppserverInvoker<ASCreateView>::GetSize(INVALID_HANDLE, parentHandle, dockType, index, state);
     }
     if (createMessageSize > PAPPSERVER_MSG_PAYLOAD_SIZE && state.HasShapeRegion)
     {
         separateShapeRegion.Swap(state.ShapeRegion);
         state.HasShapeRegion = false;
         sendShapeRegionSeparately = true;
-        createMessageSize = PAppserverInvoker<ASCreateView>::GetSize(view->GetHandle(), parentHandle, dockType, index, state);
+        createMessageSize = PAppserverInvoker<ASCreateView>::GetSize(INVALID_HANDLE, parentHandle, dockType, index, state);
     }
     // Check all messages before creating a view that cannot receive its state.
     if (createMessageSize > PAPPSERVER_MSG_PAYLOAD_SIZE
@@ -1413,26 +1513,49 @@ bool PApplication::CreateServerView(Ptr<PView> view, handler_id parentHandle, PV
             && PAppserverInvoker<ASViewSetShapeRegion>::GetSize(INVALID_HANDLE, true, separateShapeRegion) > PAPPSERVER_MSG_PAYLOAD_SIZE)) {
         PERROR_THROW_CODE(PErrorCode::OVERFLOW);
     }
-    MsgCreateViewReply reply;
-    try
-    {
-        SendImmediate<ASCreateView>(view->GetHandle(), parentHandle, dockType, index, state);
-        ReceiveReply(ASCreateViewReply::HandlerID, &reply);
-        view->SetServerHandle(reply.m_ViewHandle);
-        if (view->m_ServerHandle != INVALID_HANDLE)
-        {
-            if (sendDrawingRegionSeparately) {
-                Post<ASViewSetDrawRegion>(view->m_ServerHandle, true, separateDrawingRegion);
-            }
-            if (sendShapeRegionSeparately) {
-                Post<ASViewSetShapeRegion>(view->m_ServerHandle, true, separateShapeRegion);
-            }
-        }
+    const PViewID   id = m_ViewIDs.Allocate(ptr_raw_pointer_cast(view));
+    PScopeFail      release([this, id]() { m_ViewIDs.Release(id); });
+
+    Post<ASCreateView>(id, parentHandle, dockType, index, state);
+    view->SetServerHandle(id);
+    release.release();
+
+    if (sendDrawingRegionSeparately) {
+        Post<ASViewSetDrawRegion>(id, true, separateDrawingRegion);
     }
-    PERROR_CATCH_SET_ERRNO(false);
-    view->HandleScreenPositionChanged(reply.m_ScreenPosition);
+    if (sendShapeRegionSeparately) {
+        Post<ASViewSetShapeRegion>(id, true, separateShapeRegion);
+    }
+    if (dockType == PViewDockType::RootLevelView) {
+        view->HandleScreenPositionChanged(state.Frame.TopLeft());
+    }
     InvalidatePointerPaths();
-    return true;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PApplication::HandleViewCreationFailed(PViewID id, PErrorCode)
+{
+    // The server logs the original error, even if this attachment is gone.
+    Ptr<PView> view = FindView(id);
+
+    if (view != nullptr)
+    {
+        DetachView(view, true, true);
+        InvalidatePointerPaths();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PApplication::HandleViewIDBarrierReached()
+{
+    // Idle calls Flush even if the next batch was sent before this event.
+    m_ViewIDs.EndBarrier();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1445,10 +1568,16 @@ void PApplication::RegisterViewForLayout(Ptr<PView> view, bool recursive)
 
     if (!view->m_IsLayoutValid && !view->m_IsLayoutPending)
     {
-        m_ViewsNeedingLayout.insert(view);
+        // A resize can invalidate a parent of a view still waiting in this pass.
+        // Only advance to deeper levels so a view cannot run twice in one pass.
+        if (m_ActiveLayout != nullptr && m_ActiveLayout->Pass != 0 && view->m_Level > m_ActiveLayout->CurrentLevel) {
+            m_ActiveLayout->Pending.insert(view);
+        } else {
+            m_ViewsNeedingLayout.insert(view);
+        }
         view->m_IsLayoutPending = true;
 
-        if (m_ViewsNeedingLayout.size() == 1 && m_ActiveLayout == nullptr) {
+        if (m_ActiveLayout == nullptr && m_ViewsNeedingLayout.size() == 1) {
             WakeupLooper();
         }
     }
@@ -1628,10 +1757,9 @@ bool PApplication::SetPointerCapture(PPointerID pointerID, Ptr<PView> view, PPoi
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
-    if (view == nullptr) {
+    if (view == nullptr || view->m_ServerCreationFailed) {
         return false;
     }
-
     Ptr<PView> rootView = view->GetRoot();
     if (rootView == nullptr || rootView->m_IsBitmapRoot || rootView->m_ServerHandle == INVALID_HANDLE) {
         return false;
@@ -1728,11 +1856,12 @@ PPointerCaptureRequestID PApplication::AllocatePointerCaptureRequestID()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PApplication::HandlePaint(handler_id viewHandle, const PRect& updateRect)
+void PApplication::HandlePaint(PViewID viewHandle, const PRect& updateRect)
 {
     LayoutViews();
 
     Ptr<PView> view = FindView(viewHandle);
+
     if (view != nullptr) {
         view->HandlePaint(updateRect);
     }
@@ -1742,9 +1871,10 @@ void PApplication::HandlePaint(handler_id viewHandle, const PRect& updateRect)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PApplication::HandleViewFrameChanged(handler_id viewHandle, const PRect& frame)
+void PApplication::HandleViewFrameChanged(PViewID viewHandle, const PRect& frame)
 {
     Ptr<PView> view = FindView(viewHandle);
+
     if (view != nullptr) {
         view->HandleFrameChanged(frame);
     }
@@ -1754,9 +1884,10 @@ void PApplication::HandleViewFrameChanged(handler_id viewHandle, const PRect& fr
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PApplication::HandleViewScreenPositionChanged(handler_id viewHandle, const PPoint& screenPosition)
+void PApplication::HandleViewScreenPositionChanged(PViewID viewHandle, const PPoint& screenPosition)
 {
     Ptr<PView> view = FindView(viewHandle);
+
     if (view != nullptr) {
         view->HandleScreenPositionChanged(screenPosition);
     }
@@ -1766,9 +1897,10 @@ void PApplication::HandleViewScreenPositionChanged(handler_id viewHandle, const 
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PApplication::HandleViewFocusChanged(handler_id viewHandle, bool hasFocus)
+void PApplication::HandleViewFocusChanged(PViewID viewHandle, bool hasFocus)
 {
     Ptr<PView> view = FindView(viewHandle);
+
     if (view != nullptr) {
         SetKeyboardFocus(view, hasFocus, false);
     }
@@ -1778,10 +1910,12 @@ void PApplication::HandleViewFocusChanged(handler_id viewHandle, bool hasFocus)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PApplication::HandleKeyboardEvent(handler_id viewHandle, const PKeyEvent& keyEvent, const PString& text)
+void PApplication::HandleKeyboardEvent(PViewID viewHandle, const PKeyEvent& keyEvent, const PString& text)
 {
     m_KeyQualifiers = keyEvent.Qualifiers & ~QUAL_REPEAT;
+
     Ptr<PView> view = FindView(viewHandle);
+
     if (view != nullptr) {
         view->HandleKeyboardEvent(keyEvent, text);
     }
@@ -1902,8 +2036,12 @@ void PApplication::HandleGUIStyleChanged(const PString& style, const PString& va
     }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PApplication::HandlePointerEvent(
-    handler_id viewHandle,
+    PViewID viewHandle,
     const PPointerEvent& pointerEvent,
     PPointerCaptureID captureID)
 {
@@ -1978,7 +2116,7 @@ void PApplication::DispatchPendingPointerEvents()
 ///////////////////////////////////////////////////////////////////////////////
 
 void PApplication::DispatchPointerEvent(
-    handler_id viewHandle,
+    PViewID viewHandle,
     const PPointerEvent& pointerEvent,
     PPointerCaptureID captureID)
 {
@@ -1986,6 +2124,7 @@ void PApplication::DispatchPointerEvent(
     m_KeyQualifiers = pointerEvent.Qualifiers;
 
     Ptr<PView> view = FindView(viewHandle);
+
     if (view != nullptr)
     {
         PointerState& pointerState = GetPointerState(pointerEvent.PointerID);
@@ -2045,7 +2184,7 @@ void PApplication::DispatchPointerEvent(
 void PApplication::HandlePointerCaptureRequestReply(
     PPointerID pointerID,
     PPointerCaptureRequestID requestID,
-    handler_id rootViewHandle,
+    PViewID rootViewHandle,
     PPointerCaptureID captureID,
     const PPointerEvent& pointerEvent)
 {
@@ -2064,9 +2203,10 @@ void PApplication::HandlePointerCaptureRequestReply(
         return;
     }
 
-    PointerState& pointerState = pointerIterator->second;
-    Ptr<PView> captureView = ptr_tmp_cast(pointerState.Capture.View);
-    Ptr<PView> rootView = FindView(rootViewHandle);
+    PointerState&   pointerState    = pointerIterator->second;
+    Ptr<PView>      captureView     = ptr_tmp_cast(pointerState.Capture.View);
+    Ptr<PView>      rootView        = FindView(rootViewHandle);
+
     const bool captureTargetIsValid =
         captureView != nullptr
         && rootView != nullptr
@@ -2135,10 +2275,9 @@ void PApplication::HandlePointerCaptureLost(PPointerID pointerID, PPointerCaptur
 ///////////////////////////////////////////////////////////////////////////////
 
 void PApplication::HandlePointerRootViewUpdate(
-    handler_id              rootViewHandle,
-    const PPointerEvent&    pointerEvent,
-    PPointerRootViewUpdateType  updateType
-)
+    PViewID                     rootViewHandle,
+    const PPointerEvent&        pointerEvent,
+    PPointerRootViewUpdateType  updateType)
 {
     assert(!IsRunning() || GetMutex().IsLocked());
 
@@ -2149,14 +2288,22 @@ void PApplication::HandlePointerRootViewUpdate(
             LayoutViews();
 
             Ptr<PView> rootView = FindView(rootViewHandle);
+
             if (rootView != nullptr) {
                 UpdateEffectivePointerPath(rootView, pointerEvent);
             }
             break;
         }
         case PPointerRootViewUpdateType::Exited:
-            ClearEffectivePointerPath(pointerEvent.PointerID, pointerEvent);
+        {
+            const auto      iterator    = m_PointerStateMap.find(pointerEvent.PointerID);
+            PView*          root        = m_ViewIDs.Find(rootViewHandle);
+
+            if (root != nullptr && iterator != m_PointerStateMap.end() && iterator->second.DeliveryRootView == root) {
+                ClearEffectivePointerPath(pointerEvent.PointerID, pointerEvent);
+            }
             break;
+        }
     }
 }
 

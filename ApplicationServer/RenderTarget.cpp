@@ -19,8 +19,10 @@
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PRenderTarget::PRenderTarget(ApplicationServer& server, Ptr<PSrvBitmap> bitmap, ServerApplication* owner)
-    : m_Bitmap(std::move(bitmap))
+PRenderTarget::PRenderTarget(ApplicationServer& server, Ptr<PSrvBitmap> bitmap, ServerApplication* owner, PViewID rootID)
+    : m_Server(server)
+    , m_RootID(rootID)
+    , m_Bitmap(std::move(bitmap))
 {
     const PServerBrush  background{PBrushData()};
     PViewFullState      state;
@@ -31,9 +33,6 @@ PRenderTarget::PRenderTarget(ApplicationServer& server, Ptr<PSrvBitmap> bitmap, 
     state.FgColor = PColor(0);
     m_RootView = ptr_new<PServerView>(*this, state, nullptr, background, background);
     m_RootView->SetClientHandle(INVALID_HANDLE, owner);
-    if (!server.RegisterView(m_RootView)) {
-        PERROR_THROW_CODE(PErrorCode::NOMEM);
-    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -44,10 +43,6 @@ PRenderTarget::~PRenderTarget()
 {
     if (IsListMember()) {
         GetList()->Remove(this);
-    }
-    PLooper* looper = m_RootView->GetLooper();
-    if (looper != nullptr) {
-        looper->RemoveHandler(m_RootView);
     }
 }
 

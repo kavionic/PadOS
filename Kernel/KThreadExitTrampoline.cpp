@@ -12,6 +12,7 @@
 #include <Kernel/Scheduler.h>
 #include <Kernel/KThreadCB.h>
 #include <Kernel/KStackFrames.h>
+#include <System/Sections.h>
 
 namespace kernel
 {
@@ -26,7 +27,7 @@ static void setup_exit_handler_exception_frame(T& frame, void* returnValue, PThr
 }
 
 #ifdef PADOS_MODULE_USER_SPACE
-extern "C" uintptr_t kprocess_thread_exit(uintptr_t prevStackPtr, void* returnValue)
+extern "C" ITCMC uintptr_t kprocess_thread_exit(uintptr_t prevStackPtr, void* returnValue)
 {
     KCtxSwitchKernelStackFrame* prevStackFrame = reinterpret_cast<KCtxSwitchKernelStackFrame*>(prevStackPtr);
 

@@ -10,18 +10,18 @@
 
 #include <concepts>
 #include <vector>
+
 #include <Utils/IntrusiveList.h>
 
 #include "GUIDefines.h"
 
 template<typename ViewType>
-class PViewBase : public PEventHandler, public SignalTarget, public PIntrusiveListNode<ViewType, Ptr<ViewType>>
+class PViewBase : public PIntrusiveListNode<ViewType, Ptr<ViewType>>
 {
 public:
     using ChildList_t = PIntrusiveList<ViewType, nullptr, Ptr<ViewType>>;
 
     PViewBase(
-        const PString& name,
         const PRect& frame,
         const PPoint& scrollOffset,
         PViewFlags flags,
@@ -33,8 +33,7 @@ public:
         float miterLimit = 4.0f,
         const std::vector<float>& dashPattern = {},
         float dashOffset = 0.0f)
-        : PEventHandler(name)
-        , m_Frame(frame)
+        : m_Frame(frame)
         , m_ScrollOffset(scrollOffset)
         , m_Flags(flags)
         , m_HitMode(hitMode)
@@ -49,8 +48,19 @@ public:
     Ptr<ViewType>       GetParent()       { return m_Parent.Lock(); }
     Ptr<const ViewType> GetParent() const { return ptr_static_cast<const ViewType>(m_Parent.Lock()); }
 
-    Ptr<ViewType>       GetRoot()       { Ptr<ViewType> parent = GetParent(); return (parent != nullptr) ? parent->GetRoot() : ptr_static_cast<ViewType>(ptr_tmp_cast(this)); }
-    Ptr<const ViewType> GetRoot() const { Ptr<const ViewType> parent = GetParent(); return (parent != nullptr) ? parent->GetRoot() : ptr_static_cast<const ViewType>(ptr_tmp_cast(this)); }
+    Ptr<ViewType> GetRoot()
+    {
+        Ptr<ViewType> parent = GetParent();
+
+        return (parent != nullptr) ? parent->GetRoot() : ptr_tmp_cast(static_cast<ViewType*>(this));
+    }
+
+    Ptr<const ViewType> GetRoot() const
+    {
+        Ptr<const ViewType> parent = GetParent();
+
+        return (parent != nullptr) ? parent->GetRoot() : ptr_tmp_cast(static_cast<const ViewType*>(this));
+    }
 
     const ChildList_t& GetChildList() const { return m_ChildrenList; }
         
@@ -288,7 +298,7 @@ protected:
         } else {
             m_ScreenPos = parent->m_ScreenPos + parent->m_ScrollOffset + m_Frame.TopLeft();
         }
-        for (Ptr<PViewBase> child : m_ChildrenList) {
+        for (const Ptr<ViewType>& child : m_ChildrenList) {
             child->Added(this, level + 1);
         }
     }

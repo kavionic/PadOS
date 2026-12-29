@@ -23,6 +23,7 @@
 #include <Kernel/Scheduler.h>
 #include <Kernel/Syscalls.h>
 #include <System/Platform.h>
+#include <System/Sections.h>
 #include <System/System.h>
 #include <Threads/Threads.h>
 
@@ -94,7 +95,7 @@ KIRQTimeScope::KIRQTimeScope()
     }
 }
 
-KIRQTimeScope::~KIRQTimeScope()
+ITCMC KIRQTimeScope::~KIRQTimeScope()
 {
     uint32_t previousCycles = gk_TotalIRQCycles.load(std::memory_order_relaxed);
     for (;;)
@@ -235,7 +236,7 @@ int unregister_irq_handler(IRQn_Type irqNum, int handle)
     return -1;
 }
 
-void dispatch_deferred_irq_handlers()
+ITCMC void dispatch_deferred_irq_handlers()
 {
     kassert(KSchedulerLock::IsLocked());
     kassert(kis_in_irq(PendSV_IRQn));
@@ -269,7 +270,7 @@ void dispatch_deferred_irq_handlers()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-TimeValNanos kget_total_irq_time()
+ITCMC TimeValNanos kget_total_irq_time()
 {
     KSchedulerLock lock;
     // select_thread() folds this counter on scheduler entry, normally at least once per millisecond.
@@ -290,7 +291,7 @@ TimeValNanos kget_total_irq_time()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-extern "C" void KernelHandleIRQ()
+extern "C" ITCMC void KernelHandleIRQ()
 {
     KIRQTimeScope irqTime;
     const int vector = SCB->ICSR & SCB_ICSR_VECTACTIVE_Msk;

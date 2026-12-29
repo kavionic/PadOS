@@ -22,6 +22,7 @@
 #include <Kernel/VFS/KDriverManager.h>
 #include <Kernel/VFS/KDriverDescriptor.h>
 #include <Kernel/HAL/PeripheralMapping.h>
+#include <System/Sections.h>
 #include <Utils/Utils.h>
 
 
@@ -899,7 +900,7 @@ void SDMMCDriver_STM32::WriteBlocks(uint32_t firstBlock, const IOVectorCursor& t
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult SDMMCDriver_STM32::IRQCallback(IRQn_Type irq, void* userData)
+ITCMC IRQResult SDMMCDriver_STM32::IRQCallback(IRQn_Type irq, void* userData)
 {
     return static_cast<SDMMCDriver_STM32*>(userData)->HandleIRQ();
 }
@@ -908,7 +909,7 @@ IRQResult SDMMCDriver_STM32::IRQCallback(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void SDMMCDriver_STM32::DeferredIRQCallback(IRQn_Type irq, void* userData)
+ITCMC void SDMMCDriver_STM32::DeferredIRQCallback(IRQn_Type irq, void* userData)
 {
     static_cast<SDMMCDriver_STM32*>(userData)->HandleDeferredIRQ();
 }
@@ -917,7 +918,7 @@ void SDMMCDriver_STM32::DeferredIRQCallback(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult SDMMCDriver_STM32::HandleIRQ()
+ITCMC IRQResult SDMMCDriver_STM32::HandleIRQ()
 {
     // IDMATE has no separate interrupt mask bit; inspect it when servicing the accompanying SDMMC event.
     const uint32_t status = m_SDMMC->STA & (m_SDMMC->MASK | SDMMC_STA_IDMATE);
@@ -971,17 +972,17 @@ IRQResult SDMMCDriver_STM32::HandleIRQ()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void SDMMCDriver_STM32::HandleDeferredIRQ()
+ITCMC void SDMMCDriver_STM32::HandleDeferredIRQ()
 {
     // The waiter checks retained status, so coalesced or stale wakeups cannot lose a completion.
-    m_IOCondition.Wakeup(0);
+    m_IOCondition.WakeupAll();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-SDMMCDriver_STM32::DMATransferError SDMMCDriver_STM32::HandleDMABufferComplete()
+ITCMC SDMMCDriver_STM32::DMATransferError SDMMCDriver_STM32::HandleDMABufferComplete()
 {
     m_SDMMC->ICR = SDMMC_ICR_IDMABTCC;
     if (m_CompletedDMABufferCount >= m_DMABufferCount) {
@@ -1011,7 +1012,7 @@ SDMMCDriver_STM32::DMATransferError SDMMCDriver_STM32::HandleDMABufferComplete()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult SDMMCDriver_STM32::FailDMATransfer(DMATransferError error)
+ITCMC IRQResult SDMMCDriver_STM32::FailDMATransfer(DMATransferError error)
 {
     m_SDMMC->MASK = 0;
     m_DMATransferError = error;

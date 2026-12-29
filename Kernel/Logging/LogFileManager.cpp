@@ -241,7 +241,7 @@ void KLogFileManager::Rotate_pl()
     {
         m_Paused = true;
         m_RotationRequested = true;
-        m_WorkAvailable.Wakeup(1);
+        m_WorkAvailable.WakeupOne();
         return;
     }
 
@@ -250,7 +250,7 @@ void KLogFileManager::Rotate_pl()
     if (m_Index.HasPending())
     {
         m_RotationRequested = true;
-        m_WorkAvailable.Wakeup(1);
+        m_WorkAvailable.WakeupOne();
     }
     OpenFile_pl();
 }

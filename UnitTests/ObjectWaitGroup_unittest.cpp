@@ -85,7 +85,6 @@ TEST_F(ObjectWaitGroupReadyFlagsTest, ZeroLengthBufferIsNotModified)
 TEST_F(ObjectWaitGroupReadyFlagsTest, ReportsReadinessAfterBlocking)
 {
     PMutex mutex("wait_flags_test", PEMutexRecursionMode_RaiseError);
-    ASSERT_NE(mutex.GetHandle(), INVALID_HANDLE);
     PMessagePort& readyPort = m_Ports[8];
     std::thread sender;
     bool sent = false;
@@ -98,6 +97,7 @@ TEST_F(ObjectWaitGroupReadyFlagsTest, ReportsReadinessAfterBlocking)
             sent = readyPort.SendMessage(INVALID_HANDLE, 1, nullptr, 0);
         });
         ready = m_WaitGroup.WaitTimeout(mutex, TimeValNanos::FromSeconds(1.0), m_Buffer.data() + 1, 2);
+        EXPECT_TRUE(mutex.IsLocked());
     }
     sender.join();
 

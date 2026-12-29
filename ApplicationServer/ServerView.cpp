@@ -364,6 +364,18 @@ bool GetLineIntersectionPoint(const PPoint& firstLinePoint,
 }
 }
 
+static inline void validate_brush_origin(const PPoint& origin)
+{
+    if (!PMath::is_finite(origin.x) || !PMath::is_finite(origin.y)) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+}
+
+static inline bool background_needs_tracking(const PServerBrush& brush)
+{
+    return brush.GetData().Style != PBrushStyle::SolidPattern || !brush.IsOpaque();
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
@@ -375,7 +387,6 @@ PServerView::PServerView(
     const PServerBrush& backgroundBrush,
     const PServerBrush& drawingBrush)
     : PViewBase(
-        state.Name,
         state.Frame,
         state.ScrollOffset,
         state.Flags,
@@ -387,29 +398,31 @@ PServerView::PServerView(
         state.MiterLimit,
         state.DashPattern,
         state.DashOffset)
+    , m_BackgroundBrush{backgroundBrush, state.BackgroundBrushOrigin}
+    , m_DrawingBrush{drawingBrush, state.DrawingBrushOrigin}
+    , m_Name(state.Name)
     , m_RenderTarget(target)
     , m_Bitmap(target.GetBitmap())
     , m_Font(std::move(font))
     , m_FocusKeyboardMode(state.FocusKeyboardMode)
     , m_DrawingMode(state.DrawingMode)
+    , m_HasColorTransform(!state.ColorTransform.IsIdentity())
+    , m_HasBackgroundBrushes(background_needs_tracking(backgroundBrush))
 {
+    validate_brush_origin(state.BackgroundBrushOrigin);
+    validate_brush_origin(state.DrawingBrushOrigin);
+
+    if (m_HasColorTransform || !state.DrawingBrushColorTransform.IsIdentity() || !state.BackgroundColorTransform.IsIdentity()) {
+        m_ColorTransforms = std::make_unique<ColorTransforms>(state.ColorTransform, state.DrawingBrushColorTransform, state.BackgroundColorTransform);
+    }
     m_PenPosition = state.PenPosition;
     SetFgColor(state.FgColor);
-    SetBackgroundBrushOrigin(state.BackgroundBrushOrigin);
-    SetBackgroundBrush(backgroundBrush);
-    SetBrushOrigin(state.DrawingBrushOrigin);
-    SetBrush(drawingBrush);
-    SetColorTransform(state.ColorTransform);
-    SetDrawingBrushColorTransform(state.DrawingBrushColorTransform);
-    SetBackgroundColorTransform(state.BackgroundColorTransform);
+
     if (state.HasDrawingRegion) {
         SetDrawRegion(ptr_new<PRegion>(state.DrawingRegion));
     }
     if (state.HasShapeRegion) {
         SetShapeRegion(ptr_new<PRegion>(state.ShapeRegion));
-    }
-    if (backgroundBrush.GetData().Style == PBrushStyle::None) {
-        MarkBackgroundBrushes();
     }
     g_ServerViewCount++;
 }
@@ -426,10 +439,6 @@ PServerView::~PServerView()
     {
         const Ptr<PServerView> child = m_ChildrenList.back();
         RemoveChild(child);
-        PLooper* const looper = child->GetLooper();
-        if (looper != nullptr) {
-            looper->RemoveHandler(child);
-        }
     }
 }
 
@@ -437,7 +446,7 @@ PServerView::~PServerView()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PServerView::SetClientHandle(handler_id handle, ServerApplication* ownerApplication)
+void PServerView::SetClientHandle(PViewID handle, ServerApplication* ownerApplication)
 {
     m_ClientHandle = handle;
     m_OwnerApplication = ownerApplication;
@@ -459,21 +468,27 @@ bool PServerView::IsOnScreen() const
 
 void PServerView::HandleAddedToParent(Ptr<PServerView> parent, size_t index)
 {
+    if (!m_SubtreeRegsDirty) {
+        ClearAncestorSubtreeFlags(parent);
+    }
+    if (m_SubtreeMayHavePixels) {
+        MarkAncestorSubtreesWithPixels(parent);
+    }
     AdvanceBackgroundGeneration();
     if (m_HasBackgroundBrushes) {
         MarkBackgroundBrushes();
     }
 
     UpdateClientRootState();
-    if (m_IsClientRoot) {
+
+    if (m_IsClientRoot && m_WindowID != INVALID_HANDLE) {
         NotifyScreenPositionChanged();
     }
     if (!parent->IsVisible()) {
         Show(false);
     }
-    ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr && IsOnScreen()) {
-        server->InvalidatePointerRoutes();
+    if (IsOnScreen()) {
+        m_RenderTarget.GetServer().InvalidatePointerRoutes();
     }
 }
 
@@ -489,9 +504,8 @@ void PServerView::HandleRemovedFromParent(Ptr<PServerView> parent)
     }
 
     UpdateClientRootState();
-    ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr && IsOnScreen()) {
-        server->ViewDetached(this);
+    if (IsOnScreen()) {
+        m_RenderTarget.GetServer().ViewDetached(this);
     }
     if (!parent->IsVisible()) {
         Show(true);
@@ -631,23 +645,25 @@ bool PServerView::IsVisible() const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PServerView::SetFrame(const PRect& rect, handler_id requestingClient)
+void PServerView::SetFrame(const PRect& rect, bool fromManager)
 {
-    const PIRect intFrame(rect);
-    const PIRect prevIFrame = GetIFrame();
+    const PIRect    intFrame(rect);
+    const PIRect    prevIFrame = GetIFrame();
 
-    CaptureBackgrounds();
+    CaptureBackgrounds(BackgroundCaptureMode::FrameChange);
+
     m_Frame = rect;
     AdvanceBackgroundGeneration();
-    UpdateScreenPos();
+
+    const Ptr<PServerView>  parent          = m_Parent.Lock();
+    const PPoint            parentOrigin    = (parent != nullptr) ? parent->m_ScreenPos + parent->m_ScrollOffset : PPoint();
+
+    UpdateScreenPos(parentOrigin);
     InvalidateResizedBackground(prevIFrame.Size(), intFrame.Size());
 
     if (intFrame == prevIFrame) {
         return;
     }
-
-    const Ptr<PServerView> parent = m_Parent.Lock();
-
     if (m_HideCount == 0)
     {
         m_DeltaMove += PIPoint(intFrame.left, intFrame.top ) - PIPoint(prevIFrame.left, prevIFrame.top);
@@ -663,8 +679,8 @@ void PServerView::SetFrame(const PRect& rect, handler_id requestingClient)
                     break;
                 }                    
             }
-
             auto i = parent->GetChildRIterator(ptr_tmp_cast(this));
+
             if (i != parent->m_ChildrenList.rend())
             {
                 for (++i; i != parent->m_ChildrenList.rend(); ++i)
@@ -681,33 +697,23 @@ void PServerView::SetFrame(const PRect& rect, handler_id requestingClient)
         }            
     }
     
-    if (requestingClient != INVALID_HANDLE)
+    if (fromManager)
     {
-        if (requestingClient == m_ClientHandle)
-        {
-            if (m_ManagerHandle != INVALID_HANDLE)
-            {
-                ApplicationServer* const server = static_cast<ApplicationServer*>(GetLooper());
-                if (server !=  nullptr) {
-                    server->NotifyWindowFrameChanged(m_ManagerHandle, m_Frame);
-                }                    
-            }
+        if (!m_OwnerApplication->SendEvent<ASViewFrameChanged>(m_ClientHandle, m_Frame)) {
+            p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "ServerView::SetFrame() failed to send message: {}", strerror(get_last_error()));
         }
-        else
-        {
-            if (!m_OwnerApplication->SendEvent<ASViewFrameChanged>(m_ClientHandle, m_Frame)) {
-                p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "ServerView::SetFrame() failed to send message: {}", strerror(get_last_error()));
-            }            
-        }
+    }
+    else if (m_ManagerHandle != INVALID_HANDLE)
+    {
+        m_RenderTarget.GetServer().NotifyWindowFrameChanged(m_ManagerHandle, m_Frame);
     }
     
     if (parent == nullptr) {
         Invalidate();
     }
 
-    ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr && IsOnScreen()) {
-        server->InvalidatePointerRoutes();
+    if (IsOnScreen()) {
+        m_RenderTarget.GetServer().InvalidatePointerRoutes();
     }
 }
 
@@ -747,9 +753,8 @@ void PServerView::SetShapeRegion(Ptr<PRegion> region)
             modifiedFrame += parent->GetITopLeft();
         }
     }
-    ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr && IsOnScreen()) {
-        server->InvalidatePointerRoutes();
+    if (IsOnScreen()) {
+        m_RenderTarget.GetServer().InvalidatePointerRoutes();
     }
 }
 
@@ -777,11 +782,14 @@ void PServerView::Invalidate(bool reqursive)
 {
     if (m_HideCount == 0)
     {
-        m_DamageReg = ptr_new<PRegion>(static_cast<PIRect>(GetNormalizedBounds()));
+        const PIRect bounds(GetNormalizedBounds());
 
+        if (bounds.IsValid()) {
+            m_DamageReg = ptr_new<PRegion>(bounds);
+        }
         if (reqursive)
         {
-            for (Ptr<PServerView> child : m_ChildrenList) {
+            for (const Ptr<PServerView>& child : m_ChildrenList) {
                 child->Invalidate(true);
             }
         }
@@ -804,45 +812,23 @@ void PServerView::InvalidateNewAreas()
   
     if (m_HasInvalidRegs)
     {
-        if ((m_Flags.Has(PViewFlag::FullUpdateOnResizeH) && m_DeltaSize.x != 0)
-            || (m_Flags.Has(PViewFlag::FullUpdateOnResizeV) && m_DeltaSize.y != 0))
+        if ((m_Flags.Has(PViewFlag::FullUpdateOnResizeH) && m_DeltaSize.x != 0) || (m_Flags.Has(PViewFlag::FullUpdateOnResizeV) && m_DeltaSize.y != 0))
         {
             Invalidate(false);
         }
-        else
+        else if (m_VisibleReg != nullptr)
         {
-            if (m_VisibleReg != nullptr)
-            {
-                try
-                {
-                    Ptr<PRegion> region = ptr_new<PRegion>(*m_VisibleReg);
-    
-                    if (m_PrevVisibleReg != nullptr) {
-                        region->Exclude(*m_PrevVisibleReg);
-                    }
-                    if (m_DamageReg == nullptr)
-                    {
-                        if (!region->IsEmpty()) {
-                            m_DamageReg = region;
-                        }
-                    }
-                    else
-                    {
-                        for (const PIRect& clip : region->m_Rects) {
-                            Invalidate(clip);
-                        }
-                    }
-                }
-                catch(const std::bad_alloc&) {}
+            try {
+                InvalidateExposedAreas();
             }
+            catch (const std::bad_alloc&) {}
         }
         m_PrevVisibleReg = nullptr;
 
         m_DeltaSize = PIPoint(0, 0);
         m_DeltaMove = PIPoint(0, 0);
     }
-  
-    for (Ptr<PServerView> child : m_ChildrenList) {
+    for (const Ptr<PServerView>& child : m_ChildrenList) {
         child->InvalidateNewAreas();
     }
 }
@@ -1013,6 +999,9 @@ void PServerView::RebuildRegion()
         }
         return;
     }
+    // A failed rebuild can leave new regions in a partially updated subtree.
+    m_SubtreeMayHavePixels = true;
+
     if (m_HasInvalidRegs)
     {
         m_DrawReg = nullptr;
@@ -1023,9 +1012,8 @@ void PServerView::RebuildRegion()
         m_PrevVisibleReg = m_VisibleReg;
         m_PrevFullReg = m_FullReg;
 
-        const PIPoint scrollOffset(m_ScrollOffset);
-
         const Ptr<PServerView> parent = m_Parent.Lock();
+
         if (parent == nullptr)
         {
             m_FullReg = ptr_new<PRegion>(GetIFrame());
@@ -1042,31 +1030,33 @@ void PServerView::RebuildRegion()
             if (m_ShapeConstrainReg != nullptr) {
                 m_FullReg->Intersect(*m_ShapeConstrainReg);
             }
-            const PIPoint topLeft(intFrame.TopLeft());
-            auto i = parent->GetChildIterator(ptr_tmp_cast(this));
-            if (i != parent->m_ChildrenList.end())
+            const PIPoint   topLeft(intFrame.TopLeft());
+            auto            sibling = parent->GetChildIterator(ptr_tmp_cast(this));
+
+            if (sibling != parent->m_ChildrenList.end())
             {
-                for (++i; i != parent->m_ChildrenList.end(); ++i) // Loop over all siblings above us.
+                for (++sibling; sibling != parent->m_ChildrenList.end(); ++sibling) // Loop over all siblings above us.
                 {
-                    Ptr<PServerView> sibling = *i;
-                    if (sibling->m_HideCount == 0)
-                    {
-                        if (sibling->GetIFrame().DoIntersect(intFrame)) {
-                            sibling->ExcludeFromRegion(*m_FullReg, -topLeft);
-                        }
+                    if (sibling->m_HideCount == 0 && sibling->GetIFrame().DoIntersect(intFrame)) {
+                        sibling->ExcludeFromRegion(*m_FullReg, -topLeft);
                     }
                 }
             }
             m_FullReg->Optimize();
         }
-        m_VisibleReg = ptr_new<PRegion>(*m_FullReg);
-
-        if (!m_Flags.Has(PViewFlag::DrawOnChildren))
+        if (m_ChildrenList.empty() || m_Flags.Has(PViewFlag::DrawOnChildren) || m_FullReg->IsEmpty())
         {
-            bool regModified = false;
-            for (Ptr<PServerView> child : m_ChildrenList)
+            m_VisibleReg = m_FullReg;
+        }
+        else
+        {
+            m_VisibleReg = ptr_new<PRegion>(*m_FullReg);
+
+            const PIPoint   scrollOffset(m_ScrollOffset);
+            bool            regModified = false;
+
+            for (const Ptr<PServerView>& child : m_ChildrenList)
             {
-                // Remove children from child region
                 if (child->ExcludeFromRegion(*m_VisibleReg, scrollOffset)) {
                     regModified = true;
                 }
@@ -1076,9 +1066,14 @@ void PServerView::RebuildRegion()
             }
         }
     }
-    for (Ptr<PServerView> child : m_ChildrenList) {
+    bool subtreeMayHavePixels = m_FullReg != nullptr && !m_FullReg->IsEmpty();
+
+    for (const Ptr<PServerView>& child : m_ChildrenList)
+    {
         child->RebuildRegion();
+        subtreeMayHavePixels |= child->m_SubtreeMayHavePixels;
     }
+    m_SubtreeMayHavePixels = subtreeMayHavePixels;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1107,8 +1102,10 @@ bool PServerView::ExcludeFromRegion(PRegion& region, const PIPoint& offset)
             {
                 PRegion shapedCoverage(region);
                 shapedCoverage.Intersect(*m_ShapeConstrainReg, framePos + offset);
+
                 PRegion remaining(shapedCoverage);
-                for (Ptr<PServerView> child : m_ChildrenList)
+
+                for (const Ptr<PServerView>& child : m_ChildrenList)
                 {
                     if (child->ExcludeFromRegion(remaining, offset + framePos + scrollOffset)) {
                         wasModified = true;
@@ -1123,7 +1120,7 @@ bool PServerView::ExcludeFromRegion(PRegion& region, const PIPoint& offset)
             }
             else
             {
-                for (Ptr<PServerView> child : m_ChildrenList)
+                for (const Ptr<PServerView>& child : m_ChildrenList)
                 {
                     if (child->ExcludeFromRegion(region, offset + framePos + scrollOffset)) {
                         wasModified = true;
@@ -1143,7 +1140,9 @@ bool PServerView::ExcludeFromRegion(PRegion& region, const PIPoint& offset)
 void PServerView::ClearDirtyRegFlags()
 {
     m_HasInvalidRegs = false;
-    for (Ptr<PServerView> child : m_ChildrenList) {
+    m_SubtreeRegsDirty = false;
+
+    for (const Ptr<PServerView>& child : m_ChildrenList) {
         child->ClearDirtyRegFlags();
     }
 }
@@ -1161,7 +1160,9 @@ void PServerView::HandleDisplayDriverReset()
     m_DeltaMove = PIPoint(0);
     m_DeltaSize = PIPoint(0);
     m_HasInvalidRegs = true;
-    for (Ptr<PServerView> child : m_ChildrenList) {
+    m_SubtreeRegsDirty = true;
+
+    for (const Ptr<PServerView>& child : m_ChildrenList) {
         child->HandleDisplayDriverReset();
     }
 }
@@ -1170,8 +1171,16 @@ void PServerView::HandleDisplayDriverReset()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PServerView::UpdateRegions(bool requestPaint)
+bool PServerView::UpdateRegions(bool requestPaint)
 {
+    // Leave disconnected subtrees dirty. Attachment schedules a new update.
+    if (!IsConnectedToRenderTarget()) {
+        return false;
+    }
+    // Ancestors outside a partial rebuild will not collect the new subtree state.
+    if (!m_SubtreeMayHavePixels) {
+        MarkAncestorSubtreesWithPixels(GetParent());
+    }
     RebuildRegion();
     MoveChilds(this);
     InvalidateNewAreas();
@@ -1179,8 +1188,13 @@ void PServerView::UpdateRegions(bool requestPaint)
     if (requestPaint) {
         FlushPendingDamage();
     }
+    if (m_SubtreeRegsDirty) {
+        ClearAncestorSubtreeFlags(GetParent());
+    }
     ClearDirtyRegFlags();
     ClearBackgroundSnapshots();
+
+    return true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1219,6 +1233,7 @@ void PServerView::DeleteRegions()
     for (Ptr<PServerView> child : m_ChildrenList) {
         child->DeleteRegions();
     }
+    m_SubtreeMayHavePixels = false;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1387,7 +1402,7 @@ void PServerView::RequestPaintIfNeeded()
             Paint(static_cast<PRect>(m_ActiveDamageReg->GetBounds()));
         }
     }
-    for (Ptr<PServerView> child : m_ChildrenList) {
+    for (const Ptr<PServerView>& child : m_ChildrenList) {
         child->RequestPaintIfNeeded();
     }
 }
@@ -1398,12 +1413,13 @@ void PServerView::RequestPaintIfNeeded()
 
 void PServerView::MarkModified(const PIRect& rect)
 {
-    if (GetNormalizedBounds().DoIntersect(rect))
+    if (!m_SubtreeRegsDirty && GetNormalizedBounds().DoIntersect(rect))
     {
         m_HasInvalidRegs = true;
+
         const PIPoint scrollOffset(m_ScrollOffset);
-        
-        for (Ptr<PServerView> child : m_ChildrenList) {
+
+        for (const Ptr<PServerView>& child : m_ChildrenList) {
             child->MarkModified(rect - child->GetITopLeft() - scrollOffset);
         }
     }
@@ -1415,10 +1431,14 @@ void PServerView::MarkModified(const PIRect& rect)
 
 void PServerView::SetDirtyRegFlags()
 {
-    m_HasInvalidRegs = true;
-    
-    for (Ptr<PServerView> child : m_ChildrenList) {
-        child->SetDirtyRegFlags();
+    if (!m_SubtreeRegsDirty)
+    {
+        m_HasInvalidRegs = true;
+        m_SubtreeRegsDirty = true;
+
+        for (const Ptr<PServerView>& child : m_ChildrenList) {
+            child->SetDirtyRegFlags();
+        }
     }
 }
 
@@ -1468,9 +1488,8 @@ void PServerView::Show(bool doShow)
             (*child)->Show(isVisible);
         }
         Invalidate(true);
-        ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-        if (server != nullptr && IsOnScreen()) {
-            server->InvalidatePointerRoutes();
+        if (IsOnScreen()) {
+            m_RenderTarget.GetServer().InvalidatePointerRoutes();
         }
     }
 }
@@ -1485,10 +1504,7 @@ void PServerView::SetFocusKeyboardMode(PFocusKeyboardMode mode)
     {
         m_FocusKeyboardMode = mode;
 
-        ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-        if (server != nullptr) {
-            server->UpdateViewFocusMode(this);
-        }
+        m_RenderTarget.GetServer().UpdateViewFocusMode(this);
     }
 }
 
@@ -1501,9 +1517,8 @@ void PServerView::SetHitMode(PViewHitMode mode)
     if (m_HitMode != mode)
     {
         m_HitMode = mode;
-        ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-        if (server != nullptr && IsOnScreen()) {
-            server->InvalidatePointerRoutes();
+        if (IsOnScreen()) {
+            m_RenderTarget.GetServer().InvalidatePointerRoutes();
         }
     }
 }
@@ -1518,26 +1533,6 @@ void PServerView::InvalidateBrushCaches()
 {
     m_BackgroundCacheGeneration = 0;
     m_DrawingCacheGeneration = 0;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-/// The existing handler registry includes hidden and detached server views.
-/// This runs only on counter wrap, on the application-server looper.
-/// 
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void PServerView::InvalidateAllBrushCaches()
-{
-    PLooper* looper = PLooper::GetCurrentLooper();
-    assert(looper != nullptr);
-    for (const auto& [handle, handler] : looper->GetHandlers())
-    {
-        PServerView* view = dynamic_cast<PServerView*>(ptr_raw_pointer_cast(handler));
-        if (view != nullptr) {
-            view->InvalidateBrushCaches();
-        }
-    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1572,9 +1567,8 @@ void PServerView::SetBackgroundBrush(const PServerBrush& brush)
 
 void PServerView::SetBrushOrigin(const PPoint& origin)
 {
-    if (!PMath::is_finite(origin.x) || !PMath::is_finite(origin.y)) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
+    validate_brush_origin(origin);
+
     if (m_DrawingBrush.Origin != origin)
     {
         m_DrawingBrush.Origin = origin;
@@ -1588,9 +1582,8 @@ void PServerView::SetBrushOrigin(const PPoint& origin)
 
 void PServerView::SetBackgroundBrushOrigin(const PPoint& origin)
 {
-    if (!PMath::is_finite(origin.x) || !PMath::is_finite(origin.y)) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
+    validate_brush_origin(origin);
+
     if (m_BackgroundBrush.Origin != origin)
     {
         m_BackgroundBrush.Origin = origin;
@@ -1606,12 +1599,8 @@ void PServerView::SetBackgroundBrushOrigin(const PPoint& origin)
 
 void PServerView::SetColorTransform(const PColorTransform& transform)
 {
-    if (!transform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    if (m_ColorTransform != transform)
+    if (UpdateColorTransform(&ColorTransforms::Foreground, transform))
     {
-        m_ColorTransform = transform;
         m_HasColorTransform = !transform.IsIdentity();
         m_RenderFgColor = TransformDrawingColor(m_FgColor);
     }
@@ -1623,12 +1612,7 @@ void PServerView::SetColorTransform(const PColorTransform& transform)
 
 void PServerView::SetDrawingBrushColorTransform(const PColorTransform& transform)
 {
-    if (!transform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    if (m_DrawingBrushColorTransform != transform)
-    {
-        m_DrawingBrushColorTransform = transform;
+    if (UpdateColorTransform(&ColorTransforms::DrawingBrush, transform)) {
         m_DrawingCacheGeneration = 0;
     }
 }
@@ -1639,12 +1623,8 @@ void PServerView::SetDrawingBrushColorTransform(const PColorTransform& transform
 
 void PServerView::SetBackgroundColorTransform(const PColorTransform& transform)
 {
-    if (!transform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    if (m_BackgroundColorTransform != transform)
+    if (UpdateColorTransform(&ColorTransforms::Background, transform))
     {
-        m_BackgroundColorTransform = transform;
         if (m_BackgroundBrush.Brush.GetData().Style != PBrushStyle::None) {
             BackgroundBrushChanged();
         }
@@ -2033,7 +2013,7 @@ void PServerView::FillRect(const PRect& rect, const PServerBrush& brush, const P
     m_DrawingCacheGeneration = 0;
     const PServerBrushBinding binding{brush, {}};
     const PServerBrushState* base = brush.IsOpaque() ? nullptr : &GetBackgroundBrushState();
-    ResolveBrushState(m_DrawingBrushState, binding, base, m_DrawingBrushColorTransform, &screenFrame);
+    ResolveBrushState(m_DrawingBrushState, binding, base, GetDrawingBrushColorTransform(), &screenFrame);
     FillResolvedRect(rect, m_DrawingBrushState);
 }
 
@@ -3824,7 +3804,7 @@ void PServerView::DrawBitmap(Ptr<PSrvBitmap> bitmap, const PRect& srcRect, const
                     cSrc,
                     cDst,
                     m_DrawingMode,
-                    m_ColorTransform);
+                    m_ColorTransforms->Foreground);
             }
             else
             {
@@ -3927,7 +3907,7 @@ void PServerView::DrawScaledBitmap(Ptr<PSrvBitmap> bitmap, const PRect& srcRect,
                     rectSrc,
                     rectDst + screenPos,
                     m_DrawingMode,
-                    m_ColorTransform);
+                    m_ColorTransforms->Foreground);
             }
             else
             {
@@ -4003,7 +3983,7 @@ void PServerView::ScrollBy(const PPoint& offset)
     }
     const PIPoint screenPos(m_ScreenPos);
 
-    CaptureBackgrounds();
+    CaptureBackgrounds(BackgroundCaptureMode::Scroll);
     m_IsScrolling = true;
     PScopeExit finishScroll([this]
     {
@@ -4018,10 +3998,10 @@ void PServerView::ScrollBy(const PPoint& offset)
     if (newOffset == oldOffset) {
         return;
     }
-    UpdateScreenPos();
-    ApplicationServer* server = static_cast<ApplicationServer*>(GetLooper());
-    if (server != nullptr && IsOnScreen()) {
-        server->InvalidatePointerRoutes();
+    UpdateScreenPos(parent->m_ScreenPos + parent->m_ScrollOffset);
+
+    if (IsOnScreen()) {
+        m_RenderTarget.GetServer().InvalidatePointerRoutes();
     }
     const PIPoint intOffset(newOffset - oldOffset);
 
@@ -4041,10 +4021,8 @@ void PServerView::ScrollBy(const PPoint& offset)
     }
 
     SetDirtyRegFlags();
-    UpdateRegions(false);
-    //SrvWindow::HandleMouseTransaction();
-    
-    if (m_FullReg == nullptr /*|| m_pcBitmap == nullptr*/ ) {
+
+    if (!UpdateRegions(false) || m_FullReg == nullptr) {
         return;
     }
 
@@ -4118,6 +4096,78 @@ void PServerView::ScrollBy(const PPoint& offset)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// The application server serializes hierarchy changes, so the parent
+/// pointers remain valid throughout this traversal.
+///////////////////////////////////////////////////////////////////////////////
+
+bool PServerView::IsConnectedToRenderTarget() const
+{
+    const Ptr<PServerView>& root = m_RenderTarget.GetRootView();
+
+    for (const PServerView* view = this; view != nullptr; view = ptr_raw_pointer_cast(view->m_Parent))
+    {
+        if (view == root) {
+            return true;
+        }
+    }
+    return false;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// Attaching or clearing a subtree can leave clean descendants under a
+/// dirty ancestor. Only the guarantee covering all descendants is lost.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::ClearAncestorSubtreeFlags(Ptr<PServerView> ancestor)
+{
+    while (ancestor != nullptr && ancestor->m_SubtreeRegsDirty)
+    {
+        ancestor->m_SubtreeRegsDirty = false;
+        ancestor = ancestor->GetParent();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// An already marked ancestor also covers the rest of the path to the root.
+///
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::MarkAncestorSubtreesWithPixels(Ptr<PServerView> ancestor)
+{
+    while (ancestor != nullptr && !ancestor->m_SubtreeMayHavePixels)
+    {
+        ancestor->m_SubtreeMayHavePixels = true;
+        ancestor = ancestor->GetParent();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// Retain the storage when a transform returns to identity. Renderers can
+/// temporarily change and restore transforms several times during a paint.
+///////////////////////////////////////////////////////////////////////////////
+
+bool PServerView::UpdateColorTransform(PColorTransform ColorTransforms::* member, const PColorTransform& transform)
+{
+    if (m_ColorTransforms == nullptr)
+    {
+        if (transform.IsIdentity()) {
+            return false;
+        }
+        m_ColorTransforms = std::make_unique<ColorTransforms>();
+    }
+    else if ((*m_ColorTransforms).*member == transform)
+    {
+        return false;
+    }
+    (*m_ColorTransforms).*member = transform;
+
+    return true;
+}
+
+///////////////////////////////////////////////////////////////////////////////
 /// Clear cache stamps before reusing a geometry generation. Keep movement
 /// snapshots so pending copies can still compare their original mappings.
 ///
@@ -4128,7 +4178,7 @@ void PServerView::AdvanceBackgroundGeneration()
 {
     if (++s_BackgroundGeneration == 0)
     {
-        InvalidateAllBrushCaches();
+        m_RenderTarget.GetServer().InvalidateAllBrushCaches();
         s_BackgroundGeneration = 1;
     }
 }
@@ -4170,11 +4220,50 @@ void PServerView::ExcludeFromPreviousRegions(const PRegion& region, const PIPoin
             }
         }
         m_PrevFullReg->Exclude(region, offset);
-        m_PrevVisibleReg->Exclude(region, offset);
+
+        // The previous regions can share storage even when the current regions differ.
+        if (m_PrevVisibleReg != m_PrevFullReg) {
+            m_PrevVisibleReg->Exclude(region, offset);
+        }
     }
     const PIPoint scrollOffset(m_ScrollOffset);
     for (const Ptr<PServerView>& child : m_ChildrenList) {
         child->ExcludeFromPreviousRegions(region, offset - scrollOffset - child->GetITopLeft() + child->m_DeltaMove);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void PServerView::InvalidateExposedAreas()
+{
+    if (m_VisibleReg->IsEmpty()) {
+        return;
+    }
+    Ptr<PRegion> difference;
+
+    if (m_PrevVisibleReg != nullptr && !m_PrevVisibleReg->IsEmpty())
+    {
+        difference = ptr_new<PRegion>(*m_VisibleReg);
+        difference->Exclude(*m_PrevVisibleReg);
+
+        if (difference->IsEmpty()) {
+            return;
+        }
+    }
+    if (m_DamageReg == nullptr)
+    {
+        // Scrolling and pixel copies can modify pending damage independently of visibility.
+        m_DamageReg = (difference != nullptr) ? std::move(difference) : ptr_new<PRegion>(*m_VisibleReg);
+    }
+    else
+    {
+        const PRegion& exposed = (difference != nullptr) ? *difference : *m_VisibleReg;
+
+        for (const PIRect& clip : exposed.m_Rects) {
+            m_DamageReg->Include(clip);
+        }
     }
 }
 
@@ -4333,7 +4422,7 @@ const PServerBrushState& PServerView::GetBackgroundBrushState() const
                 base = &parent->GetBackgroundBrushState();
             }
         }
-        ResolveBrushState(m_BackgroundBrushState, m_BackgroundBrush, base, m_BackgroundColorTransform);
+        ResolveBrushState(m_BackgroundBrushState, m_BackgroundBrush, base, GetBackgroundColorTransform());
         m_BackgroundCacheGeneration = s_BackgroundGeneration;
     }
     return m_BackgroundBrushState;
@@ -4367,7 +4456,7 @@ const PServerBrushState& PServerView::GetDrawingBrushState(const PServerBrush& b
     {
         const PServerBrushBinding binding{brush, m_DrawingBrush.Origin};
         const PServerBrushState* base = BrushCoversView(binding) ? nullptr : &GetBackgroundBrushState();
-        ResolveBrushState(m_DrawingBrushState, binding, base, m_DrawingBrushColorTransform);
+        ResolveBrushState(m_DrawingBrushState, binding, base, GetDrawingBrushColorTransform());
         m_DrawingCacheBrush = brush;
         m_DrawingCacheGeneration = s_BackgroundGeneration;
     }
@@ -4398,7 +4487,8 @@ PColor PServerView::GetDrawingBrushColor() const
     if (m_DrawingBrush.Brush.GetData().Style == PBrushStyle::SolidPattern)
     {
         const PColor color = m_DrawingBrush.Brush.GetData().Color;
-        return m_DrawingBrushColorTransform.IsIdentity() ? color : m_DrawingBrushColorTransform.Transform(color);
+
+        return (m_ColorTransforms == nullptr || m_ColorTransforms->DrawingBrush.IsIdentity()) ? color : m_ColorTransforms->DrawingBrush.Transform(color);
     }
     const PServerBrushState& state = GetDrawingBrushState();
     if (!state.IsSolid()) {
@@ -4475,7 +4565,8 @@ void PServerView::ResolveBrushState(
 void PServerView::BackgroundBrushChanged()
 {
     AdvanceBackgroundGeneration();
-    if (m_BackgroundBrush.Brush.GetData().Style != PBrushStyle::SolidPattern || !m_BackgroundBrush.Brush.IsOpaque()) {
+
+    if (background_needs_tracking(m_BackgroundBrush.Brush)) {
         MarkBackgroundBrushes();
     }
     if (InvalidateBackgroundDependents(!m_IsUpdating, PViewFlag::ClearBackground) && m_OwnerApplication != nullptr)
@@ -4552,19 +4643,28 @@ bool PServerView::InvalidateBackgroundDependents(bool invalidateSelf, PViewFlags
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PServerView::CaptureBackgrounds()
+void PServerView::CaptureBackgrounds(BackgroundCaptureMode mode)
 {
     if (m_HasBackgroundBrushes)
     {
+        if (mode == BackgroundCaptureMode::FrameChange && !m_SubtreeMayHavePixels) {
+            return;
+        }
         if (!m_HasBackgroundSnapshot)
         {
-            const PServerBrushState& state = GetBackgroundBrushState();
-            m_PreviousBackgroundLayers = state.Layers;
-            m_PreviousBackgroundColor = state.Color;
-            m_HasBackgroundSnapshot = true;
+            // Before a frame change, the full region describes the pixels available for copying.
+            // Newly attached descendants can still have regions from their previous hierarchy.
+            if (mode == BackgroundCaptureMode::Scroll || (m_FullReg != nullptr && !m_FullReg->IsEmpty()))
+            {
+                const PServerBrushState& state = GetBackgroundBrushState();
+
+                m_PreviousBackgroundLayers = state.Layers;
+                m_PreviousBackgroundColor = state.Color;
+                m_HasBackgroundSnapshot = true;
+            }
         }
-        for (Ptr<PServerView> child : m_ChildrenList) {
-            child->CaptureBackgrounds();
+        for (const Ptr<PServerView>& child : m_ChildrenList) {
+            child->CaptureBackgrounds(mode);
         }
     }
 }
@@ -4579,7 +4679,8 @@ void PServerView::ClearBackgroundSnapshots()
     {
         m_HasBackgroundSnapshot = false;
         m_PreviousBackgroundLayers.clear();
-        for (Ptr<PServerView> child : m_ChildrenList) {
+
+        for (const Ptr<PServerView>& child : m_ChildrenList) {
             child->ClearBackgroundSnapshots();
         }
     }
@@ -4717,20 +4818,22 @@ void PServerView::NotifyScreenPositionChanged()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void PServerView::UpdateScreenPos()
+void PServerView::UpdateScreenPos(const PPoint& parentOrigin)
 {
     const PPoint previousScreenPos = m_ScreenPos;
-    const Ptr<PServerView> parent = m_Parent.Lock();
-    if (parent == nullptr) {
-        m_ScreenPos = m_Frame.TopLeft();
-    } else {
-        m_ScreenPos = parent->m_ScreenPos + parent->m_ScrollOffset + m_Frame.TopLeft();
-    }
+
+    m_ScreenPos = parentOrigin + m_Frame.TopLeft();
+
     if (m_IsClientRoot && m_ScreenPos != previousScreenPos) {
         NotifyScreenPositionChanged();
     }
-    for (Ptr<PServerView> child : m_ChildrenList) {
-        child->UpdateScreenPos();
+    if (!m_ChildrenList.empty())
+    {
+        const PPoint childOrigin = m_ScreenPos + m_ScrollOffset;
+
+        for (const Ptr<PServerView>& child : m_ChildrenList) {
+            child->UpdateScreenPos(childOrigin);
+        }
     }
 }
 

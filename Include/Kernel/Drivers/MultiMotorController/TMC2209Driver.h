@@ -151,8 +151,8 @@ private:
     uint32_t    ReadRegister_trw(uint8_t registerAddress) const;
     void        WriteRegister_trw(uint8_t registerAddress, uint32_t data) const;
 
-    static IRQResult MotorStallIRQCallback(IRQn_Type irq, void* userData) { return static_cast<TMC2209Driver*>(userData)->HandleMotorStallIRQ(); }
-    IRQResult HandleMotorStallIRQ();
+    static IRQResult    MotorStallIRQCallback(IRQn_Type irq, void* userData);
+    IRQResult           HandleMotorStallIRQ();
 
     Ptr<TMC2209IODriver>    m_ControlPort;
     DigitalPin              m_DiagPin;

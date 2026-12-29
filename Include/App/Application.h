@@ -22,7 +22,9 @@
 
 #include <ApplicationServer/AppserverMessageReader.h>
 #include <ApplicationServer/Protocol.h>
+#include <ApplicationServer/ViewIDAllocator.h>
 #include <GUI/Brush.h>
+#include <GUI/Font.h>
 #include <GUI/Style/GUIStyleInfo.h>
 #include <Math/Rect.h>
 #include <Ptr/Ptr.h>
@@ -76,8 +78,8 @@ public:
     bool AddChildView(Ptr<PView> parent, Ptr<PView> view, size_t index = INVALID_INDEX);
     bool RemoveView(Ptr<PView> view);
     
-    Ptr<PView> FindView(handler_id handle);
-
+    // Use GetServerHandle() for FindView() and GetHandle() for FindHandler().
+    Ptr<PView> FindView(PViewID id) const;
 
     void SetKeyboardFocus(Ptr<PView> view, bool focus, bool notifyServer);
     Ptr<PView> GetKeyboardFocus() const;
@@ -144,6 +146,9 @@ public:
     PImageID DefineImage(const PImageDescription& description, handle_id bitmapHandle);
     void DeleteImage(PImageID imageID);
 
+    // Hold the application mutex. Each preset is created on first use and shared by this application's views.
+    Ptr<const PFont> GetStandardFont(PFontID font);
+
     // Hold the application mutex while reading the server's font catalog.
     std::vector<PFontFamilyInfo> GetFontFamilies();
 
@@ -179,6 +184,7 @@ public:
         message = {uint32_t(messageSize), TDefinition::HandlerID};
         PAppserverInvoker<TDefinition> invoker;
         invoker(&message + 1, argumentSize, std::forward<TArgTypes>(args)...);
+
         WriteServerMessage(std::span<const uint8_t>(buffer, sizeof(buffer)));
         m_FlushPending = true;
     }
@@ -202,7 +208,8 @@ public:
 protected:
     virtual void WaitForEvents(TimeValNanos deadline) override;
 
-    void RegisterWindowManager();
+    void    RegisterWindowManager();
+    void    AttachWindowProxy(Ptr<PView> parent, Ptr<PView> proxy, PViewID windowID);
 
     template<typename TDefinition, typename TOwner, typename TCallback>
     void RegisterServerHandler(TOwner* owner, TCallback callback)
@@ -241,7 +248,7 @@ private:
 
     struct PendingPointerEvent
     {
-        handler_id          ViewHandle;
+        PViewID             ViewHandle;
         PPointerEvent       Event;
         PPointerCaptureID   CaptureID;
     };
@@ -254,15 +261,25 @@ private:
         bool operator==(const GUIStyleSelection& rhs) const = default;
     };
 
+    struct LayoutOrder
+    {
+        bool operator()(const Ptr<PView>& lhs, const Ptr<PView>& rhs) const noexcept;
+    };
+
+    using LayoutQueue = std::set<Ptr<PView>, LayoutOrder>;
+
     struct LayoutBatch
     {
-        std::set<Ptr<PView>>    Pending;
+        LayoutQueue             Pending;
         std::set<Ptr<PView>>    Updated;
+
+        int     CurrentLevel    = 0;
+        size_t  Pass            = 0;
     };
 
     void NotifyGUIStyleChanged(Ptr<PView> view);
     void AdvanceGUIStyleNotificationCursors(const Ptr<PView>& view);
-    void DetachView(Ptr<PView> view, bool detachChildren);
+    void DetachView(Ptr<PView> view, bool detachChildren, bool failed = false);
     void RemoveViewFromPointerState(Ptr<PView> view);
     
     GUIStyleSelection   ConnectToServer();
@@ -287,7 +304,9 @@ private:
 
     PFontTextMetrics MeasureFontChunk(handle_id fontHandle, std::string_view text, float width, bool includeLast, uint32_t& previousGlyph);
 
-    bool CreateServerView(Ptr<PView> view, handler_id parentHandle, PViewDockType dockType, size_t index);
+    void CreateServerView(Ptr<PView> view, PViewID parentHandle, PViewDockType dockType, size_t index);
+    void HandleViewCreationFailed(PViewID id, PErrorCode error);
+    void HandleViewIDBarrierReached();
     void RegisterViewForLayout(Ptr<PView> view, bool recursive = false);
     void InvalidatePointerPaths();
 
@@ -301,11 +320,11 @@ private:
     bool      SetPointerCapture(PPointerID pointerID, Ptr<PView> view, PPointerCaptureMode mode);
     void      ReleasePointerCapture(PPointerID pointerID, Ptr<PView> view, PPointerCaptureLostReason reason);
     PPointerCaptureRequestID AllocatePointerCaptureRequestID();
-    void      HandlePaint(handler_id viewHandle, const PRect& updateRect);
-    void      HandleViewFrameChanged(handler_id viewHandle, const PRect& frame);
-    void      HandleViewScreenPositionChanged(handler_id viewHandle, const PPoint& screenPosition);
-    void      HandleViewFocusChanged(handler_id viewHandle, bool hasFocus);
-    void      HandleKeyboardEvent(handler_id viewHandle, const PKeyEvent& keyEvent, const PString& text);
+    void      HandlePaint(PViewID viewHandle, const PRect& updateRect);
+    void      HandleViewFrameChanged(PViewID viewHandle, const PRect& frame);
+    void      HandleViewScreenPositionChanged(PViewID viewHandle, const PPoint& screenPosition);
+    void      HandleViewFocusChanged(PViewID viewHandle, bool hasFocus);
+    void      HandleKeyboardEvent(PViewID viewHandle, const PKeyEvent& keyEvent, const PString& text);
     
     uint32_t AllocateKeyboardRequestID();
     
@@ -326,12 +345,17 @@ private:
     void HandleGUIStyleConfiguration(uint32_t requestID, PErrorCode error, const PString& style, const PString& variant);
     void HandleGUIStyleChanged(const PString& style, const PString& variant);
 
-    void      HandlePointerEvent(handler_id viewHandle, const PPointerEvent& pointerEvent, PPointerCaptureID captureID);
+    void      HandlePointerEvent(PViewID viewHandle, const PPointerEvent& pointerEvent, PPointerCaptureID captureID);
     void      DispatchPendingPointerEvents();
-    void      DispatchPointerEvent(handler_id viewHandle, const PPointerEvent& pointerEvent, PPointerCaptureID captureID);
-    void      HandlePointerCaptureRequestReply(PPointerID pointerID, PPointerCaptureRequestID requestID, handler_id rootViewHandle, PPointerCaptureID captureID, const PPointerEvent& pointerEvent);
+    void      DispatchPointerEvent(PViewID viewHandle, const PPointerEvent& pointerEvent, PPointerCaptureID captureID);
+    void      HandlePointerCaptureRequestReply(
+        PPointerID pointerID,
+        PPointerCaptureRequestID requestID,
+        PViewID rootViewHandle,
+        PPointerCaptureID captureID,
+        const PPointerEvent& pointerEvent);
     void      HandlePointerCaptureLost(PPointerID pointerID, PPointerCaptureID captureID, PPointerCaptureLostReason reason);
-    void      HandlePointerRootViewUpdate(handler_id rootViewHandle, const PPointerEvent& pointerEvent, PPointerRootViewUpdateType updateType);
+    void      HandlePointerRootViewUpdate(PViewID rootViewHandle, const PPointerEvent& pointerEvent, PPointerRootViewUpdateType updateType);
     Ptr<PView> GetPointerCaptureView(PPointerID pointerID) const;
     bool      HasConfirmedPointerCapture(PPointerID pointerID) const;
 
@@ -357,6 +381,8 @@ private:
 
     std::array<PBrush, std::to_underlying(PStandardColorID::Count)> m_StandardBrushes;
     std::map<PNamedColors, PBrush> m_NamedBrushes;
+
+    std::array<Ptr<const PFont>, std::to_underlying(PFontID::e_FontCount)> m_StandardFonts;
 
     PObjectWaitGroup        m_ReplyWaitGroup{"appserver_reply"};
     PAppserverMessageReader m_ReplyReader;
@@ -398,11 +424,13 @@ private:
     // A logical batch can remain open after its buffered bytes have been sent.
     bool    m_FlushPending          = false;
 
+    PViewIDAllocator<PView> m_ViewIDs;
+
     std::vector<Ptr<PView>> m_RootViews;
     std::vector<Ptr<PView>> m_GUIStyleNotificationStack;
 
-    std::set<Ptr<PView>>    m_ViewsNeedingLayout;
-    LayoutBatch*            m_ActiveLayout = nullptr;
+    LayoutQueue     m_ViewsNeedingLayout;
+    LayoutBatch*    m_ActiveLayout = nullptr;
 
 
     PApplication(const PApplication &) = delete;

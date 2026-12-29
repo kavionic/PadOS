@@ -127,8 +127,8 @@ public:
 private:
     void PrintChipStatus();
     
-    static IRQResult IRQHandler(IRQn_Type irq, void* userData) { return static_cast<FT5x0xDriver*>(userData)->HandleIRQ(); }
-	IRQResult HandleIRQ();
+    static IRQResult    IRQHandler(IRQn_Type irq, void* userData);
+    IRQResult           HandleIRQ();
 
     DigitalPin   m_PinWAKE;
     DigitalPin   m_PinRESET;

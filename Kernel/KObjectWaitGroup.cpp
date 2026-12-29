@@ -176,9 +176,14 @@ void KObjectWaitGroup::WaitForBlockedThread_trw(TimeValNanos deadline)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PErrorCode KObjectWaitGroup::Wait(KMutex* lock, TimeValNanos deadline, void* readyFlagsBuffer, size_t readyFlagsSize) noexcept
+PErrorCode KObjectWaitGroup::Wait(KWaitMutex lock, TimeValNanos deadline, void* readyFlagsBuffer, size_t readyFlagsSize) noexcept
 {
     kassert(!m_Mutex.IsLocked());
+
+    // Finish removing listeners and release the group mutex before blocking on the caller's mutex.
+    KWaitMutex  released;
+    PScopeExit  relock([&released]() { released.Lock(); });
+
     CRITICAL_SCOPE(m_Mutex);
 
     WaitForBlockedThread_trw(deadline);
@@ -249,13 +254,12 @@ PErrorCode KObjectWaitGroup::Wait(KMutex* lock, TimeValNanos deadline, void* rea
             }
             thread->SetBlockingObject(this);
             m_BlockedThread = thread;
-            if (lock != nullptr) lock->Unlock();
+            released = lock;
+            released.Unlock();
 
             KSWITCH_CONTEXT(); // Make sure we are suspended the moment we re-enable interrupts
         }
     } CRITICAL_END;
-
-    if (!isReady && lock != nullptr) lock->Lock();
 
     m_BlockedThread = nullptr;
     m_BlockedThreadCondition.WakeupAll();
@@ -388,44 +392,34 @@ void kobject_wait_group_clear_trw(handle_id handle)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void kobject_wait_group_wait_trw(handle_id handle, handle_id mutexHandle, void* readyFlagsBuffer, size_t readyFlagsSize)
+void kobject_wait_group_wait_trw(handle_id handle, uint32_t* mutexWord, void* readyFlagsBuffer, size_t readyFlagsSize)
 {
-    Ptr<KMutex> mutex;
-    if (mutexHandle != INVALID_HANDLE) {
-        mutex = KNamedObject::GetObject_trw<KMutex>(mutexHandle);
-    }
-    if (mutex != nullptr) {
-        KNamedObject::ForwardToHandle_trw<KObjectWaitGroup>(handle, static_cast<void(KObjectWaitGroup::*)(KMutex&, void*, size_t)>(&KObjectWaitGroup::Wait_trw), *mutex, readyFlagsBuffer, readyFlagsSize);
-    } else {
-        KNamedObject::ForwardToHandle_trw<KObjectWaitGroup>(handle, static_cast<void(KObjectWaitGroup::*)(void*, size_t)>(&KObjectWaitGroup::Wait_trw), readyFlagsBuffer, readyFlagsSize);
-    }
+    KNamedObject::ForwardToHandle_trw<KObjectWaitGroup>(
+        handle,
+        &KObjectWaitGroup::WaitUser_trw,
+        mutexWord,
+        TimeValNanos::infinit,
+        readyFlagsBuffer,
+        readyFlagsSize);
 }
 
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void kobject_wait_group_wait_timeout_ns_trw(handle_id handle, handle_id mutexHandle, bigtime_t timeout, void* readyFlagsBuffer, size_t readyFlagsSize)
+void kobject_wait_group_wait_timeout_ns_trw(handle_id handle, uint32_t* mutexWord, bigtime_t timeout, void* readyFlagsBuffer, size_t readyFlagsSize)
 {
-    kobject_wait_group_wait_deadline_ns_trw(handle, mutexHandle, (timeout != TimeValNanos::infinit.AsNanoseconds()) ? (kget_monotonic_time_ns() + timeout) : TimeValNanos::infinit.AsNanoseconds(), readyFlagsBuffer, readyFlagsSize);
+    const TimeValNanos  duration    = TimeValNanos::FromNanoseconds(timeout);
+    const TimeValNanos  deadline    = duration.IsInfinit() ? TimeValNanos::infinit : kget_monotonic_time() + duration;
+
+    KNamedObject::ForwardToHandle_trw<KObjectWaitGroup>(handle, &KObjectWaitGroup::WaitUser_trw, mutexWord, deadline, readyFlagsBuffer, readyFlagsSize);
 }
 
-///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
-///////////////////////////////////////////////////////////////////////////////
-
-void kobject_wait_group_wait_deadline_ns_trw(handle_id handle, handle_id mutexHandle, bigtime_t deadline, void* readyFlagsBuffer, size_t readyFlagsSize)
+void kobject_wait_group_wait_deadline_ns_trw(handle_id handle, uint32_t* mutexWord, bigtime_t deadline, void* readyFlagsBuffer, size_t readyFlagsSize)
 {
-    Ptr<KMutex> mutex;
-    if (mutexHandle != INVALID_HANDLE)
-    {
-        mutex = KNamedObject::GetObject_trw<KMutex>(mutexHandle);
-    }
-    if (mutex != nullptr) {
-        KNamedObject::ForwardToHandle_trw<KObjectWaitGroup>(handle, static_cast<void(KObjectWaitGroup::*)(KMutex&, TimeValNanos, void*, size_t)>(&KObjectWaitGroup::WaitDeadline_trw), *mutex, TimeValNanos::FromNanoseconds(deadline), readyFlagsBuffer, readyFlagsSize);
-    } else {
-        KNamedObject::ForwardToHandle_trw<KObjectWaitGroup>(handle, static_cast<void(KObjectWaitGroup::*)(TimeValNanos, void*, size_t)>(&KObjectWaitGroup::WaitDeadline_trw), TimeValNanos::FromNanoseconds(deadline), readyFlagsBuffer, readyFlagsSize);
-    }
+    KNamedObject::ForwardToHandle_trw<KObjectWaitGroup>(
+        handle,
+        &KObjectWaitGroup::WaitUser_trw,
+        mutexWord,
+        TimeValNanos::FromNanoseconds(deadline),
+        readyFlagsBuffer,
+        readyFlagsSize);
 }
 
 } // namespace kernel

@@ -24,6 +24,7 @@
 #include <Kernel/USB/USBHost.h>
 #include <Kernel/HAL/PeripheralMapping.h>
 #include <Kernel/IRQDispatcher.h>
+#include <System/Sections.h>
 
 namespace kernel
 {
@@ -940,7 +941,7 @@ void USBHost_STM32::RequestRecovery()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::SetChannelURBState(USB_PipeIndex pipeIndex, USB_URBState state)
+ITCMC void USBHost_STM32::SetChannelURBState(USB_PipeIndex pipeIndex, USB_URBState state)
 {
     USBHostChannelData& channel = m_ChannelStates[pipeIndex];
 
@@ -1004,7 +1005,7 @@ bool USBHost_STM32::SelectPhyClock(uint32_t clock)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::ActivateChannel(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::ActivateChannel(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData&         channel     = m_ChannelStates[pipeIndex];
     USB_OTG_HostChannelTypeDef& channelRegs = m_HostChannels[pipeIndex];
@@ -1178,6 +1179,8 @@ bool USBHost_STM32::SetupPipe(
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
 uint32_t USBHost_STM32::GetPreparedHCTSIZ(const USBHostChannelData& channel)
 {
@@ -1190,7 +1193,7 @@ uint32_t USBHost_STM32::GetPreparedHCTSIZ(const USBHostChannelData& channel)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::PrepareDMATransfer(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::PrepareDMATransfer(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData& channel = m_ChannelStates[pipeIndex];
 
@@ -1294,8 +1297,10 @@ void USBHost_STM32::PrepareDMATransfer(USB_PipeIndex pipeIndex)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::PrepareInterruptInPacket(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::PrepareInterruptInPacket(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData& channel = m_ChannelStates[pipeIndex];
 
@@ -1325,7 +1330,7 @@ void USBHost_STM32::PrepareInterruptInPacket(USB_PipeIndex pipeIndex)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::StartTransfer(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::StartTransfer(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData& channel = m_ChannelStates[pipeIndex];
     if (channel.SinglePacketInterruptIn) {
@@ -1339,8 +1344,10 @@ void USBHost_STM32::StartTransfer(USB_PipeIndex pipeIndex)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::StartPreparedTransfer(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::StartPreparedTransfer(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData&         channel     = m_ChannelStates[pipeIndex];
     USB_OTG_HostChannelTypeDef& channelRegs = m_HostChannels[pipeIndex];
@@ -1361,16 +1368,20 @@ void USBHost_STM32::StartPreparedTransfer(USB_PipeIndex pipeIndex)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::ScheduleRetry(USB_PipeIndex pipeIndex, uint16_t frames)
+ITCMC void USBHost_STM32::ScheduleRetry(USB_PipeIndex pipeIndex, uint16_t frames)
 {
     m_ChannelStates[pipeIndex].RetryFrames = frames;
     m_PendingSOFChannels |= 0x01u << pipeIndex;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::RetryTransfer(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::RetryTransfer(USB_PipeIndex pipeIndex)
 {
     // Only an empty interrupt IN retry retains DMA ownership across the halt.
     if (m_ChannelStates[pipeIndex].DMATransferActive) {
@@ -1384,7 +1395,7 @@ void USBHost_STM32::RetryTransfer(USB_PipeIndex pipeIndex)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool USBHost_STM32::FinishDMATransfer(USB_PipeIndex pipeIndex, bool commitTransfer, bool transferComplete, bool* madeProgress)
+ITCMC bool USBHost_STM32::FinishDMATransfer(USB_PipeIndex pipeIndex, bool commitTransfer, bool transferComplete, bool* madeProgress)
 {
     USBHostChannelData& channel = m_ChannelStates[pipeIndex];
     if (madeProgress != nullptr) {
@@ -1506,7 +1517,7 @@ bool USBHost_STM32::FinishDMATransfer(USB_PipeIndex pipeIndex, bool commitTransf
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::CompleteChannelCancellation(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::CompleteChannelCancellation(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData& channel = m_ChannelStates[pipeIndex];
 
@@ -1520,7 +1531,7 @@ void USBHost_STM32::CompleteChannelCancellation(USB_PipeIndex pipeIndex)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::RecoverDMATransferError(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::RecoverDMATransferError(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData& channel = m_ChannelStates[pipeIndex];
     channel.RetryFrames = 0;
@@ -1720,7 +1731,7 @@ bool USBHost_STM32::HaltChannel(USB_PipeIndex pipeIndex)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::HaltChannelInternal(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::HaltChannelInternal(USB_PipeIndex pipeIndex)
 {
     USB_OTG_HostChannelTypeDef& channelRegs = m_HostChannels[pipeIndex];
     const bool channelEnabled = (channelRegs.HCCHAR & USB_OTG_HCCHAR_CHENA) != 0;
@@ -1741,7 +1752,7 @@ void USBHost_STM32::HaltChannelInternal(USB_PipeIndex pipeIndex)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult USBHost_STM32::IRQCallback(IRQn_Type irq, void* userData)
+ITCMC IRQResult USBHost_STM32::IRQCallback(IRQn_Type irq, void* userData)
 {
     return static_cast<USBHost_STM32*>(userData)->HandleIRQ();
 }
@@ -1750,7 +1761,7 @@ IRQResult USBHost_STM32::IRQCallback(IRQn_Type irq, void* userData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult USBHost_STM32::HandleIRQ()
+ITCMC IRQResult USBHost_STM32::HandleIRQ()
 {
     if (m_Driver->GetUSBMode() == USB_Mode::Host)
     {
@@ -1845,7 +1856,7 @@ IRQResult USBHost_STM32::HandleIRQ()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData&         channel = m_ChannelStates[pipeIndex];
     USB_OTG_HostChannelTypeDef& channelRegs = m_HostChannels[pipeIndex];
@@ -2077,8 +2088,10 @@ void USBHost_STM32::HandleChannelInIRQ(USB_PipeIndex pipeIndex)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::HandleChannelInExceptions(USB_PipeIndex pipeIndex, uint32_t interrupts)
+ITCMC void USBHost_STM32::HandleChannelInExceptions(USB_PipeIndex pipeIndex, uint32_t interrupts)
 {
     USBHostChannelData&         channel     = m_ChannelStates[pipeIndex];
     USB_OTG_HostChannelTypeDef& channelRegs = m_HostChannels[pipeIndex];
@@ -2139,7 +2152,7 @@ void USBHost_STM32::HandleChannelInExceptions(USB_PipeIndex pipeIndex, uint32_t 
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::HandleChannelOutIRQ(USB_PipeIndex pipeIndex)
+ITCMC void USBHost_STM32::HandleChannelOutIRQ(USB_PipeIndex pipeIndex)
 {
     USBHostChannelData&         channel = m_ChannelStates[pipeIndex];
     USB_OTG_HostChannelTypeDef& channelRegs = m_HostChannels[pipeIndex];
@@ -2329,7 +2342,7 @@ void USBHost_STM32::HandleChannelOutIRQ(USB_PipeIndex pipeIndex)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void USBHost_STM32::HandlePortIRQ()
+ITCMC void USBHost_STM32::HandlePortIRQ()
 {
     const uint32_t  hprt0Src = m_HPRT[0];
     uint32_t        hprt0Dst = hprt0Src;

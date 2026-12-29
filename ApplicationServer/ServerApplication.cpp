@@ -57,6 +57,9 @@ ServerApplication::ServerApplication(
 
     RegisterCommand<ASFlush, &ServerApplication::SlotFlush>();
     RegisterCommand<ASSync, &ServerApplication::SlotSync>();
+    RegisterCommand<ASFlushWithViewIDBarrier, &ServerApplication::SlotFlushWithViewIDBarrier>();
+    RegisterCommand<ASSyncWithViewIDBarrier, &ServerApplication::SlotSyncWithViewIDBarrier>();
+    RegisterCommand<ASWindowManagerViewReleased, &ServerApplication::SlotWindowManagerViewReleased>();
     RegisterCommand<ASCreateView, &ServerApplication::SlotCreateView>();
     RegisterCommand<ASDeleteView, &ServerApplication::SlotDeleteView>();
     RegisterCommand<ASSetPointerCapture, &ServerApplication::SlotSetPointerCapture>();
@@ -207,6 +210,73 @@ void ServerApplication::ResetRenderTargets()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void ServerApplication::InvalidateBrushCaches()
+{
+    for (const ViewSlot& slot : m_Views)
+    {
+        if (slot.View != nullptr && slot.View->GetOwnerApplication() == this) {
+            slot.View->InvalidateBrushCaches();
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::RemoveProxy(PServerView& view)
+{
+    const PViewID id = view.GetManagerHandle();
+
+    if (id != INVALID_HANDLE)
+    {
+        view.SetManagerHandle(INVALID_HANDLE);
+        m_Views[view_id_index(id)] = {};
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::RemoveViews()
+{
+    // An application can exit without explicitly deleting its roots.
+    // Disconnect foreign windows before dismantling the manager's tree.
+    if (m_IsWindowManager)
+    {
+        for (ViewSlot& slot : m_Views)
+        {
+            if (slot.View != nullptr && slot.View->GetOwnerApplication() != this)
+            {
+                slot.View->RemoveThis();
+                slot.View->SetManagerHandle(INVALID_HANDLE);
+                slot = {};
+            }
+        }
+    }
+    for (const ViewSlot& slot : m_Views)
+    {
+        if (slot.View != nullptr && slot.View->GetClientHandle() != INVALID_HANDLE)
+        {
+            const Ptr<PServerView>  view    = slot.View;
+            const Ptr<PServerView>  parent  = view->GetParent();
+
+            if (parent == nullptr || parent->GetOwnerApplication() != this) {
+                DeleteView(view);
+            }
+        }
+    }
+    while (!m_BitmapTargets.empty()) {
+        SlotDeleteBitmap(m_BitmapTargets.begin()->first);
+    }
+    m_Views.clear();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 Ptr<PSrvBitmap> ServerApplication::GetBitmap(handle_id bitmapHandle) const
 {
     auto i = m_BitmapMap.find(bitmapHandle);
@@ -284,7 +354,7 @@ void ServerApplication::HandlePointerCaptureRequestReply(
     PPointerCaptureID captureID,
     const PPointerEvent& pointerEvent)
 {
-    const handler_id rootViewHandle = (rootView != nullptr) ? rootView->GetClientHandle() : INVALID_HANDLE;
+    const PViewID rootViewHandle = (rootView != nullptr) ? rootView->GetClientHandle() : INVALID_HANDLE;
     if (!SendEvent<ASHandlePointerCaptureRequestReply>(pointerID, requestID, rootViewHandle, captureID, pointerEvent))
     {
         p_system_log<PLogSeverity::ERROR>(
@@ -314,9 +384,121 @@ void ServerApplication::HandlePointerCaptureLost(
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-bool ServerApplication::SendEventMessage(std::span<const uint8_t> message)
+void ServerApplication::ReportCreationFailure(PViewID id, const PString& name, PErrorCode error)
 {
-    if (!m_IsWindowManager && m_PendingEvents.size() >= MAX_PENDING_EVENTS)
+    p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "Application '{}' failed to create view '{}' ({}): {}", GetName(), name, id, p_strerror(error));
+
+    if (!SendEvent<ASViewCreationFailed>(id, error)) {
+        Disconnect();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+PServerView* ServerApplication::FindView(PViewID id, bool allowProxy) const
+{
+    const uint32_t index = view_id_index(id);
+
+    if (index >= m_Views.size()) {
+        return nullptr;
+    }
+    const ViewSlot& slot = m_Views[index];
+
+    if (slot.ID != id || slot.View == nullptr) {
+        return nullptr;
+    }
+    if (!allowProxy && m_IsWindowManager && slot.View->GetOwnerApplication() != this) {
+        return nullptr;
+    }
+    return ptr_raw_pointer_cast(slot.View);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::RegisterView(PViewID id, const Ptr<PServerView>& view)
+{
+    if (id < PViewID(PViewIDs::GenerationStep)) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
+    }
+    const uint32_t index = view_id_index(id);
+
+    if (index >= m_Views.size()) {
+        m_Views.resize(index + 1);
+    }
+    ViewSlot& slot = m_Views[index];
+
+    if (slot.View != nullptr)
+    {
+        Disconnect();
+        PERROR_THROW_CODE(PErrorCode::EXIST);
+    }
+    slot = {view, id};
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::ReleaseTree(const Ptr<PServerView>& view)
+{
+    if (view->GetWindowID() != INVALID_HANDLE) {
+        m_Server->UnregisterViewFromWindowManager(*view);
+    }
+    while (!view->GetChildList().empty())
+    {
+        const Ptr<PServerView> child = view->GetChildList().back();
+
+        if (child->GetOwnerApplication() == this)
+        {
+            ReleaseTree(child);
+        }
+        else
+        {
+            child->RemoveThis();
+            RemoveProxy(*child);
+        }
+    }
+    const PViewID id = view->GetClientHandle();
+
+    if (id != INVALID_HANDLE)
+    {
+        view->RemoveThis();
+        view->SetClientHandle(INVALID_HANDLE, nullptr);
+        m_Views[view_id_index(id)] = {};
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::DeleteView(const Ptr<PServerView>& view)
+{
+    PIRect                  frame   = view->GetIFrame();
+    const Ptr<PServerView>  parent  = PServerView::GetOpacParent(view->GetParent(), &frame);
+
+    ReleaseTree(view);
+
+    if (parent != nullptr)
+    {
+        parent->MarkModified(frame);
+        m_Server->UpdateLowestInvalidView(parent);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+bool ServerApplication::SendEventMessage(std::span<const uint8_t> message, bool barrier)
+{
+    // Each connection can have one barrier in flight. Keep its place in FIFO
+    // order even when the ordinary event queue is full.
+    if (!m_IsWindowManager && m_PendingEvents.size() >= MAX_PENDING_EVENTS + size_t(barrier))
     {
         set_last_error(EAGAIN);
         return false;
@@ -453,6 +635,39 @@ void ServerApplication::SlotFlush()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+void ServerApplication::SlotFlushWithViewIDBarrier()
+{
+    SendViewIDBarrier();
+    SlotFlush();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotSyncWithViewIDBarrier()
+{
+    SendViewIDBarrier();
+    SlotSync();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SendViewIDBarrier()
+{
+    // Earlier deletes have revoked every event target. The marker follows
+    // their queued events regardless of the outcome of display submission.
+    if (!SendEvent<ASViewIDBarrierReached>()) {
+        Disconnect();
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 handle_id ServerApplication::AllocateBitmapHandle()
 {
     const handle_id firstHandle = m_NextBitmapHandle;
@@ -526,6 +741,8 @@ bool ServerApplication::CanDeferRegionUpdate(int32_t messageCode) const
     {
         case PAppserverProtocol::FLUSH:
         case PAppserverProtocol::SYNC:
+        case PAppserverProtocol::FLUSH_WITH_VIEW_ID_BARRIER:
+        case PAppserverProtocol::SYNC_WITH_VIEW_ID_BARRIER:
         case PAppserverProtocol::CREATE_VIEW:
         case PAppserverProtocol::CREATE_BITMAP:
         case PAppserverProtocol::LOAD_BITMAP:
@@ -630,60 +847,68 @@ void ServerApplication::SlotSetGUIStyleConfiguration(uint32_t requestID, const P
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotCreateView(handler_id replyTarget, handler_id parentHandle, PViewDockType dockType, size_t index, const PViewFullState& state)
+void ServerApplication::SlotCreateView(PViewID id, PViewID parentHandle, PViewDockType dockType, size_t index, const PViewFullState& state)
 {
-    MsgCreateViewReply reply{};
-    reply.m_ViewHandle = INVALID_HANDLE;
-    PScopeExit sendReply([this, &reply] { SendReply<ASCreateViewReply>(reply); });
+    PServerView* parent = nullptr;
 
+    if (dockType == PViewDockType::RootLevelView)
+    {
+        parent = ptr_raw_pointer_cast(m_Server->GetTopView());
+    }
+    else if (dockType == PViewDockType::ChildView)
+    {
+        // A rejected ancestor already reports failure for the whole branch.
+        parent = FindView(parentHandle);
+
+        if (parent == nullptr) {
+            return;
+        }
+    }
+    try {
+        CreateView(id, parent, dockType, index, state);
+    }
+    PERROR_CATCH(([this, id, &state](PErrorCode error) { ReportCreationFailure(id, state.Name, error); }));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::CreateView(PViewID id, PServerView* parent, PViewDockType dockType, size_t index, const PViewFullState& state)
+{
     Ptr<PServerFontInstance> font = GetFont(state.FontHandle);
-    PServerBrush background;
-    PServerBrush drawing;
-    PErrorCode brushError = PErrorCode::Success;
-    try
-    {
-        background = ResolveBrush(state.BackgroundBrush);
-        drawing = ResolveBrush(state.DrawingBrush);
-    }
-    PERROR_CATCH([&brushError](PErrorCode error) { brushError = error; });
-    Ptr<PServerView> parent;
 
-    if (dockType == PViewDockType::RootLevelView) {
-        parent = m_Server->GetTopView();
-    } else if (dockType == PViewDockType::ChildView) {
-        parent = m_Server->FindView(parentHandle);
+    if (font == nullptr) {
+        PERROR_THROW_CODE(PErrorCode::INVAL);
     }
-    if (font == nullptr || (dockType == PViewDockType::ChildView && parent == nullptr) || brushError != PErrorCode::Success
-        || !state.ColorTransform.IsFinite() || !state.DrawingBrushColorTransform.IsFinite() || !state.BackgroundColorTransform.IsFinite())
-    {
-        return;
-    }
+    PRenderTarget&      target      = (parent != nullptr) ? parent->GetRenderTarget() : m_Server->GetTopView()->GetRenderTarget();
+    const PServerBrush  background  = ResolveBrush(state.BackgroundBrush);
+    const PServerBrush  drawing     = ResolveBrush(state.DrawingBrush);
 
-    PRenderTarget& target = (parent != nullptr) ? parent->GetRenderTarget() : m_Server->GetTopView()->GetRenderTarget();
-    if (parent != nullptr && !parent->IsOnScreen() && parent->GetOwnerApplication() != this) {
-        return;
-    }
-    Ptr<PServerView> view = ptr_new<PServerView>(target, state, std::move(font), background, drawing);
-    if (!m_Server->RegisterView(view)) {
-        return;
-    }
-    if (parent != nullptr) {
-        parent->AddChild(view, index);
-    } else {
-        view->SetIsWindowManagerControlled(true);
-        m_Server->RegisterViewWithWindowManager(view->GetHandle(), dockType, view->GetName(), state.Frame);
-    }
-    view->SetClientHandle(replyTarget, this);
-        
-    reply.m_ViewHandle = view->GetHandle();
-    reply.m_ScreenPosition = view->m_ScreenPos;
+    Ptr<PServerView> view = ptr_new_cast(new PServerView(target, state, std::move(font), background, drawing));
+
     view->Invalidate(true);
+    RegisterView(id, view);
+    PScopeFail rollback([this, &view]() { ReleaseTree(view); });
+
+    view->SetClientHandle(id, this);
+
     if (parent != nullptr)
     {
-        PIRect modifiedFrame = view->GetFrame();
-        const Ptr<PServerView> opacParent = PServerView::GetOpacParent(parent, &modifiedFrame);
-        opacParent->MarkModified(modifiedFrame);
-        m_Server->UpdateLowestInvalidView(opacParent);
+        parent->AddChild(view, index);
+
+        PIRect                  frame   = view->GetFrame();
+        const Ptr<PServerView>  opaque  = PServerView::GetOpacParent(ptr_tmp_cast(parent), &frame);
+
+        if (opaque != nullptr)
+        {
+            opaque->MarkModified(frame);
+            m_Server->UpdateLowestInvalidView(opaque);
+        }
+    }
+    else
+    {
+        m_Server->RegisterViewWithWindowManager(*view, dockType);
     }
 }
 
@@ -691,32 +916,13 @@ void ServerApplication::SlotCreateView(handler_id replyTarget, handler_id parent
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotDeleteView(handler_id clientHandle)
+void ServerApplication::SlotDeleteView(PViewID clientHandle)
 {
-    const Ptr<PServerView> view = m_Server->FindView(clientHandle);
-    if (view != nullptr)
-    {
-        const Ptr<PServerView> parent = view->GetParent();
-        
-        
-        PIRect modifiedFrame = view->GetIFrame();
-        const Ptr<PServerView> opacParent = PServerView::GetOpacParent(parent, &modifiedFrame);
+    const Ptr<PServerView> view = ptr_tmp_cast(FindView(clientHandle));
 
-        if (view->IsWindowManagerControlled()) {
-            m_Server->UnregisterViewFromWindowManager(view->GetHandle());
-        }
-        view->RemoveThis();
-        m_Server->RemoveHandler(view);
-
-        if (opacParent != nullptr)
-        {
-            opacParent->MarkModified(modifiedFrame);
-            m_Server->UpdateLowestInvalidView(opacParent);
-        }
-    }
-    else
-    {
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, clientHandle);
+    // Structural bitmap roots are owned and released by their render target.
+    if (view != nullptr && view->GetClientHandle() != INVALID_HANDLE) {
+        DeleteView(view);
     }
 }
 
@@ -725,25 +931,19 @@ void ServerApplication::SlotDeleteView(handler_id clientHandle)
 ///////////////////////////////////////////////////////////////////////////////
 
 void ServerApplication::SlotSetPointerCapture(
-    handler_id rootViewHandle,
+    PViewID rootViewHandle,
     PPointerID pointerID,
     PPointerCaptureID captureID,
     PPointerCaptureRequestID requestID,
     PPointerCaptureMode mode)
 {
-    const Ptr<PServerView> rootView = m_Server->FindView(rootViewHandle);
+    const Ptr<PServerView> rootView = ptr_tmp_cast(FindView(rootViewHandle));
     if (rootView != nullptr && rootView->GetOwnerApplication() == this && rootView->IsOnScreen())
     {
         SetPointerCapture(pointerID, rootView, captureID, requestID, mode);
     }
     else
     {
-        if (rootView == nullptr) {
-            p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, rootViewHandle);
-        } else {
-            p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: invalid pointer capture root {}", __PRETTY_FUNCTION__, rootViewHandle);
-        }
-
         if (requestID != PInvalidPointerCaptureRequestID)
         {
             PPointerEvent invalidEvent;
@@ -776,9 +976,9 @@ void ServerApplication::SlotReleasePointerCapture(
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotSetKeyboardFocus(handler_id clientHandle, bool focus)
+void ServerApplication::SlotSetKeyboardFocus(PViewID clientHandle, bool focus)
 {
-    const Ptr<PServerView> view = m_Server->FindView(clientHandle);
+    const Ptr<PServerView> view = ptr_tmp_cast(FindView(clientHandle));
     if (view != nullptr && view->IsOnScreen()) {
         m_Server->SetKeyboardFocus(view, focus);
     }
@@ -788,7 +988,14 @@ void ServerApplication::SlotSetKeyboardFocus(handler_id clientHandle, bool focus
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotCreateBitmap(int32_t width, int32_t height, PEColorSpace colorSpace, void* raster, size_t bytesPerRow, uint32_t flags)
+void ServerApplication::SlotCreateBitmap(
+    int32_t width,
+    int32_t height,
+    PEColorSpace colorSpace,
+    void* raster,
+    size_t bytesPerRow,
+    uint32_t flags,
+    PViewID rootID)
 {
     MsgCreateBitmapReply reply;
     try
@@ -805,10 +1012,12 @@ void ServerApplication::SlotCreateBitmap(int32_t width, int32_t height, PEColorS
         m_BitmapMap.emplace(handle, bitmap);
         if (acceptViews)
         {
-            PScopeFail rollback([this, handle]() { m_BitmapMap.erase(handle); });
-            const Ptr<PRenderTarget> target = ptr_new<PRenderTarget>(*m_Server, bitmap, this);
+            PScopeFail rollback([this, handle]() { m_BitmapTargets.erase(handle); m_BitmapMap.erase(handle); });
+
+            const Ptr<PRenderTarget> target = ptr_new<PRenderTarget>(*m_Server, bitmap, this, rootID);
+
             m_BitmapTargets.emplace(handle, target);
-            reply.m_RootViewHandle = target->GetRootView()->GetHandle();
+            RegisterView(rootID, target->GetRootView());
         }
         reply.m_BitmapHandle = handle;
         reply.m_Framebuffer = bitmap->m_Raster;
@@ -850,7 +1059,14 @@ void ServerApplication::SlotLoadBitmap(const PString& path)
 
 void ServerApplication::SlotDeleteBitmap(handle_id bitmapHandle)
 {
-    m_BitmapTargets.erase(bitmapHandle);
+    const auto target = m_BitmapTargets.find(bitmapHandle);
+
+    if (target != m_BitmapTargets.end())
+    {
+        ReleaseTree(target->second->GetRootView());
+        m_Views[view_id_index(target->second->GetRootID())] = {};
+        m_BitmapTargets.erase(target);
+    }
     m_BitmapMap.erase(bitmapHandle);
 }
 
@@ -935,11 +1151,7 @@ void ServerApplication::SlotMeasureFont(handle_id fontHandle, const PString& tex
         if (font == m_FontMap.end()) {
             PERROR_THROW_CODE(PErrorCode::NOENT);
         }
-        reply.Metrics = font->second->MeasureTextChunk(
-            std::string_view(text.data(), text.size()),
-            width,
-            includeLast,
-            reply.PreviousGlyph);
+        reply.Metrics = font->second->MeasureTextChunk(std::string_view(text.data(), text.size()), width, includeLast, reply.PreviousGlyph);
     }
     PERROR_CATCH([&reply](PErrorCode error) { reply.Error = error; });
     SendReply<ASMeasureFontReply>(reply);
@@ -967,46 +1179,36 @@ void ServerApplication::SlotPopMouseCursor(PMouseCursorToken token)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotViewSetFrame(handler_id clientHandle, const PRect& frame, handler_id requestingClient)
+void ServerApplication::SlotViewSetFrame(PViewID clientHandle, const PRect& frame)
 {
-    const Ptr<PServerView> view = m_Server->FindView(clientHandle);
+    PServerView* view = FindView(clientHandle, true);
+
     if (view != nullptr)
     {
         PIRect modifiedFrame = view->GetIFrame();
-        view->SetFrame(frame, requestingClient);
+
+        view->SetFrame(frame, view->GetOwnerApplication() != this);
         modifiedFrame |= view->GetIFrame();
+
         const Ptr<PServerView> opacParent = PServerView::GetOpacParent(view->GetParent(), &modifiedFrame);
+
         if (opacParent != nullptr)
         {
             opacParent->MarkModified(modifiedFrame);
             m_Server->UpdateLowestInvalidView(opacParent);
         }
     }
-    else
-    {
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, clientHandle);
-    }    
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotViewSetFlags(handler_id viewHandle, PViewFlags flags)
+void ServerApplication::SlotViewSetFlags(PViewID viewHandle, PViewFlags flags)
 {
-    const Ptr<PServerView> view = m_Server->FindView(viewHandle);
-    if (view == nullptr)
-    {
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, viewHandle);
-        return;
-    }
-    if (view->GetOwnerApplication() != this)
-    {
-        p_system_log<PLogSeverity::ERROR>(
-            LogCategoryAppServer,
-            "{}: application attempted to set flags on view {} owned by another application",
-            __PRETTY_FUNCTION__,
-            viewHandle);
+    PServerView* view = FindView(viewHandle);
+
+    if (view == nullptr) {
         return;
     }
     const PViewFlags changedFlags = view->GetFlags() ^ flags;
@@ -1025,9 +1227,9 @@ void ServerApplication::SlotViewSetFlags(handler_id viewHandle, PViewFlags flags
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotViewInvalidate(handler_id clientHandle, const PIRect& frame)
+void ServerApplication::SlotViewInvalidate(PViewID clientHandle, const PIRect& frame)
 {
-    const Ptr<PServerView> view = m_Server->FindView(clientHandle);
+    const Ptr<PServerView> view = ptr_tmp_cast(FindView(clientHandle));
     if (view != nullptr)
     {
         PIRect invalidFrame = frame + PIPoint(view->GetScrollOffset());
@@ -1040,19 +1242,15 @@ void ServerApplication::SlotViewInvalidate(handler_id clientHandle, const PIRect
         }
         m_Server->UpdateLowestInvalidView(opaqueParent);
     }
-    else
-    {
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, clientHandle);
-    }    
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotViewInvalidateFull(handler_id viewHandle, bool recursive)
+void ServerApplication::SlotViewInvalidateFull(PViewID viewHandle, bool recursive)
 {
-    const Ptr<PServerView> view = m_Server->FindView(viewHandle);
+    const Ptr<PServerView> view = ptr_tmp_cast(FindView(viewHandle));
     if (view != nullptr)
     {
         view->Invalidate(recursive);
@@ -1065,35 +1263,56 @@ void ServerApplication::SlotViewInvalidateFull(handler_id viewHandle, bool recur
         }
         m_Server->UpdateLowestInvalidView(opaqueParent);
     }
-    else
-    {
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, viewHandle);
-    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotViewAddChild(size_t index, handler_id viewHandle, handler_id childHandle, handler_id managerHandle)
+void ServerApplication::SlotViewAddChild(size_t index, PViewID parentID, PViewID windowID, PViewID proxyID)
 {
-    const Ptr<PServerView> view = m_Server->FindView(viewHandle);
-    if (view != nullptr)
-    {
-        Ptr<PServerView> child = m_Server->FindView(childHandle);
-        if (child != nullptr && child->IsOnScreen() && view->IsOnScreen())
-        {
-            child->SetManagerHandle(managerHandle);
-            view->AddChild(child, index);
+    PServerView*            parent  = FindView(parentID);
+    const Ptr<PServerView>  child   = ptr_tmp_cast(m_Server->FindWindow(this, windowID));
 
-            PIRect modifiedFrame = view->GetIFrame();
-            Ptr<PServerView> opacParent = PServerView::GetOpacParent(view->GetParent(), &modifiedFrame);
-            if (opacParent != nullptr)
-            {
-                opacParent->MarkModified(modifiedFrame);
-                m_Server->UpdateLowestInvalidView(opacParent);
-            }
+    // A window can have been withdrawn while its registration was in transit.
+    if (child == nullptr || child->GetManagerHandle() != INVALID_HANDLE) {
+        return;
+    }
+    ServerApplication* owner = child->GetOwnerApplication();
+
+    try
+    {
+        if (parent == nullptr || !parent->IsOnScreen() || owner == this) {
+            PERROR_THROW_CODE(PErrorCode::INVAL);
         }
+        AttachWindow(*parent, child, proxyID, index);
+    }
+    PERROR_CATCH(([owner, &child](PErrorCode error)
+    {
+        const PViewID id = child->GetClientHandle();
+
+        owner->DeleteView(child);
+        owner->ReportCreationFailure(id, child->GetName(), error);
+    }));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::AttachWindow(PServerView& parent, const Ptr<PServerView>& child, PViewID proxyID, size_t index)
+{
+    RegisterView(proxyID, child);
+    child->SetManagerHandle(proxyID);
+    parent.AddChild(child, index);
+
+    PIRect                  frame   = child->GetIFrame();
+    const Ptr<PServerView>  opaque  = PServerView::GetOpacParent(ptr_tmp_cast(&parent), &frame);
+
+    if (opaque != nullptr)
+    {
+        opaque->MarkModified(frame);
+        m_Server->UpdateLowestInvalidView(opaque);
     }
 }
 
@@ -1101,27 +1320,36 @@ void ServerApplication::SlotViewAddChild(size_t index, handler_id viewHandle, ha
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotViewSetDrawRegion(handler_id viewHandle, bool enabled, const PRegion& region)
+void ServerApplication::SlotWindowManagerViewReleased(PViewID windowID)
 {
-    ForwardToView(viewHandle, &PServerView::SetDrawRegion, enabled ? ptr_new<PRegion>(region) : nullptr);
+    m_Server->AcknowledgeWindow(this, windowID);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotViewSetShapeRegion(handler_id viewHandle, bool enabled, const PRegion& region)
+void ServerApplication::SlotViewSetDrawRegion(PViewID viewHandle, bool enabled, const PRegion& region)
 {
-    const Ptr<PServerView> view = m_Server->FindView(viewHandle);
+    PServerView* view = FindView(viewHandle);
+
+    if (view != nullptr) {
+        view->SetDrawRegion(enabled ? ptr_new<PRegion>(region) : nullptr);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
+void ServerApplication::SlotViewSetShapeRegion(PViewID viewHandle, bool enabled, const PRegion& region)
+{
+    const Ptr<PServerView> view = ptr_tmp_cast(FindView(viewHandle));
     if (view != nullptr)
     {
         view->SetShapeRegion(enabled ? ptr_new<PRegion>(region) : nullptr);
         const Ptr<PServerView> opaqueParent = PServerView::GetOpacParent(view->GetParent());
         m_Server->UpdateLowestInvalidView(opaqueParent);
-    }
-    else
-    {
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, viewHandle);
     }
 }
 
@@ -1140,9 +1368,10 @@ void ServerApplication::SlotSync()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotViewShow(handler_id viewHandle, bool show)
+void ServerApplication::SlotViewShow(PViewID viewHandle, bool show)
 {
-    const Ptr<PServerView> view = m_Server->FindView(viewHandle);
+    PServerView* view = FindView(viewHandle, true);
+
     if (view != nullptr)
     {
         const bool wasVisible = view->IsVisible();
@@ -1158,21 +1387,23 @@ void ServerApplication::SlotViewShow(handler_id viewHandle, bool show)
             }
         }
     }
-    else
-    {
-        p_system_log<PLogSeverity::ERROR>(LogCategoryAppServer, "{}: no view with ID {}", __PRETTY_FUNCTION__, viewHandle);
-    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void ServerApplication::SlotViewSetFont(handler_id viewHandle, handle_id fontHandle)
+void ServerApplication::SlotViewSetFont(PViewID viewHandle, handle_id fontHandle)
 {
-    Ptr<PServerFontInstance> font = GetFont(fontHandle);
-    if (font == nullptr) {
-        PERROR_THROW_CODE(PErrorCode::NOENT);
+    PServerView* view = FindView(viewHandle);
+
+    if (view != nullptr)
+    {
+        Ptr<PServerFontInstance> font = GetFont(fontHandle);
+
+        if (font == nullptr) {
+            PERROR_THROW_CODE(PErrorCode::NOENT);
+        }
+        view->SetFont(std::move(font));
     }
-    ForwardToView(viewHandle, &PServerView::SetFont, std::move(font));
 }

@@ -13,6 +13,7 @@
 #include <Kernel/KStackFrames.h>
 #include <Kernel/Profiler/KGProfSampler.h>
 #include <Kernel/Scheduler.h>
+#include <System/Sections.h>
 
 namespace kernel
 {
@@ -39,7 +40,7 @@ extern "C" PGProfThreadState* p_gprof_get_thread_state()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-void __attribute__((no_instrument_function)) kgprof_record_sample(const KExceptionStackFrame* exceptionFrame) noexcept
+ITCMC void __attribute__((no_instrument_function)) kgprof_record_sample(const KExceptionStackFrame* exceptionFrame) noexcept
 {
     KGProfData& profilerData = g_KGProfData;
     if (profilerData.State != KGProfState::Running || exceptionFrame == nullptr) {
@@ -59,7 +60,7 @@ void __attribute__((no_instrument_function)) kgprof_record_sample(const KExcepti
     for (size_t imageIndex = 0; imageIndex < profilerData.Images.size(); ++imageIndex)
     {
         KGProfImageData& image = profilerData.Images[imageIndex];
-        for (KGProfRegionData& region : image.Regions)
+        for (KGProfRegionData& region : image.GetRegions())
         {
             if (programCounter >= region.ActualLowPC && programCounter < region.ActualHighPC)
             {

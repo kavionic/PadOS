@@ -131,4 +131,39 @@ TEST(Region, EqualityUsesStoredOrderAndSelfOperationsPreserveContents)
     EXPECT_EQ(region, expected);
 }
 
+TEST(Region, RepeatedExclusionsCoverEachRemainingPixelExactlyOnce)
+{
+    constexpr PIRect    BOUNDS(0, 0, 12, 8);
+    constexpr PIRect    EXCLUSIONS[] = {PIRect(1, 1, 4, 4), PIRect(6, 1, 9, 4), PIRect(3, 2, 7, 6), PIRect(-2, 5, 5, 9), PIRect(3, 2, 7, 6), BOUNDS};
+
+    PRegion region(BOUNDS);
+    bool    excluded[BOUNDS.Height()][BOUNDS.Width()] = {};
+
+    for (const PIRect& exclusion : EXCLUSIONS)
+    {
+        region.Exclude(exclusion);
+
+        for (const PIRect& clip : region.m_Rects)
+        {
+            ASSERT_TRUE(clip.IsValid());
+            ASSERT_EQ(clip & BOUNDS, clip);
+        }
+        for (int y = 0; y < BOUNDS.Height(); ++y)
+        {
+            for (int x = 0; x < BOUNDS.Width(); ++x)
+            {
+                const PIPoint   point(x, y);
+                int             coverage = 0;
+
+                excluded[y][x] |= exclusion.DoIntersect(point);
+
+                for (const PIRect& clip : region.m_Rects) {
+                    coverage += clip.DoIntersect(point);
+                }
+                ASSERT_EQ(coverage, excluded[y][x] ? 0 : 1) << "Pixel (" << x << ", " << y << ")";
+            }
+        }
+    }
+}
+
 } // namespace pados_tests_region

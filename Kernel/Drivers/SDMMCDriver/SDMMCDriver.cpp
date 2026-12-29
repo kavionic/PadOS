@@ -21,6 +21,7 @@
 #include <Kernel/VFS/KFSVolume.h>
 #include <Kernel/VFS/KDriverManager.h>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 #include <Utils/Utils.h>
 #include <Utils/String.h>
 #include <DeviceControl/SDCARD.h>
@@ -267,11 +268,16 @@ void SDMMCDriver::ReadStat(Ptr<KFSVolume> volume, Ptr<KInode> inode, struct stat
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-IRQResult SDMMCDriver::HandleIRQ()
+ITCMC IRQResult SDMMCDriver::IRQHandler(IRQn_Type irq, void* userData)
+{
+    return static_cast<SDMMCDriver*>(userData)->HandleIRQ();
+}
+
+ITCMC IRQResult SDMMCDriver::HandleIRQ()
 {
 	if (m_PinCD.GetAndClearInterruptStatus())
 	{
-		m_CardDetectCondition.Wakeup(1);
+        m_CardDetectCondition.WakeupOne();
 		return IRQResult::HANDLED;
 	}
 	return IRQResult::UNHANDLED;
@@ -674,7 +680,7 @@ void SDMMCDriver::SetState(CardState state)
     if (state != m_CardState)
     {
         m_CardState = state;
-        m_CardStateCondition.Wakeup(0);
+        m_CardStateCondition.WakeupAll();
     }
 }
 

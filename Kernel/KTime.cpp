@@ -11,6 +11,7 @@
 #include <Kernel/Scheduler.h>
 #include <Kernel/HAL/STM32/RealtimeClock.h>
 #include <System/ExceptionHandling.h>
+#include <System/Sections.h>
 
 namespace kernel
 {
@@ -64,7 +65,7 @@ time_t kget_system_ticks_hires() noexcept
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-time_t kget_monotonic_time_hires_ns() noexcept
+ITCMC time_t kget_monotonic_time_hires_ns() noexcept
 {
     const double coreFrequencyScale = Kernel::GetCoreFrequencyToNanosecondScale();
     time_t      time;
@@ -87,7 +88,7 @@ time_t kget_monotonic_time_hires_ns() noexcept
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-TimeValNanos kget_monotonic_time_hires() noexcept
+ITCMC TimeValNanos kget_monotonic_time_hires() noexcept
 {
     return TimeValNanos::FromNanoseconds(kget_monotonic_time_hires_ns());
 }

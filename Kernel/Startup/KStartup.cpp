@@ -42,6 +42,7 @@
 #endif // PADOS_MODULE_DEBUG_CONSOLE
 
 extern "C" void __libc_init_array(void);
+extern "C" void newlib_retarget_locks_initialize();
 
 extern uint8_t _idle_tls_start;
 extern uint8_t _idle_tls_end;
@@ -192,7 +193,8 @@ void* main_thread_entry(void* argument)
 
 static void* init_thread_entry(void* arguments)
 {
-    // Run global constructors.
+    // Before the first context switch the current thread ID is zero, which denotes an unlocked mutex.
+    newlib_retarget_locks_initialize();
     __libc_init_array();
 
 #ifdef PADOS_TIME_ZONE

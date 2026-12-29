@@ -147,7 +147,8 @@ uint32_t PView::GetInstanceCount()
 ///////////////////////////////////////////////////////////////////////////////
 
 PView::PView(const PString& name, PViewFlags flags)
-    : PViewBase(name, PRect(), PPoint(), flags, PViewHitMode::HitTest, 0, 1.0f)
+    : PEventHandler(name)
+    , PViewBase(PRect(), PPoint(), flags, PViewHitMode::HitTest, 0, 1.0f)
 {
     ++s_InstanceCount;
 }
@@ -170,8 +171,8 @@ static PSizeOverride GetSizeOverride(pugi::xml_attribute absoluteAttr, pugi::xml
 ///////////////////////////////////////////////////////////////////////////////
 
 PView::PView(PViewFactoryContext& context, const pugi::xml_node& xmlData)
-    : PViewBase(
-        xmlData.attribute("name").value(),
+    : PEventHandler(xmlData.attribute("name").value())
+    , PViewBase(
         PRect(),
         PPoint(),
         context.GetFlagsAttribute<PViewFlags>(xmlData, PVIEW_FLAG_MAP, "flags", PViewFlags::zero),
@@ -286,13 +287,6 @@ PView::PView(PViewFactoryContext& context, const pugi::xml_node& xmlData)
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-PView::PView(handler_id serverHandle, const PString& name, const PRect& frame)
-    : PViewBase(name, frame, PPoint(), PViewFlag::Eavesdropper | PViewFlag::WillDraw, PViewHitMode::HitTest, 0, 1.0f)
-{
-    m_ServerHandle = serverHandle;
-    ++s_InstanceCount;
-}
-
 PView::~PView()
 {
     if (m_VScrollBar != nullptr) {
@@ -348,13 +342,12 @@ const PGUIStyle* PView::GetStyle() const
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
-handler_id PView::GetParentServerHandle() const
+PViewID PView::GetParentServerHandle() const
 {
     for (Ptr<const PView> i = GetParent(); i != nullptr; i = i->GetParent())
     {
-        handler_id curParentHandle = i->GetServerHandle();
-        if (curParentHandle != INVALID_HANDLE) {
-            return curParentHandle;
+        if (i->m_ServerCreationFailed || i->m_ServerHandle != INVALID_HANDLE) {
+            return i->m_ServerHandle;
         }
     }
     return INVALID_HANDLE;
@@ -377,6 +370,8 @@ PViewFullState PView::GetFullState() const
         || (m_DrawingBrush.IsValid() && m_DrawingBrush.GetApplication() != application)) {
         PERROR_THROW_CODE_WHAT(PErrorCode::INVAL, "Brush belongs to another application");
     }
+    const Ptr<ColorTransforms>& transforms = GetEffectiveColorTransforms();
+
     return PViewFullState{
         .Name                       = GetName(),
         .DashPattern                = m_DashPattern,
@@ -387,9 +382,9 @@ PViewFullState PView::GetFullState() const
         .PenPosition                = m_PenPosition,
         .BackgroundBrushOrigin      = m_BackgroundBrushOrigin,
         .DrawingBrushOrigin         = m_DrawingBrushOrigin,
-        .ColorTransform             = m_EffectiveColorTransform,
-        .DrawingBrushColorTransform = m_EffectiveDrawingBrushColorTransform,
-        .BackgroundColorTransform   = m_EffectiveBackgroundColorTransform,
+        .ColorTransform             = ReadTransform(transforms, &ColorTransforms::Foreground),
+        .DrawingBrushColorTransform = ReadTransform(transforms, &ColorTransforms::DrawingBrush),
+        .BackgroundColorTransform   = ReadTransform(transforms, &ColorTransforms::Background),
         .BackgroundBrush            = m_BackgroundBrush.GetServerData(),
         .DrawingBrush               = m_DrawingBrush.GetServerData(),
         .Flags                      = m_Flags,
@@ -1537,14 +1532,7 @@ void PView::HandlePointerEvent(const PPointerEvent& pointerEvent)
 
 void PView::SetColorTransform(const PColorTransform& transform)
 {
-    if (!transform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    if (m_ColorTransform != transform)
-    {
-        m_ColorTransform = transform;
-        UpdateEffectiveColorTransform();
-    }
+    SetLocalColorTransform(PViewFlag::IgnoreParentColorTransform, &ColorTransforms::Foreground, transform);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1553,14 +1541,7 @@ void PView::SetColorTransform(const PColorTransform& transform)
 
 void PView::SetDrawingBrushColorTransform(const PColorTransform& transform)
 {
-    if (!transform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    if (m_DrawingBrushColorTransform != transform)
-    {
-        m_DrawingBrushColorTransform = transform;
-        UpdateEffectiveDrawingBrushColorTransform();
-    }
+    SetLocalColorTransform(PViewFlag::IgnoreParentDrawingBrushColorTransform, &ColorTransforms::DrawingBrush, transform);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1569,14 +1550,7 @@ void PView::SetDrawingBrushColorTransform(const PColorTransform& transform)
 
 void PView::SetBackgroundColorTransform(const PColorTransform& transform)
 {
-    if (!transform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    if (m_BackgroundColorTransform != transform)
-    {
-        m_BackgroundColorTransform = transform;
-        UpdateEffectiveBackgroundColorTransform();
-    }
+    SetLocalColorTransform(PViewFlag::IgnoreParentBackgroundColorTransform, &ColorTransforms::Background, transform);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -2076,19 +2050,32 @@ void PView::Sync()
 /// \author Kurt Skauen
 ///////////////////////////////////////////////////////////////////////////////
 
+Ptr<const PFont> PView::GetInitialFont()
+{
+    PApplication* application = PApplication::GetCurrentApplication();
+
+    if (application == nullptr) {
+        PERROR_THROW_CODE(PErrorCode::NOENT);
+    }
+    return application->GetStandardFont(PFontID::e_FontLarge);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// \author Kurt Skauen
+///////////////////////////////////////////////////////////////////////////////
+
 void PView::HandleFlagsChanged(PViewFlags changedFlags)
 {
     if (!HasFlags(PViewFlag::Eavesdropper) && !changedFlags.HasAny(PViewFlag::Eavesdropper))
     {
         Post<ASViewSetFlags>(GetFlags());
-        if (changedFlags.HasAny(PViewFlag::IgnoreParentColorTransform)) {
-            UpdateEffectiveColorTransform();
-        }
-        if (changedFlags.HasAny(PViewFlag::IgnoreParentDrawingBrushColorTransform)) {
-            UpdateEffectiveDrawingBrushColorTransform();
-        }
-        if (changedFlags.HasAny(PViewFlag::IgnoreParentBackgroundColorTransform)) {
-            UpdateEffectiveBackgroundColorTransform();
+        if (changedFlags.HasAny(PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS))
+        {
+            const Ptr<PView> parent = GetParent();
+
+            if (parent != nullptr) {
+                BindColorTransforms(parent->GetEffectiveColorTransforms(), changedFlags & PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS);
+            }
         }
     }
     if (changedFlags.HasAny(PViewFlag::IgnoreWhenHidden) && !IsVisible())
@@ -2104,91 +2091,214 @@ void PView::HandleFlagsChanged(PViewFlags changedFlags)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
+/// The IgnoreParent bits also identify channels in a change mask. A local
+/// writer knows which value changed before descendants see the in-place edit.
 ///////////////////////////////////////////////////////////////////////////////
 
-void PView::UpdateEffectiveColorTransform()
+void PView::SetLocalColorTransform(PViewFlag channel, ColorTransformMember member, const PColorTransform& transform)
 {
+    const bool  first       = m_LocalColorTransforms == nullptr;
+    const bool  inherited   = m_ColorTransformSource == ColorTransformSource::Inherited;
+
+    if (first)
+    {
+        if (transform.IsIdentity()) {
+            return;
+        }
+        Ptr<ColorTransforms> local = ptr_new<ColorTransforms>();
+
+        if (inherited) {
+            BeginComposingColorTransforms();
+        }
+        m_LocalColorTransforms = std::move(local);
+    }
+    else if ((*m_LocalColorTransforms).*member == transform)
+    {
+        return;
+    }
+    (*m_LocalColorTransforms).*member = transform;
+
     if (HasFlags(PViewFlag::Eavesdropper)) {
         return;
     }
-    PColorTransform transform = m_ColorTransform;
-    const Ptr<const PView> parent = GetParent();
-    if (parent != nullptr && !HasFlags(PViewFlag::IgnoreParentColorTransform) && !parent->m_EffectiveColorTransform.IsIdentity()) {
-        transform = transform.IsIdentity() ? parent->m_EffectiveColorTransform : parent->m_EffectiveColorTransform * transform;
-    }
-    if (!transform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    if (m_EffectiveColorTransform != transform)
+    if (m_ColorTransformSource == ColorTransformSource::Local)
     {
-        m_EffectiveColorTransform = transform;
-        Post<ASViewSetColorTransform>(transform);
-        for (const Ptr<PView>& child : m_ChildrenList)
-        {
-            if (!child->HasFlags(PViewFlag::IgnoreParentColorTransform)) {
-                child->UpdateEffectiveColorTransform();
-            }
-        }
+        PropagateColorTransforms(channel, first);
+    }
+    else
+    {
+        const Ptr<PView> parent = GetParent();
+
+        UpdateComposedColorTransforms(parent->GetEffectiveColorTransforms(), channel, inherited);
     }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
+/// Only an unfiltered child without local storage can follow a whole group.
+/// Even an ignored identity transform could change in place later.
 ///////////////////////////////////////////////////////////////////////////////
 
-void PView::UpdateEffectiveDrawingBrushColorTransform()
+void PView::BindColorTransforms(const Ptr<ColorTransforms>& parent, PViewFlags affected)
 {
-    if (HasFlags(PViewFlag::Eavesdropper)) {
-        return;
-    }
-    PColorTransform transform = m_DrawingBrushColorTransform;
-    const Ptr<const PView> parent = GetParent();
-    if (parent != nullptr && !HasFlags(PViewFlag::IgnoreParentDrawingBrushColorTransform) && !parent->m_EffectiveDrawingBrushColorTransform.IsIdentity()) {
-        transform = transform.IsIdentity() ? parent->m_EffectiveDrawingBrushColorTransform : parent->m_EffectiveDrawingBrushColorTransform * transform;
-    }
-    if (!transform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
-    }
-    if (m_EffectiveDrawingBrushColorTransform != transform)
+    if (m_ColorTransformSource == ColorTransformSource::Composed)
     {
-        m_EffectiveDrawingBrushColorTransform = transform;
-        Post<ASViewSetDrawingBrushColorTransform>(transform);
-        for (const Ptr<PView>& child : m_ChildrenList)
-        {
-            if (!child->HasFlags(PViewFlag::IgnoreParentDrawingBrushColorTransform)) {
-                child->UpdateEffectiveDrawingBrushColorTransform();
-            }
-        }
+        UpdateComposedColorTransforms(parent, affected, false);
+    }
+    else if (parent == nullptr || HasFlagsAll(PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS))
+    {
+        SetColorTransformSource(ColorTransformSource::Local, nullptr);
+    }
+    else if (m_LocalColorTransforms == nullptr && !HasFlags(PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS))
+    {
+        SetColorTransformSource(ColorTransformSource::Inherited, parent);
+    }
+    else
+    {
+        BeginComposingColorTransforms();
+        UpdateComposedColorTransforms(parent, affected, true);
     }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-/// \author Kurt Skauen
+/// Rebind descendants even when the new group currently produces identical
+/// colors. The previous owner can subsequently change its group in place.
 ///////////////////////////////////////////////////////////////////////////////
 
-void PView::UpdateEffectiveBackgroundColorTransform()
+void PView::SetColorTransformSource(ColorTransformSource source, Ptr<ColorTransforms> transforms)
 {
-    if (HasFlags(PViewFlag::Eavesdropper)) {
+    if (m_ColorTransformSource == source && m_EffectiveColorTransforms == transforms) {
         return;
     }
-    PColorTransform transform = m_BackgroundColorTransform;
-    const Ptr<const PView> parent = GetParent();
-    if (parent != nullptr && !HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform) && !parent->m_EffectiveBackgroundColorTransform.IsIdentity()) {
-        transform = transform.IsIdentity() ? parent->m_EffectiveBackgroundColorTransform : parent->m_EffectiveBackgroundColorTransform * transform;
+    const Ptr<ColorTransforms>& previous    = GetEffectiveColorTransforms();
+    const Ptr<ColorTransforms>& next        = (source == ColorTransformSource::Local) ? m_LocalColorTransforms : transforms;
+
+    PViewFlags changed;
+
+    if (ReadTransform(previous, &ColorTransforms::Foreground) != ReadTransform(next, &ColorTransforms::Foreground)) {
+        changed |= PViewFlag::IgnoreParentColorTransform;
     }
-    if (!transform.IsFinite()) {
-        PERROR_THROW_CODE(PErrorCode::INVAL);
+    if (ReadTransform(previous, &ColorTransforms::DrawingBrush) != ReadTransform(next, &ColorTransforms::DrawingBrush)) {
+        changed |= PViewFlag::IgnoreParentDrawingBrushColorTransform;
     }
-    if (m_EffectiveBackgroundColorTransform != transform)
+    if (ReadTransform(previous, &ColorTransforms::Background) != ReadTransform(next, &ColorTransforms::Background)) {
+        changed |= PViewFlag::IgnoreParentBackgroundColorTransform;
+    }
+    m_ColorTransformSource = source;
+    m_EffectiveColorTransforms = std::move(transforms);
+    PropagateColorTransforms(changed, true);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// Start with the previous output so that unmodified channels need no
+/// recalculation and changed channels can be compared before publishing.
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::BeginComposingColorTransforms()
+{
+    const Ptr<ColorTransforms>& previous    = GetEffectiveColorTransforms();
+    Ptr<ColorTransforms>        composed    = ptr_new<ColorTransforms>();
+
+    if (previous != nullptr)
     {
-        m_EffectiveBackgroundColorTransform = transform;
-        Post<ASViewSetBackgroundColorTransform>(transform);
-        for (const Ptr<PView>& child : m_ChildrenList)
+        composed->Foreground = previous->Foreground;
+        composed->DrawingBrush = previous->DrawingBrush;
+        composed->Background = previous->Background;
+    }
+    m_EffectiveColorTransforms = std::move(composed);
+    m_ColorTransformSource = ColorTransformSource::Composed;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// A composed group belongs to this view for the rest of the attachment.
+/// Descendants can read it but only its owner updates its matrices.
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::UpdateComposedColorTransforms(const Ptr<ColorTransforms>& parent, PViewFlags affected, bool sourceChanged)
+{
+    PViewFlags changed;
+
+    const auto update = [this, &parent, &changed](PViewFlag channel, ColorTransformMember member)
+    {
+        const PColorTransform&  local       = ReadTransform(m_LocalColorTransforms, member);
+        const PColorTransform&  inherited   = HasFlags(channel) ? PColorTransform::identity : ReadTransform(parent, member);
+        PColorTransform&        effective   = (*m_EffectiveColorTransforms).*member;
+
+        const auto assign = [&effective, &changed, channel](const PColorTransform& value)
         {
-            if (!child->HasFlags(PViewFlag::IgnoreParentBackgroundColorTransform)) {
-                child->UpdateEffectiveBackgroundColorTransform();
+            if (effective != value)
+            {
+                effective = value;
+                changed |= channel;
             }
+        };
+
+        if (inherited.IsIdentity()) {
+            assign(local);
+        } else if (local.IsIdentity()) {
+            assign(inherited);
+        } else {
+            assign(inherited * local);
+        }
+    };
+
+    if (affected.Has(PViewFlag::IgnoreParentColorTransform)) {
+        update(PViewFlag::IgnoreParentColorTransform, &ColorTransforms::Foreground);
+    }
+    if (affected.Has(PViewFlag::IgnoreParentDrawingBrushColorTransform)) {
+        update(PViewFlag::IgnoreParentDrawingBrushColorTransform, &ColorTransforms::DrawingBrush);
+    }
+    if (affected.Has(PViewFlag::IgnoreParentBackgroundColorTransform)) {
+        update(PViewFlag::IgnoreParentBackgroundColorTransform, &ColorTransforms::Background);
+    }
+    PropagateColorTransforms(changed, sourceChanged);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+/// Inherited groups already contain the new values. Forward the owner's mask
+/// without comparing a matrix with itself or acquiring another reference.
+///////////////////////////////////////////////////////////////////////////////
+
+void PView::PropagateColorTransforms(PViewFlags changed, bool sourceChanged)
+{
+    if (changed.Empty() && !sourceChanged) {
+        return;
+    }
+    const Ptr<ColorTransforms>& transforms = GetEffectiveColorTransforms();
+
+    if (changed.Has(PViewFlag::IgnoreParentColorTransform)) {
+        Post<ASViewSetColorTransform>(ReadTransform(transforms, &ColorTransforms::Foreground));
+    }
+    if (changed.Has(PViewFlag::IgnoreParentDrawingBrushColorTransform)) {
+        Post<ASViewSetDrawingBrushColorTransform>(ReadTransform(transforms, &ColorTransforms::DrawingBrush));
+    }
+    if (changed.Has(PViewFlag::IgnoreParentBackgroundColorTransform)) {
+        Post<ASViewSetBackgroundColorTransform>(ReadTransform(transforms, &ColorTransforms::Background));
+    }
+    for (const Ptr<PView>& child : m_ChildrenList)
+    {
+        if (child->HasFlags(PViewFlag::Eavesdropper)) {
+            continue;
+        }
+        if (child->m_ColorTransformSource == ColorTransformSource::Inherited)
+        {
+            if (sourceChanged)
+            {
+                child->m_EffectiveColorTransforms = transforms;
+                child->m_ColorTransformSource = (transforms != nullptr) ? ColorTransformSource::Inherited : ColorTransformSource::Local;
+            }
+            child->PropagateColorTransforms(changed, sourceChanged);
+        }
+        else if (child->m_ColorTransformSource == ColorTransformSource::Composed)
+        {
+            const PViewFlags affected = changed & ~child->m_Flags;
+
+            if (!affected.Empty()) {
+                child->UpdateComposedColorTransforms(transforms, affected, false);
+            }
+        }
+        else if (sourceChanged && transforms != nullptr)
+        {
+            child->BindColorTransforms(transforms, changed);
         }
     }
 }
@@ -2201,9 +2311,11 @@ void PView::UpdateEffectiveBackgroundColorTransform()
 
 void PView::HandleAddedToParent(Ptr<PView> parent, size_t index)
 {
-    UpdateEffectiveColorTransform();
-    UpdateEffectiveDrawingBrushColorTransform();
-    UpdateEffectiveBackgroundColorTransform();
+    const Ptr<ColorTransforms>& transforms = parent->GetEffectiveColorTransforms();
+
+    if (transforms != nullptr && !HasFlags(PViewFlag::Eavesdropper)) {
+        BindColorTransforms(transforms, PVIEW_COLOR_TRANSFORM_INHERITANCE_FLAGS);
+    }
     UpdatePosition(PView::UpdatePositionNotifyServer::IfChanged);
     if (!parent->IsVisible()) {
         Show(false);
@@ -2213,6 +2325,7 @@ void PView::HandleAddedToParent(Ptr<PView> parent, size_t index)
         parent->InvalidateLayout();
 
         PApplication* app = parent->GetApplication();
+
         if (app != nullptr)
         {
             HandlePreAttachToScreen(app);
@@ -2236,9 +2349,9 @@ void PView::HandleAddedToParent(Ptr<PView> parent, size_t index)
     
 void PView::HandleRemovedFromParent(Ptr<PView> parent)
 {
-    UpdateEffectiveColorTransform();
-    UpdateEffectiveDrawingBrushColorTransform();
-    UpdateEffectiveBackgroundColorTransform();
+    if (m_ColorTransformSource != ColorTransformSource::Local) {
+        SetColorTransformSource(ColorTransformSource::Local, nullptr);
+    }
     if (!parent->IsVisible()) {
         Show(true);
     }
@@ -2568,7 +2681,6 @@ void PView::SetFrameInternal(const PRect& frame, bool notifyServer)
     if (frame == m_Frame) {
         return;
     }
-
     const PPoint deltaSize = frame.Size() - m_Frame.Size();
     const PPoint deltaPos = frame.TopLeft() - m_Frame.TopLeft();
 
@@ -2614,9 +2726,8 @@ void PView::UpdatePosition(UpdatePositionNotifyServer notifyMode)
     if (notifyMode == PView::UpdatePositionNotifyServer::Always || (notifyMode == PView::UpdatePositionNotifyServer::IfChanged && newOffset != m_PositionOffset))
     {
         m_PositionOffset = newOffset;
-        if (m_ServerHandle != INVALID_HANDLE)
-        {
-            Post<ASViewSetFrame>(m_Frame + m_PositionOffset, GetHandle());
+        if (m_ServerHandle != INVALID_HANDLE) {
+            Post<ASViewSetFrame>(m_Frame + m_PositionOffset);
         }
     }
     PPoint deltaScreenPos = m_ScreenPos - newScreenPos;
@@ -2636,7 +2747,7 @@ void PView::UpdatePosition(UpdatePositionNotifyServer notifyMode)
 
 Ptr<PView> PView::FindPointerTarget(const PPoint& position)
 {
-    if (!IsVisible() || m_HitMode == PViewHitMode::IgnoreRecursive || !HitTest(position)) {
+    if (m_ServerCreationFailed || !IsVisible() || m_HitMode == PViewHitMode::IgnoreRecursive || !HitTest(position)) {
         return nullptr;
     }
     if (m_ShapeRegion != nullptr)
